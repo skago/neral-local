@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "failed_evidence": [
+    {
+      "envelope_path": "docs/evidence/runs/LOCAL-BOOT-01-R1/2026-11-21T163011Z/evidence-envelope.json",
+      "envelope_sha256": "fda1f9bd1ce189dcbaf7a16f5edb40dbea1a28962325e50c54cfba948536b384",
+      "task": "LOCAL-BOOT-01-R1",
+      "review_status": "FAIL",
+      "immutable": true,
+      "expected_error_codes": [
+        "ARTIFACT_NOT_RUN_RELATIVE",
+        "ARTIFACT_NOT_FOUND",
+        "COMMAND_STDERR_NOT_FOUND",
+        "BOOT02_SHA_MISMATCH"
+      ]
+    }
+  ]
+}

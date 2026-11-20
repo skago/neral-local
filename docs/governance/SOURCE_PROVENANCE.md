@@ -45,3 +45,17 @@ can only be evaluated at G-X.
 - The original copied sources and hashes in the table above are unchanged by
   this corrective round; nothing was re-copied from the Cloud repository, and
   the Cloud repository itself was not modified.
+
+## R2 Corrective Provenance (LOCAL-BOOT-01-R2, 2026-11-21)
+
+- R2 corrective review source: the independent review of the R1 candidate
+  `0df9e6459ec063f994ecbb593a6aea1a190ec547` (evidence
+  `fda1f9bd1ce189dcbaf7a16f5edb40dbea1a28962325e50c54cfba948536b384`) found
+  evidence path/integrity, BOOT-02 proof, tests/README pollution, and
+  validator defects; findings were carried into the LOCAL-BOOT-01-R2 task.
+- Owner decision: OD-BOOT-GIT-02 (OWNER_DECISIONS.md) approved the fifth
+  corrective commit with the same subject; the failed-evidence registry for
+  R1 was added under OD-BOOT-GIT-02's authorization.
+- The original copied sources and hashes in the table above remain unchanged
+  by this round; nothing was re-copied from the Cloud repository, and the
+  Cloud repository itself was not modified.

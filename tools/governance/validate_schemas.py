@@ -1,10 +1,11 @@
-"""Validate Local schemas and positive/negative fixtures."""
+"""Validate Local schemas, positive/negative fixtures, and evidence integrity."""
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from jsonschema import Draft202012Validator, FormatChecker
 
@@ -12,6 +13,165 @@ from tools.governance.common import ROOT, load_json
 
 SCHEMAS = ROOT / "packages/contracts/schemas"
 FIXTURES = ROOT / "tests/fixtures/evidence"
+RUNS = ROOT / "docs/evidence/runs"
+FAILED_REGISTRY_PATH = ROOT / "docs/governance/FAILED_EVIDENCE_REGISTRY.json"
+
+# The fixed Git audit chain every BOOT-02 proof must restate in full
+# (OD-BOOT-GIT-01/02; same governance-fact style as ROADMAP_HASHES in
+# validate_structure.py). The run's own candidate_sha is required in addition.
+BOOT02_CHAIN_REQUIRED_SHAS = [
+    "1351503941b0f087650073229a30a5cb36a296db",
+    "5022666a5ae94827d7621ef0b5d1c3485d7b409e",
+    "c70f10dbbf85d985d4e5f03a5a66340dcc0de7f8",
+    "0df9e6459ec063f994ecbb593a6aea1a190ec547",
+]
+
+INTEGRITY_ERROR_CODES = {
+    "ARTIFACT_NOT_RUN_RELATIVE",
+    "ARTIFACT_NOT_FOUND",
+    "ARTIFACT_HASH_MISMATCH",
+    "ARTIFACT_SIZE_MISMATCH",
+    "COMMAND_STDOUT_NOT_FOUND",
+    "COMMAND_STDERR_NOT_FOUND",
+    "PATH_ESCAPE",
+    "BOOT02_SHA_MISMATCH",
+}
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _is_absolute_or_escape(rel: str) -> bool:
+    pure = PurePosixPath(rel)
+    return pure.is_absolute() or ".." in pure.parts
+
+
+def artifact_integrity_errors(run_root: Path, envelope: dict) -> list[str]:
+    """Stable-code integrity errors for envelope artifacts.
+
+    Artifact paths must resolve from the RUN root (never the repository root,
+    never absolute, never escaping). A path that exists only relative to the
+    repository root is reported as ARTIFACT_NOT_RUN_RELATIVE — the exact R1
+    defect class.
+    """
+    codes: list[str] = []
+    run_root_resolved = run_root.resolve()
+    for artifact in envelope.get("artifacts", []):
+        rel = artifact.get("path", "")
+        if PurePosixPath(rel).is_absolute():
+            codes.append("ARTIFACT_NOT_RUN_RELATIVE")
+            continue
+        if ".." in PurePosixPath(rel).parts:
+            codes.append("PATH_ESCAPE")
+            continue
+        target = (run_root / rel).resolve()
+        if not target.is_relative_to(run_root_resolved):
+            codes.append("PATH_ESCAPE")
+            continue
+        if not target.is_file():
+            # Paths that resolve only from the repository root are the
+            # recorded R1 failure mode; anything else is simply missing.
+            if (ROOT / rel).is_file():
+                codes.append("ARTIFACT_NOT_RUN_RELATIVE")
+            else:
+                codes.append("ARTIFACT_NOT_FOUND")
+            continue
+        data = target.read_bytes()
+        if sha256_bytes(data) != artifact.get("sha256"):
+            codes.append("ARTIFACT_HASH_MISMATCH")
+        if len(data) != artifact.get("size_bytes"):
+            codes.append("ARTIFACT_SIZE_MISMATCH")
+    return codes
+
+
+def command_integrity_errors(run_root: Path, envelope: dict) -> list[str]:
+    """Stable-code integrity errors for command stdout/stderr references."""
+    codes: list[str] = []
+    run_root_resolved = run_root.resolve()
+    for command in envelope.get("commands", []):
+        for key, missing_code in (
+            ("stdout_path", "COMMAND_STDOUT_NOT_FOUND"),
+            ("stderr_path", "COMMAND_STDERR_NOT_FOUND"),
+        ):
+            rel = command.get(key, "")
+            if _is_absolute_or_escape(rel):
+                codes.append("PATH_ESCAPE")
+                continue
+            target = (run_root / rel).resolve()
+            if not target.is_relative_to(run_root_resolved):
+                codes.append("PATH_ESCAPE")
+            elif not target.is_file():
+                codes.append(missing_code)
+    return codes
+
+
+def boot02_chain_errors(run_root: Path, envelope: dict) -> list[str]:
+    """BOOT-02 chain proofs must restate the full 40-char audit-chain SHAs.
+
+    Only applies when a run actually references a BOOT-02-od-chain.txt file
+    (introduced by the corrective rounds); legacy runs without a chain file
+    are not penalized.
+    """
+    codes: list[str] = []
+    candidate = envelope.get("candidate_sha", "")
+    required = list(BOOT02_CHAIN_REQUIRED_SHAS)
+    if candidate:
+        required.append(candidate)
+    for check in envelope.get("checks", []):
+        if check.get("id") != "BOOT-02":
+            continue
+        for reference in check.get("evidence", []):
+            rel = reference if isinstance(reference, str) else ""
+            if _is_absolute_or_escape(rel):
+                continue
+            target = (run_root / rel).resolve()
+            if target.name != "BOOT-02-od-chain.txt" or not target.is_file():
+                continue
+            if not target.is_relative_to(run_root.resolve()):
+                continue
+            text = target.read_text(encoding="utf-8", errors="replace")
+            if any(sha not in text for sha in required):
+                codes.append("BOOT02_SHA_MISMATCH")
+    return codes
+
+
+def run_integrity_errors(run_root: Path, envelope: dict) -> list[str]:
+    return (
+        artifact_integrity_errors(run_root, envelope)
+        + command_integrity_errors(run_root, envelope)
+        + boot02_chain_errors(run_root, envelope)
+    )
+
+
+def load_failed_evidence_registry(path: Path = FAILED_REGISTRY_PATH) -> dict[str, dict]:
+    if not path.is_file():
+        return {}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return {entry["envelope_path"]: entry for entry in data.get("failed_evidence", [])}
+
+
+def classify_actual_run(
+    registry_entry: dict | None,
+    envelope_sha256: str,
+    integrity_codes: list[str],
+    other_errors: list[str],
+) -> str:
+    """Classify one actual evidence run: PASS / EXPECTED_REVIEW_FAIL / FAIL.
+
+    Unregistered runs must be strictly clean. Registered (review-failed)
+    runs are still fully validated; they may only be reported as
+    EXPECTED_REVIEW_FAIL when the recorded envelope bytes still match and the
+    actual error codes cover every registered expectation.
+    """
+    if registry_entry is None:
+        return "FAIL" if (integrity_codes or other_errors) else "PASS"
+    if envelope_sha256 != registry_entry.get("envelope_sha256"):
+        return "FAIL"
+    expected = set(registry_entry.get("expected_error_codes", []))
+    if not expected <= set(integrity_codes):
+        return "FAIL"
+    return "EXPECTED_REVIEW_FAIL"
 
 
 def errors_for(schema_name: str, fixture_name: str) -> list[str]:
@@ -107,20 +267,30 @@ def main() -> int:
         else:
             print(f"PASS: {fixture_name} valid={actual_valid}")
 
-    actual_runs = sorted((ROOT / "docs/evidence/runs").glob("**/evidence-envelope.json"))
-    for run in actual_runs:
-        errors = envelope_semantic_errors(load_json(run))
-        schema_errors = errors_for("evidence-envelope.schema.json", str(run.relative_to(FIXTURES))) if run.is_relative_to(FIXTURES) else []
-        # Actual evidence is validated by its own schema validator below.
+    registry = load_failed_evidence_registry()
+    for run in sorted(RUNS.glob("**/evidence-envelope.json")):
+        rel = str(run.relative_to(ROOT))
+        obj = load_json(run)
         validator = Draft202012Validator(
             load_json(SCHEMAS / "evidence-envelope.schema.json"), format_checker=FormatChecker()
         )
-        schema_errors = [e.message for e in validator.iter_errors(load_json(run))]
-        if schema_errors or errors:
+        schema_errors = [e.message for e in validator.iter_errors(obj)]
+        semantic_errors = envelope_semantic_errors(obj)
+        integrity_codes = run_integrity_errors(run.parent, obj)
+        verdict = classify_actual_run(
+            registry.get(rel), sha256_bytes(run.read_bytes()), integrity_codes,
+            schema_errors + semantic_errors,
+        )
+        detail = f"codes={sorted(set(integrity_codes))}" if integrity_codes else "clean"
+        print(f"{verdict}: actual evidence {rel} ({detail})")
+        if verdict == "FAIL":
             bad += 1
-            print(f"FAIL: actual evidence {run}: {schema_errors + errors}")
-        else:
-            print(f"PASS: actual evidence {run}")
+
+    # Registered failed evidence may legitimately be absent in a clean
+    # checkout (runs are gitignored) — report, never fail, on absence.
+    for rel in registry:
+        if not (ROOT / rel).is_file():
+            print(f"NOT_PRESENT: registered failed evidence absent in this checkout: {rel}")
 
     if bad:
         return 1

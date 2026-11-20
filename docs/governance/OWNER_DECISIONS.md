@@ -14,6 +14,7 @@
 | PR-4 | Public repository/tap creation and release permission | NOT_PROVIDED / JUST_IN_TIME |
 | PR-5 | Clean arm64 Macs | NOT_PROVIDED / JUST_IN_TIME |
 | OD-BOOT-GIT-01 | Corrective Git contract for LOCAL-BOOT-01-R1 (see below) | APPROVED |
+| OD-BOOT-GIT-02 | R2 corrective Git contract (see below) | APPROVED |
 
 `LOCAL-GOV-00` is approved by Owner on 2026-11-20 according to the governance
 document status. This file records decisions only; it contains no credentials or
@@ -40,4 +41,21 @@ Explicit scope of this decision:
 - The new candidate must re-accept the full LOCAL-BOOT-01 BOOT-01..BOOT-15
   check set with fresh evidence.
 - This approval is not Gate PASS, Owner acceptance, Phase 0 PASS, or a public
+  release authorization.
+
+## OD-BOOT-GIT-02 — R2 corrective Git contract (2026-11-21)
+
+Owner approved the R2 corrective Git contract for LOCAL-BOOT-01-R2:
+
+- The four-commit history (`1351503` → `5022666` → `c70f10d` → `0df9e645`) is
+  preserved; exactly one new corrective commit is added on top of
+  `0df9e645`, with the SAME subject `fix: align phase0 evidence contracts`.
+- No amend, no rebase, no force-push; `check_boundaries.py`'s subject
+  allowlist is NOT modified and no other subject is added.
+- The original BOOT evidence and the R1 evidence remain unchanged; the new
+  commit is the new candidate and gets a brand-new R2 evidence run.
+- A failed-evidence registry (`docs/governance/FAILED_EVIDENCE_REGISTRY.json`)
+  keyed by exact path+SHA-256 may be added for the reviewed-failed R1
+  evidence.
+- This approval is not Gate PASS, Owner acceptance, Phase 0 PASS, or a
   release authorization.

@@ -13,7 +13,8 @@
 
 ```text
 LOCAL-GOV-00: APPROVED — OWNER 2026-11-20
-LOCAL-BOOT-01: CORRECTIVE_IMPLEMENTED_PENDING_REVIEW
+LOCAL-BOOT-01: CORRECTIVE_R2_IMPLEMENTED_PENDING_REVIEW
+LOCAL-BOOT-01: CORRECTIVE_IMPLEMENTED_PENDING_REVIEW — superseded by R1 review FAIL
 LOCAL-BOOT-01: IMPLEMENTED_PENDING_REVIEW — superseded by the corrective above
 LOCAL-P0-D/E/A/C/B/CAP/X: NOT_STARTED
 LOCAL-P1-MVP: NOT_STARTED
@@ -21,6 +22,7 @@ LOCAL-RC-01: NOT_STARTED
 OD-1/2/4/5/6: APPROVED
 OD-3: DEFERRED_TO_P0_B
 OD-BOOT-GIT-01: APPROVED — corrective Git contract
+OD-BOOT-GIT-02: APPROVED — R2 corrective Git contract
 PR-1..PR-5: NOT_PROVIDED / JUST_IN_TIME
 public_remote: NOT_CREATED
 public_release: NOT_CREATED
@@ -29,16 +31,26 @@ GitHub CI: NOT_RUN — NO REMOTE
 
 ## LOCAL-BOOT-01 corrective record
 
-- previous candidate: `c70f10dbbf85d985d4e5f03a5a66340dcc0de7f8`
+- previous candidate (R0): `c70f10dbbf85d985d4e5f03a5a66340dcc0de7f8`
 - previous evidence SHA-256:
   `d717b072a02b7e8f6420b5910d56466a77796045c2bcfacc405442c80902e4c5`
   (`docs/evidence/runs/LOCAL-BOOT-01/2026-11-20T234700Z/evidence-envelope.json`,
   unchanged and retained)
-- previous review: FAIL (independent review found the Phase 0 §9.1/§9.2
-  schema contract defects recorded in the R1 task)
-- Git audit chain per OD-BOOT-GIT-01: `1351503` → `5022666` → `c70f10d` →
-  corrective commit (this commit is the new candidate; no amend/rebase/
-  force-push)
+- R1 candidate: `0df9e6459ec063f994ecbb593a6aea1a190ec547`
+- R1 evidence:
+  `docs/evidence/runs/LOCAL-BOOT-01-R1/2026-11-21T163011Z/evidence-envelope.json`
+  SHA-256 `fda1f9bd1ce189dcbaf7a16f5edb40dbea1a28962325e50c54cfba948536b384`
+  (unchanged and retained; registered as reviewed-FAIL in
+  `docs/governance/FAILED_EVIDENCE_REGISTRY.json`)
+- R1 review: FAIL (artifact paths not run-relative, missing command stderr,
+  BOOT-02 chain SHA typo, tests/README shell pollution, validator integrity
+  gaps)
+- new candidate (R2): the fifth commit, subject
+  `fix: align phase0 evidence contracts`, per OD-BOOT-GIT-02
+- R2 evidence: `docs/evidence/runs/LOCAL-BOOT-01-R2/<run-id>/` (gitignored;
+  see the R2 completion report for the run id and SHA-256)
+- Git audit chain: `1351503` → `5022666` → `c70f10d` → `0df9e645` → R2
+  candidate (no amend/rebase/force-push)
 - LOCAL-P0-D: NOT_STARTED
 
 ## Notes
