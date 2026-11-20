@@ -3,17 +3,41 @@
   "evidence_schema_version": 1,
   "poc": "D",
   "run_id": "fixture-run",
-  "candidate_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-  "environment": {},
+  "candidate_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "source_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "environment": {
+    "host": "fixture-host.local",
+    "macos": "26.6.2",
+    "arch": "arm64",
+    "browsers": [
+      "Chrome 1xx",
+      "Safari 1xx",
+      "Firefox 1xx"
+    ],
+    "node": "build-only",
+    "python": "build-only"
+  },
+  "commands": [
+    {
+      "cmd": "make check",
+      "exit": 0,
+      "log": "logs/check.log"
+    }
+  ],
   "checks": [
     {
       "id": "D-F01",
       "class": "REQUIRED",
       "status": "PASS",
+      "expected": "fixture expectation",
+      "observed": "fixture observation",
       "evidence": [
-        "fixture"
-      ]
+        "logs/fixture-check.log"
+      ],
+      "duration_ms": 123
     }
   ],
-  "verdict": "PASS"
+  "verdict": "PASS",
+  "operator": "fixture-operator",
+  "reviewer": "fixture-reviewer"
 }

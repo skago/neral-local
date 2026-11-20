@@ -9,6 +9,9 @@
     "blocking_gates",
     "required_checks",
     "all_checks",
+    "observational",
+    "out_of_scope_assertions",
+    "exception_eligible",
     "capacity",
     "verdict"
   ],
@@ -88,16 +91,67 @@
       }
     },
     "observational": {
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "total",
+        "reported"
+      ],
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reported": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
     },
     "out_of_scope_assertions": {
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "total",
+        "disclosed"
+      ],
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "disclosed": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
     },
     "exception_eligible": {
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "total",
+        "passed",
+        "waived"
+      ],
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "passed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "waived": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
     },
     "capacity": {
       "type": "object",
+      "additionalProperties": false,
       "required": [
         "status",
         "dataset",
@@ -112,7 +166,16 @@
           ]
         },
         "dataset": {
-          "type": "object"
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "object",
+              "minProperties": 1
+            }
+          ]
         },
         "metrics": {
           "type": "object"

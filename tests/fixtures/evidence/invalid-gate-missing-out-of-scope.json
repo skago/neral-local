@@ -1,0 +1,41 @@
+{
+  "evidence_schema_version": 1,
+  "blocking_gates": [
+    "G-D",
+    "G-E",
+    "G-A",
+    "G-C",
+    "G-B",
+    "G-CAP",
+    "G-X"
+  ],
+  "required_checks": {
+    "total": 171,
+    "passed": 0,
+    "failed": 0,
+    "blocked": 0,
+    "not_run": 171
+  },
+  "all_checks": {
+    "total": 175,
+    "required": 171,
+    "observational": 1,
+    "exception_eligible": 1,
+    "out_of_scope_assertion": 2
+  },
+  "observational": {
+    "total": 1,
+    "reported": 0
+  },
+  "exception_eligible": {
+    "total": 1,
+    "passed": 0,
+    "waived": 0
+  },
+  "capacity": {
+    "status": "NOT_RUN",
+    "dataset": "S2",
+    "metrics": {}
+  },
+  "verdict": "FAIL"
+}

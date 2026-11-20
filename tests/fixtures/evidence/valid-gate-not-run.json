@@ -38,7 +38,7 @@
   },
   "capacity": {
     "status": "NOT_RUN",
-    "dataset": {},
+    "dataset": "pending",
     "metrics": {}
   },
   "verdict": "FAIL"

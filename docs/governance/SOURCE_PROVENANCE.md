@@ -31,3 +31,17 @@ can only be evaluated at G-X.
 - Result: `LOCAL-BOOT-01 TASK PACKET REVIEW PASS`
 - Scope: task-packet preflight only; this is not Boot implementation, PoC
   execution, a Codex Gate, Owner acceptance, or release authorization.
+
+## Corrective Provenance (LOCAL-BOOT-01-R1, 2026-11-21)
+
+- Corrective review source: the independent review of candidate
+  `c70f10dbbf85d985d4e5f03a5a66340dcc0de7f8` (evidence
+  `d717b072a02b7e8f6420b5910d56466a77796045c2bcfacc405442c80902e4c5`)
+  found Phase 0 §9.1/§9.2 schema contract defects; findings were carried into
+  the LOCAL-BOOT-01-R1 task.
+- Owner decision: OD-BOOT-GIT-01 (recorded in OWNER_DECISIONS.md) approved the
+  corrective Git contract — history `1351503` → `5022666` → `c70f10d` plus one
+  corrective commit; no amend/rebase/force-push.
+- The original copied sources and hashes in the table above are unchanged by
+  this corrective round; nothing was re-copied from the Cloud repository, and
+  the Cloud repository itself was not modified.

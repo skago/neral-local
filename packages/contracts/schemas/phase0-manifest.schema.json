@@ -10,9 +10,13 @@
     "poc",
     "run_id",
     "candidate_sha",
+    "source_sha",
     "environment",
+    "commands",
     "checks",
-    "verdict"
+    "verdict",
+    "operator",
+    "reviewer"
   ],
   "properties": {
     "manifest_schema_version": {
@@ -44,13 +48,75 @@
       "pattern": "^[0-9a-f]{40}$"
     },
     "environment": {
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "host",
+        "macos",
+        "arch",
+        "browsers",
+        "node",
+        "python"
+      ],
+      "properties": {
+        "host": {
+          "type": "string",
+          "minLength": 1
+        },
+        "macos": {
+          "type": "string",
+          "minLength": 1
+        },
+        "arch": {
+          "type": "string",
+          "minLength": 1
+        },
+        "browsers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "node": {
+          "type": "string",
+          "minLength": 1
+        },
+        "python": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
     },
     "commands": {
-      "type": "array"
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "cmd",
+          "exit",
+          "log"
+        ],
+        "properties": {
+          "cmd": {
+            "type": "string",
+            "minLength": 1
+          },
+          "exit": {
+            "type": "integer"
+          },
+          "log": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
     },
     "checks": {
       "type": "array",
+      "minItems": 1,
       "items": {
         "$ref": "#/$defs/check"
       }
@@ -71,6 +137,14 @@
         "BLOCKED",
         "NOT_RUN"
       ]
+    },
+    "operator": {
+      "type": "string",
+      "minLength": 1
+    },
+    "reviewer": {
+      "type": "string",
+      "minLength": 1
     },
     "capacity": {}
   },
@@ -151,7 +225,10 @@
         "id",
         "class",
         "status",
-        "evidence"
+        "expected",
+        "observed",
+        "evidence",
+        "duration_ms"
       ],
       "properties": {
         "id": {
@@ -169,6 +246,8 @@
         "status": {
           "type": "string"
         },
+        "expected": {},
+        "observed": {},
         "evidence": {
           "type": "array",
           "items": {
@@ -176,6 +255,10 @@
             "minLength": 1
           },
           "minItems": 1
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0
         }
       },
       "allOf": [

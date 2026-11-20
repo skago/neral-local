@@ -93,10 +93,14 @@ def main() -> int:
         history = subprocess.run(
             ["git", "log", "--format=%s"], cwd=ROOT, text=True, capture_output=True, check=False
         ).stdout.strip().splitlines()
+        # OD-BOOT-GIT-01 (OWNER_DECISIONS.md) approves exactly one corrective
+        # commit on top of the bootstrap chain; its fixed subject is allowlisted
+        # verbatim. Any other subject is still rejected.
         allowed = {
             "chore: initialize neral-local repository",
             "chore: bootstrap neral-local governance and tooling",
             "chore: record preflight provenance",
+            "fix: align phase0 evidence contracts",
         }
         for subject in history:
             if subject and subject not in allowed:

@@ -13,7 +13,31 @@
 | PR-3 | arm64 CI runner entitlement | NOT_VERIFIED / JUST_IN_TIME |
 | PR-4 | Public repository/tap creation and release permission | NOT_PROVIDED / JUST_IN_TIME |
 | PR-5 | Clean arm64 Macs | NOT_PROVIDED / JUST_IN_TIME |
+| OD-BOOT-GIT-01 | Corrective Git contract for LOCAL-BOOT-01-R1 (see below) | APPROVED |
 
 `LOCAL-GOV-00` is approved by Owner on 2026-11-20 according to the governance
 document status. This file records decisions only; it contains no credentials or
 private chat identifiers.
+
+## OD-BOOT-GIT-01 — corrective Git contract (2026-11-21)
+
+Owner approved the corrective Git contract for LOCAL-BOOT-01-R1:
+
+- The Git audit chain is preserved as `1351503` → `5022666` → `c70f10d` plus
+  exactly one new corrective commit on top of `c70f10d`.
+- No amend, no rebase, no force-push, no deletion, relocation, or rebuild of
+  the repository, and no remote creation.
+- The corrective commit (`fix: align phase0 evidence contracts`) is the new
+  candidate; the previous candidate `c70f10d` and its evidence run remain
+  unchanged and on disk.
+- A brand-new evidence run must be produced for the new candidate.
+
+Explicit scope of this decision:
+
+- This is NOT a REQUIRED-check waiver and NOT a review-pass judgment.
+- This is a Git-process contract only: it authorizes the corrective commit
+  shape, not its acceptance.
+- The new candidate must re-accept the full LOCAL-BOOT-01 BOOT-01..BOOT-15
+  check set with fresh evidence.
+- This approval is not Gate PASS, Owner acceptance, Phase 0 PASS, or a public
+  release authorization.

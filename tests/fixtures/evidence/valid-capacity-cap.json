@@ -3,34 +3,58 @@
   "evidence_schema_version": 1,
   "poc": "CAP",
   "run_id": "fixture-run",
-  "candidate_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-  "environment": {},
+  "candidate_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "source_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "environment": {
+    "host": "fixture-host.local",
+    "macos": "26.6.2",
+    "arch": "arm64",
+    "browsers": [
+      "Chrome 1xx",
+      "Safari 1xx",
+      "Firefox 1xx"
+    ],
+    "node": "build-only",
+    "python": "build-only"
+  },
+  "commands": [
+    {
+      "cmd": "make check",
+      "exit": 0,
+      "log": "logs/check.log"
+    }
+  ],
   "checks": [
     {
       "id": "D-F01",
       "class": "REQUIRED",
       "status": "PASS",
+      "expected": "fixture expectation",
+      "observed": "fixture observation",
       "evidence": [
-        "fixture"
-      ]
+        "logs/fixture-check.log"
+      ],
+      "duration_ms": 123
     }
   ],
   "verdict": "PASS",
+  "operator": "fixture-operator",
+  "reviewer": "fixture-reviewer",
   "capacity": {
     "dataset": {
       "name": "S2",
       "decisions": 10000,
       "events": 50000,
-      "seed": "fixture"
+      "seed": "fixture-seed"
     },
     "metrics": {
-      "cold_start_p95_ms": 1,
-      "index_rebuild_ms": 2,
-      "list_p95_ms": 3,
-      "detail_p95_ms": 4,
-      "backup_ms": 5,
-      "peak_memory_mb": 6,
-      "disk_overhead_ratio": 0.1
+      "cold_start_p95_ms": 120,
+      "index_rebuild_ms": 900,
+      "list_p95_ms": 40,
+      "detail_p95_ms": 25,
+      "backup_ms": 3000,
+      "peak_memory_mb": 220,
+      "disk_overhead_ratio": 1.4
     },
     "thresholds": {
       "source": "OD-2",

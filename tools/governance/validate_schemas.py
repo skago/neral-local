@@ -74,9 +74,25 @@ CASES = [
     ("phase0-manifest.schema.json", "invalid-cap-missing-capacity.json", False),
     ("phase0-manifest.schema.json", "invalid-e-full-capacity.json", False),
     ("phase0-manifest.schema.json", "valid-capacity-cap.json", True),
+    # LOCAL-BOOT-01-R1: plan-like contract (Phase 0 §9.1) and per-field negatives
+    ("phase0-manifest.schema.json", "valid-manifest-plan-like.json", True),
+    ("phase0-manifest.schema.json", "invalid-manifest-missing-source-sha.json", False),
+    ("phase0-manifest.schema.json", "invalid-manifest-empty-environment.json", False),
+    ("phase0-manifest.schema.json", "invalid-manifest-missing-commands.json", False),
+    ("phase0-manifest.schema.json", "invalid-manifest-empty-checks.json", False),
+    ("phase0-manifest.schema.json", "invalid-manifest-check-missing-expected.json", False),
+    ("phase0-manifest.schema.json", "invalid-manifest-check-missing-observed.json", False),
+    ("phase0-manifest.schema.json", "invalid-manifest-check-missing-duration.json", False),
+    ("phase0-manifest.schema.json", "invalid-manifest-missing-operator.json", False),
+    ("phase0-manifest.schema.json", "invalid-manifest-missing-reviewer.json", False),
+    # LOCAL-BOOT-01-R1: gate summaries (Phase 0 §9.2) with a string dataset
     ("phase0-gate.schema.json", "valid-gate-not-run.json", True),
+    ("phase0-gate.schema.json", "valid-gate-plan-like-string-dataset.json", True),
     ("phase0-gate.schema.json", "invalid-gate-wrong-total.json", False),
     ("phase0-gate.schema.json", "invalid-gate-blocked-pass.json", False),
+    ("phase0-gate.schema.json", "invalid-gate-missing-observational.json", False),
+    ("phase0-gate.schema.json", "invalid-gate-missing-out-of-scope.json", False),
+    ("phase0-gate.schema.json", "invalid-gate-missing-exception-eligible.json", False),
 ]
 
 

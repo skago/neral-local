@@ -49,6 +49,38 @@ def test_boot_checks_are_unique_and_count_15() -> None:
     assert len(set(ids)) == 15
 
 
+# LOCAL-BOOT-01-R1 regressions: the plan-like Phase 0 §9.1/§9.2 contracts must
+# validate, and the per-field negatives must fail. Running through errors_for
+# keeps these assertions inside `make test`, so any schema regression that
+# re-tightens against the plan shape (or re-loosens the negatives) fails
+# `make check`.
+
+
+def test_plan_like_manifest_and_gate_fixtures_validate() -> None:
+    from tools.governance.validate_schemas import errors_for
+
+    assert errors_for("phase0-manifest.schema.json", "valid-manifest-plan-like.json") == []
+    assert errors_for("phase0-gate.schema.json", "valid-gate-plan-like-string-dataset.json") == []
+
+
+def test_manifest_contract_negatives_are_rejected() -> None:
+    from tools.governance.validate_schemas import errors_for
+
+    assert errors_for("phase0-manifest.schema.json", "invalid-manifest-empty-environment.json")
+    assert errors_for("phase0-manifest.schema.json", "invalid-manifest-empty-checks.json")
+
+
+def test_gate_missing_summary_objects_are_rejected() -> None:
+    from tools.governance.validate_schemas import errors_for
+
+    for fixture in (
+        "invalid-gate-missing-observational.json",
+        "invalid-gate-missing-out-of-scope.json",
+        "invalid-gate-missing-exception-eligible.json",
+    ):
+        assert errors_for("phase0-gate.schema.json", fixture), fixture
+
+
 def test_ci_is_read_only_and_arm64_fail_closed() -> None:
     text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     assert "permissions:" in text
