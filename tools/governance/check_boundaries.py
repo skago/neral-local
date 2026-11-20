@@ -96,6 +96,7 @@ def main() -> int:
         allowed = {
             "chore: initialize neral-local repository",
             "chore: bootstrap neral-local governance and tooling",
+            "chore: record preflight provenance",
         }
         for subject in history:
             if subject and subject not in allowed:
