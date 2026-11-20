@@ -1,0 +1,33 @@
+{
+  "evidence_schema_version": 1,
+  "task_id": "LOCAL-BOOT-01",
+  "run_id": "fixture-run",
+  "started_at": "2026-11-20T00:00:00Z",
+  "finished_at": "2026-11-20T00:01:00Z",
+  "repository": "neral-local",
+  "branch": "poc/bootstrap",
+  "base_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "candidate_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "environment": {
+    "os": "macOS",
+    "os_version": "26.6.2",
+    "architecture": "arm64",
+    "python": "3.12.6",
+    "node": "24.22.2",
+    "npm": "11.19.1",
+    "uv": "0.9.21"
+  },
+  "commands": [],
+  "artifacts": [],
+  "checks": [
+    {
+      "id": "BOOT-01",
+      "class": "REQUIRED",
+      "status": "FAIL",
+      "evidence": [
+        "fail"
+      ]
+    }
+  ],
+  "status": "PASS"
+}

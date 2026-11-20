@@ -1,0 +1,24 @@
+[project]
+name = "neral-local"
+version = "0.0.0"
+description = "Neral Local governance bootstrap and schemas"
+requires-python = ">=3.12,<3.13"
+dependencies = []
+
+[dependency-groups]
+dev = [
+  "jsonschema==4.23.0",
+  "pytest==8.3.4",
+  "ruff==0.8.4",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"

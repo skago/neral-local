@@ -1,0 +1,115 @@
+"""Reject product/runtime/Cloud boundary violations at bootstrap."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import tomllib
+from pathlib import Path
+
+from tools.governance.common import ROOT
+
+EXCLUDED = {".git", ".venv", "node_modules", "__pycache__", ".pytest_cache", ".ruff_cache"}
+BANNED_NAMES = {"Dockerfile", "docker-compose.yml", "docker-compose.yaml", ".gitmodules"}
+BANNED_SUFFIXES = {".sqlite", ".sqlite3", ".db"}
+CLOUD_HOST_PATH = "/Users/" + "user/www.github.com/web-saas-template"
+BANNED_DEPENDENCIES = {
+    "next", "react", "react-dom", "vite", "@supabase/supabase-js", "@supabase/ssr",
+    "sqlalchemy", "asyncpg", "redis", "psycopg", "psycopg2", "alembic",
+}
+SCRIPT_NAMES = {"Makefile"}
+SCRIPT_SUFFIXES = {".sh", ".bash", ".zsh"}
+SCRIPT_BANNED = ("uvicorn", "next start", "redis-server", "postgres", "docker compose", "docker run")
+
+
+def files() -> list[Path]:
+    result: list[Path] = []
+    for base, dirs, names in os.walk(ROOT):
+        dirs[:] = [d for d in dirs if d not in EXCLUDED]
+        for name in names:
+            path = Path(base) / name
+            rel = path.relative_to(ROOT)
+            if str(rel).startswith("docs/evidence/runs/"):
+                continue
+            if path.is_symlink():
+                result.append(path)
+            else:
+                result.append(path)
+    return result
+
+
+def main() -> int:
+    errors: list[str] = []
+    for path in files():
+        rel = path.relative_to(ROOT)
+        if path.is_symlink():
+            errors.append(f"symlink: {rel}")
+        if path.name in BANNED_NAMES or path.name.startswith(".env"):
+            errors.append(f"banned file: {rel}")
+        if path.suffix in BANNED_SUFFIXES:
+            errors.append(f"database-like file: {rel}")
+        if not str(rel).startswith("docs/") and path.suffix in {".py", ".md", ".json", ".toml", ".yml", ".yaml", ""}:
+            try:
+                if CLOUD_HOST_PATH in path.read_text(encoding="utf-8", errors="ignore"):
+                    errors.append(f"host absolute Cloud path in {rel}")
+            except OSError:
+                pass
+        if path.name in SCRIPT_NAMES or path.suffix in SCRIPT_SUFFIXES:
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            for token in SCRIPT_BANNED:
+                if token in text:
+                    errors.append(f"service launcher in {rel}: {token}")
+
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    deps = pyproject.get("project", {}).get("dependencies", [])
+    if deps:
+        errors.append(f"product runtime dependencies present: {deps}")
+    for dep in deps:
+        name = dep.split("=")[0].split("<")[0].split(">")[0].strip().lower()
+        if name in BANNED_DEPENDENCIES:
+            errors.append(f"banned dependency: {dep}")
+
+    package = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
+    for section in ("dependencies", "devDependencies"):
+        values = package.get(section, {})
+        if values:
+            errors.append(f"package.json {section} must be empty")
+        for name in values:
+            if name in BANNED_DEPENDENCIES:
+                errors.append(f"banned JS dependency: {name}")
+
+    for app in (ROOT / "apps").iterdir():
+        if app.is_dir():
+            visible = [p.name for p in app.iterdir() if p.name != ".gitkeep"]
+            if visible != ["README.md"]:
+                errors.append(f"apps/{app.name} must contain only README.md, got {visible}")
+
+    try:
+        submodules = subprocess.run(
+            ["git", "submodule", "status"], cwd=ROOT, text=True, capture_output=True, check=False
+        ).stdout.strip()
+        if submodules:
+            errors.append("git submodules present")
+        history = subprocess.run(
+            ["git", "log", "--format=%s"], cwd=ROOT, text=True, capture_output=True, check=False
+        ).stdout.strip().splitlines()
+        allowed = {
+            "chore: initialize neral-local repository",
+            "chore: bootstrap neral-local governance and tooling",
+        }
+        for subject in history:
+            if subject and subject not in allowed:
+                errors.append(f"unexpected commit history: {subject}")
+    except Exception as exc:  # noqa: BLE001
+        errors.append(str(exc))
+
+    if errors:
+        for error in errors:
+            print(f"FAIL: {error}")
+        return 1
+    print("PASS: boundaries, dependencies, apps, and history")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

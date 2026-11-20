@@ -1,0 +1,397 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://neral.local/schemas/phase0-manifest.schema.json",
+  "title": "Neral Local Phase 0 run manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "manifest_schema_version",
+    "evidence_schema_version",
+    "poc",
+    "run_id",
+    "candidate_sha",
+    "environment",
+    "checks",
+    "verdict"
+  ],
+  "properties": {
+    "manifest_schema_version": {
+      "const": 1
+    },
+    "evidence_schema_version": {
+      "const": 1
+    },
+    "poc": {
+      "enum": [
+        "D",
+        "E",
+        "A",
+        "C",
+        "B",
+        "CAP"
+      ]
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "candidate_sha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "source_sha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "environment": {
+      "type": "object"
+    },
+    "commands": {
+      "type": "array"
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/check"
+      }
+    },
+    "artifacts": {
+      "type": "array"
+    },
+    "exceptions": {
+      "type": "array"
+    },
+    "out_of_scope_assertions": {
+      "type": "array"
+    },
+    "verdict": {
+      "enum": [
+        "PASS",
+        "FAIL",
+        "BLOCKED",
+        "NOT_RUN"
+      ]
+    },
+    "capacity": {}
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "poc": {
+            "const": "CAP"
+          }
+        },
+        "required": [
+          "poc"
+        ]
+      },
+      "then": {
+        "required": [
+          "capacity"
+        ],
+        "properties": {
+          "capacity": {
+            "$ref": "#/$defs/capacityFull"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "poc": {
+            "enum": [
+              "D",
+              "A",
+              "B"
+            ]
+          }
+        },
+        "required": [
+          "poc"
+        ]
+      },
+      "then": {
+        "properties": {
+          "capacity": {
+            "$ref": "#/$defs/capacityFull"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "poc": {
+            "enum": [
+              "E",
+              "C"
+            ]
+          }
+        },
+        "required": [
+          "poc"
+        ]
+      },
+      "then": {
+        "properties": {
+          "capacity": {
+            "$ref": "#/$defs/capacityNotApplicable"
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "class",
+        "status",
+        "evidence"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "class": {
+          "enum": [
+            "REQUIRED",
+            "OBSERVATIONAL",
+            "EXCEPTION_ELIGIBLE",
+            "OUT_OF_SCOPE_ASSERTION"
+          ]
+        },
+        "status": {
+          "type": "string"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "class": {
+                "const": "REQUIRED"
+              }
+            },
+            "required": [
+              "class"
+            ]
+          },
+          "then": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "PASS",
+                  "FAIL",
+                  "BLOCKED",
+                  "NOT_RUN"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "class": {
+                "const": "OBSERVATIONAL"
+              }
+            },
+            "required": [
+              "class"
+            ]
+          },
+          "then": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "PASS",
+                  "FAIL",
+                  "INFO"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "class": {
+                "const": "EXCEPTION_ELIGIBLE"
+              }
+            },
+            "required": [
+              "class"
+            ]
+          },
+          "then": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "PASS",
+                  "FAIL",
+                  "WAIVED"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "class": {
+                "const": "OUT_OF_SCOPE_ASSERTION"
+              }
+            },
+            "required": [
+              "class"
+            ]
+          },
+          "then": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "DISCLOSED",
+                  "NOT_APPLICABLE"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "capacityFull": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dataset",
+        "metrics",
+        "thresholds",
+        "status"
+      ],
+      "properties": {
+        "dataset": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "decisions",
+            "events",
+            "seed"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "decisions": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "events": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "seed": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "metrics": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "cold_start_p95_ms",
+            "index_rebuild_ms",
+            "list_p95_ms",
+            "detail_p95_ms",
+            "backup_ms",
+            "peak_memory_mb",
+            "disk_overhead_ratio"
+          ],
+          "properties": {
+            "cold_start_p95_ms": {
+              "type": "number",
+              "minimum": 0
+            },
+            "index_rebuild_ms": {
+              "type": "number",
+              "minimum": 0
+            },
+            "list_p95_ms": {
+              "type": "number",
+              "minimum": 0
+            },
+            "detail_p95_ms": {
+              "type": "number",
+              "minimum": 0
+            },
+            "backup_ms": {
+              "type": "number",
+              "minimum": 0
+            },
+            "peak_memory_mb": {
+              "type": "number",
+              "minimum": 0
+            },
+            "disk_overhead_ratio": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        },
+        "thresholds": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "source",
+            "version"
+          ],
+          "properties": {
+            "source": {
+              "type": "string",
+              "minLength": 1
+            },
+            "version": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "status": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "NOT_RUN"
+          ]
+        }
+      }
+    },
+    "capacityNotApplicable": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "const": "NOT_APPLICABLE"
+        }
+      }
+    }
+  }
+}

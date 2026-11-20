@@ -1,0 +1,16 @@
+# Dependencies and environments
+node_modules/
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.pyc
+
+# Build outputs
+dist/
+
+# OS
+.DS_Store
+
+# Raw evidence runs are intentionally untracked
+docs/evidence/runs/

@@ -1,0 +1,41 @@
+{
+  "manifest_schema_version": 1,
+  "evidence_schema_version": 1,
+  "poc": "E",
+  "run_id": "fixture-run",
+  "candidate_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "environment": {},
+  "checks": [
+    {
+      "id": "D-F01",
+      "class": "REQUIRED",
+      "status": "PASS",
+      "evidence": [
+        "fixture"
+      ]
+    }
+  ],
+  "verdict": "PASS",
+  "capacity": {
+    "dataset": {
+      "name": "S2",
+      "decisions": 10000,
+      "events": 50000,
+      "seed": "fixture"
+    },
+    "metrics": {
+      "cold_start_p95_ms": 1,
+      "index_rebuild_ms": 2,
+      "list_p95_ms": 3,
+      "detail_p95_ms": 4,
+      "backup_ms": 5,
+      "peak_memory_mb": 6,
+      "disk_overhead_ratio": 0.1
+    },
+    "thresholds": {
+      "source": "OD-2",
+      "version": "1"
+    },
+    "status": "PASS"
+  }
+}

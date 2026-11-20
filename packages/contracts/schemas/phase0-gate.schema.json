@@ -1,0 +1,131 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://neral.local/schemas/phase0-gate.schema.json",
+  "title": "Neral Local Phase 0 final gate",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "evidence_schema_version",
+    "blocking_gates",
+    "required_checks",
+    "all_checks",
+    "capacity",
+    "verdict"
+  ],
+  "properties": {
+    "evidence_schema_version": {
+      "const": 1
+    },
+    "blocking_gates": {
+      "const": [
+        "G-D",
+        "G-E",
+        "G-A",
+        "G-C",
+        "G-B",
+        "G-CAP",
+        "G-X"
+      ]
+    },
+    "required_checks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "total",
+        "passed",
+        "failed",
+        "blocked",
+        "not_run"
+      ],
+      "properties": {
+        "total": {
+          "const": 171
+        },
+        "passed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "blocked": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "not_run": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "all_checks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "total",
+        "required",
+        "observational",
+        "exception_eligible",
+        "out_of_scope_assertion"
+      ],
+      "properties": {
+        "total": {
+          "const": 175
+        },
+        "required": {
+          "const": 171
+        },
+        "observational": {
+          "const": 1
+        },
+        "exception_eligible": {
+          "const": 1
+        },
+        "out_of_scope_assertion": {
+          "const": 2
+        }
+      }
+    },
+    "observational": {
+      "type": "object"
+    },
+    "out_of_scope_assertions": {
+      "type": "object"
+    },
+    "exception_eligible": {
+      "type": "object"
+    },
+    "capacity": {
+      "type": "object",
+      "required": [
+        "status",
+        "dataset",
+        "metrics"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "NOT_RUN"
+          ]
+        },
+        "dataset": {
+          "type": "object"
+        },
+        "metrics": {
+          "type": "object"
+        }
+      }
+    },
+    "verdict": {
+      "enum": [
+        "PASS",
+        "FAIL",
+        "BLOCKED",
+        "NOT_RUN"
+      ]
+    }
+  }
+}

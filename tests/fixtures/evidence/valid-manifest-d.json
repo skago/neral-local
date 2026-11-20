@@ -1,0 +1,19 @@
+{
+  "manifest_schema_version": 1,
+  "evidence_schema_version": 1,
+  "poc": "D",
+  "run_id": "fixture-run",
+  "candidate_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "environment": {},
+  "checks": [
+    {
+      "id": "D-F01",
+      "class": "REQUIRED",
+      "status": "PASS",
+      "evidence": [
+        "fixture"
+      ]
+    }
+  ],
+  "verdict": "PASS"
+}

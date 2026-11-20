@@ -1,0 +1,124 @@
+"""Validate the canonical LOCAL-BOOT-01 repository structure."""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+from tools.governance.common import ROOT, fail, git, ok, sha256_file
+
+EXPECTED_DIRS = [
+    ".github/workflows",
+    "apps/cli",
+    "apps/core",
+    "apps/web",
+    "packages/product-ui",
+    "packages/contracts",
+    "packages/contracts/schemas",
+    "storage/filesystem",
+    "providers",
+    "packaging",
+    "tests/fixtures/evidence",
+    "tests/governance",
+    "tools/governance",
+    "poc/phase0/D-vault",
+    "poc/phase0/E-runtime",
+    "poc/phase0/A-web",
+    "poc/phase0/C-security",
+    "poc/phase0/B-release",
+    "poc/phase0/fixtures",
+    "poc/phase0/tools",
+    "docs/roadmap",
+    "docs/governance",
+    "docs/compatibility",
+    "docs/evidence",
+]
+
+EXPECTED_FILES = [
+    "README.md",
+    "AGENTS.md",
+    "LICENSE",
+    "SECURITY.md",
+    "CONTRIBUTING.md",
+    "Makefile",
+    "pyproject.toml",
+    "uv.lock",
+    "package.json",
+    "package-lock.json",
+    ".gitignore",
+    ".github/workflows/ci.yml",
+    "docs/roadmap/NERAL_LOCAL_PROGRAM_EXECUTION_AND_REPOSITORY_GOVERNANCE_2026-11-20.md",
+    "docs/roadmap/NERAL_LOCAL_PHASE0_POC_PLAN_2026-11-20.md",
+    "docs/roadmap/NERAL_LOCAL_BOOT_01_ZCODE_TASK_PACKET.md",
+    "docs/governance/PROGRAM_STATE.md",
+    "docs/governance/OWNER_DECISIONS.md",
+    "docs/governance/SOURCE_PROVENANCE.md",
+    "docs/compatibility/COMPATIBILITY_MATRIX.md",
+    "docs/evidence/README.md",
+    "packages/contracts/schemas/evidence-envelope.schema.json",
+    "packages/contracts/schemas/phase0-manifest.schema.json",
+    "packages/contracts/schemas/phase0-gate.schema.json",
+]
+
+ROADMAP_HASHES = {
+    "docs/roadmap/NERAL_LOCAL_PROGRAM_EXECUTION_AND_REPOSITORY_GOVERNANCE_2026-11-20.md":
+        "c7267d1e10bfd4def55bc3bc8537d57cdbbc8e446981503167b2efde0d76bbaa",
+    "docs/roadmap/NERAL_LOCAL_PHASE0_POC_PLAN_2026-11-20.md":
+        "6db6e3816631499ae34cdb17e5b0e91a2095fc3b1cc1dc6d21112fbe2613511c",
+    "docs/roadmap/NERAL_LOCAL_BOOT_01_ZCODE_TASK_PACKET.md":
+        "848a0fa0081139ed6b178632fa9745bff5ea0d063f120a43fcf123ce558d1f3d",
+}
+
+
+def main() -> int:
+    errors: list[str] = []
+    for rel in EXPECTED_DIRS:
+        if not (ROOT / rel).is_dir():
+            errors.append(f"missing directory: {rel}")
+    for rel in EXPECTED_FILES:
+        if not (ROOT / rel).is_file():
+            errors.append(f"missing file: {rel}")
+
+    for rel, expected in ROADMAP_HASHES.items():
+        path = ROOT / rel
+        if path.is_file() and sha256_file(path) != expected:
+            errors.append(f"roadmap hash mismatch: {rel}")
+
+    license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+    if "Apache License" not in license_text or "Version 2.0" not in license_text:
+        errors.append("LICENSE is not Apache-2.0")
+
+    try:
+        remote = git("remote", "-v")
+        if remote:
+            errors.append("git remote must be empty")
+        branch = git("branch", "--show-current")
+        if branch not in {"main", "poc/bootstrap"}:
+            errors.append(f"unexpected branch: {branch}")
+    except RuntimeError as exc:
+        errors.append(str(exc))
+
+    ignore_probe = "docs/evidence/runs/structure-probe"
+    import subprocess
+    probe = subprocess.run(
+        ["git", "check-ignore", "-q", ignore_probe],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+    )
+    if probe.returncode != 0:
+        errors.append("docs/evidence/runs/ is not gitignored")
+
+    program_state = (ROOT / "docs/governance/PROGRAM_STATE.md").read_text(encoding="utf-8")
+    if "LOCAL-BOOT-01: IMPLEMENTED_PENDING_REVIEW" not in program_state:
+        errors.append("PROGRAM_STATE lacks candidate state")
+
+    if errors:
+        for error in errors:
+            print(f"FAIL: {error}")
+        return 1
+    ok("canonical structure, roadmap hashes, branch, no remote, evidence ignore")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
