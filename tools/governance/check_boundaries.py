@@ -88,7 +88,7 @@ def main() -> int:
             allowed = {"README.md"}
             if app.name in {"core", "cli"}:
                 # LOCAL-P0-E production-shaped packages
-                allowed |= {"neral_core", "neral_cli"}
+                allowed |= {"neral_core", "neral_cli", "__init__.py"}
             extra = [n for n in visible if n not in allowed]
             if extra:
                 errors.append(f"apps/{app.name} contains unexpected entries {extra}")

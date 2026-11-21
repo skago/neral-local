@@ -1,0 +1,60 @@
+"""Neral Local CLI (E scope §3.3): start/status/doctor/backup/export/logs/
+reset-session. init/stop/open/--daemon/restore/upgrade are unauthorized
+negatives (exit 2). start exits 3 on an uninitialized Vault and 4 on Vault
+conflict; protocol mismatch exits 8.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+
+from packages.contracts import runtime_contracts as rc
+
+from apps.cli.neral_cli import commands
+from apps.cli.neral_cli.control_client import ControlError, request
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="neral")
+    sub = parser.add_subparsers(dest="command")
+    for name in ("start", "status", "doctor", "backup", "export", "logs", "reset-session"):
+        child = sub.add_parser(name)
+        child.add_argument("--runtime-root", default=None)
+        child.add_argument("--vault", default=None)
+    for name in ("init", "stop", "open", "restore", "upgrade"):
+        sub.add_parser(name)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args, extra = parser.parse_known_args(argv)
+    if "--daemon" in (argv or []):
+        print(json.dumps({"ok": False, "error": "runtime.unauthorized_command",
+                          "command": "--daemon"}))
+        return rc.EXIT_UNAUTHORIZED_COMMAND
+    if args.command is None:
+        parser.print_help()
+        return rc.EXIT_RUNTIME_ERROR
+    if args.command in rc.UNAUTHORIZED_COMMANDS:
+        # E §3.3/OD-P0-E-INIT-01: unauthorized negatives — exit 2, no Core,
+        # no Vault write, no secret/provider/Keychain side effect.
+        print(json.dumps({"ok": False, "error": "runtime.unauthorized_command",
+                          "command": args.command,
+                          "note": "not implemented in Phase 0 E"}))
+        return rc.EXIT_UNAUTHORIZED_COMMAND
+    try:
+        return commands.dispatch(args.command, args)
+    except ControlError as exc:
+        if exc.code == "control.protocol_mismatch":
+            return rc.EXIT_PROTOCOL_MISMATCH
+        print(json.dumps({"ok": False, "error": exc.code}))
+        return rc.EXIT_RUNTIME_ERROR
+
+
+if __name__ == "__main__":
+    sys.exit(main())
