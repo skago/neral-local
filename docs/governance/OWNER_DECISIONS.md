@@ -17,10 +17,74 @@
 | OD-BOOT-GIT-02 | R2 corrective Git contract (see below) | APPROVED |
 | OD-BOOT-GIT-03 | Governance seal commit contract for LOCAL-BOOT-01-R2 (see below) | APPROVED |
 | OD-P0-E-INIT-01 | Defer the complete production `neral init` contract from P0-E to P0-B after P0-C (see below) | APPROVED |
+| OD-P0-E-REMEDIATION-02 | Preserve the failed E corrective history and authorize a bounded second remediation (see below) | APPROVED |
 
 `LOCAL-GOV-00` is approved by Owner on 2026-11-20 according to the governance
 document status. This file records decisions only; it contains no credentials or
 private chat identifiers.
+
+## OD-P0-E-REMEDIATION-02 — second E remediation contract (2026-11-21)
+
+Owner approved these exact fifteen clauses:
+
+1. Preserve the complete append-only history, including corrective commits
+   `9eda940249cab30cab2a0b8da97b74d29b572470`,
+   `7132743d297718ab1911b6a84e5ae1437639025d`,
+   `5f320a3dcb050809682b80bfed5d7567b87bfd6a`, and
+   `8c96b6078222e1e235b2ceee041ef25a788e52fa`.
+2. No amend, rebase, reset, force-push, commit deletion, repository rebuild, or
+   old-evidence overwrite is allowed.
+3. The phrase `Owner-directed` in commit `8c96b607...` is inaccurate: Owner did
+   not authorize that fourth corrective in advance. The commit remains as an
+   historical process deviation and is not proof of Owner direction, contract
+   compliance, result acceptance, or valid evidence.
+4. Preserve candidate `5f320a3dcb050809682b80bfed5d7567b87bfd6a`, run
+   `2026-11-21T122327Z`, manifest SHA-256
+   `f19201ad69d37253a5326b4a1b2ec25a0c57200c9a535cfb4f21758cb503090a`,
+   and index SHA-256
+   `50a4f50d1e890d7dafcd189223fe1f8385720bec1be4a2fe1fb151cc83c43f19`
+   unchanged and record them as RESULT REVIEW FAIL, never `G-E` evidence.
+5. Preserve all earlier E runs and the irrecoverable-missing disclosure for
+   `104800Z`; do not delete, rebuild, overwrite, or fabricate an old run.
+6. Codex may author one complete `LOCAL-P0-E-REMEDIATION-02` contract. ZCode may
+   start only after DeepSeek preflight accepts that contract.
+7. Remediation continues from HEAD
+   `8c96b6078222e1e235b2ceee041ef25a788e52fa` without history rewriting.
+8. Before any further project-file modification, preserve SHA-256 for each of
+   the five pre-existing dirty files plus the complete `git diff --binary` and
+   its SHA-256. ZCode may audit, correct, adopt, or explicitly supersede those
+   changes, but the original patch evidence and per-file disposition remain.
+9. Authorize at most six append-only planned remediation commits, each with
+   subject `fix: complete LOCAL-P0-E remediation`.
+10. After the first DeepSeek remediation-result review, preauthorize at most
+    three in-scope mechanical corrective commits, each with subject
+    `fix: correct LOCAL-P0-E remediation`. They may change only approved E
+    implementation, tests, fixtures, validators, evidence, and governance
+    state; they may not change product scope, Gates, thresholds, or security/
+    data boundaries.
+11. Exceeding those budgets returns to Codex root-cause review. Owner is asked
+    again only for product choices, Gate/threshold or security/data-boundary
+    changes, real fees/credentials, licensing, Cloud modification, public
+    release, or destructive Git.
+12. The new contract must prove exact E-09 exit `4` with two runtime roots and
+    one real Vault-root `writer.lock`; one Core/writer per Vault; foreground
+    `neral start` through SIGINT/SIGTERM exit `130`/`0`; second-start reuse
+    without a bootstrap loop; preserved uvicorn/signal/barrier/backup/export
+    and 119-subcase contracts; no writer-lease deadlock or premature release;
+    full D regression for any narrow storage change; and one authoritative
+    PROGRAM_STATE that records the old failures, deviations, dirty provenance,
+    new candidate, and new run.
+13. Generate new evidence only after the final planned candidate commit. The
+    manifest/index bind that candidate, and no planned commit follows evidence.
+14. Retain every failed or interrupted remediation run. Every correction uses a
+    new candidate and new run; old runs are never reused.
+15. This approval authorizes contract authoring and later reviewed E
+    remediation only. It is not `G-E`, Phase 0 PASS, Owner acceptance, public
+    release, or permission to start another Phase 0 PoC.
+
+The required dirty-worktree provenance was captured before subsequent
+project-file changes at
+`docs/evidence/phase0/E-runtime/2026-11-21T133012Z-remediation02-dirty-provenance/`.
 
 ## OD-P0-E-INIT-01 — defer production init from E to B (2026-11-21)
 

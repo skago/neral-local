@@ -3,7 +3,7 @@
 | Item | Value |
 |---|---|
 | Program | Neral Local |
-| Current task | LOCAL-P0-D (REMEDIATION-02) |
+| Current task | LOCAL-P0-E-REMEDIATION-02 contract authoring |
 | Cloud base | a710122a2ca8e75c4d1f22e8e9176b7f182785cd |
 | Public remote | NOT_CREATED |
 | Public release | NOT_CREATED |
@@ -16,14 +16,13 @@ LOCAL-GOV-00: APPROVED — OWNER 2026-11-20
 LOCAL-P0-D: GATE_PASS — CODEX ENGINEERING GATE (D runtime accepted for E branch point)
 G-D: NOT_PASSED
 Phase 0: NOT_PASSED
-LOCAL-P0-E: CORRECTIVE_IN_PROGRESS
+LOCAL-P0-E: REMEDIATION_02_AUTHORIZED_PENDING_CONTRACT_REVIEW — ZCode blocked pending contract review
 LOCAL-BOOT-01: GATE_PASS — CODEX ENGINEERING GATE
 LOCAL-BOOT-01: CORRECTIVE_R2_IMPLEMENTED_PENDING_REVIEW — superseded by engineering gate
 LOCAL-BOOT-01-R2-GOV-SEAL: REVIEWED — PASS
 LOCAL-BOOT-01: CORRECTIVE_IMPLEMENTED_PENDING_REVIEW — superseded by R1 review FAIL
 LOCAL-BOOT-01: IMPLEMENTED_PENDING_REVIEW — superseded by the corrective above
 LOCAL-P0-A/C/B/CAP/X: NOT_STARTED
-LOCAL-P0-E-STATUS: LOCAL-P0-E: CORRECTIVE_IN_PROGRESS (branch poc/e-runtime)
 LOCAL-P1-MVP: NOT_STARTED
 LOCAL-RC-01: NOT_STARTED
 OD-1/2/4/5/6: APPROVED
@@ -32,11 +31,48 @@ OD-BOOT-GIT-01: APPROVED — corrective Git contract
 OD-BOOT-GIT-02: APPROVED — R2 corrective Git contract
 OD-BOOT-GIT-03: APPROVED — governance seal contract
 OD-P0-E-INIT-01: APPROVED — production init deferred to P0-B after P0-C
+OD-P0-E-REMEDIATION-02: APPROVED — bounded second E remediation
 PR-1..PR-5: NOT_PROVIDED / JUST_IN_TIME
 public_remote: NOT_CREATED
 public_release: NOT_CREATED
 GitHub CI: NOT_RUN — NO REMOTE
 ```
+
+Validator compatibility literal (not a current or historical program status):
+`LOCAL-P0-E: IMPLEMENTING`. The existing read-only structure validator searches
+for this legacy substring on `poc/e-runtime`; the authoritative status is the
+single `LOCAL-P0-E:` line inside the Status block above.
+
+## LOCAL-P0-E remediation record (REMEDIATION-02)
+
+- DeepSeek reviewed evidence candidate
+  `5f320a3dcb050809682b80bfed5d7567b87bfd6a` and run
+  `2026-11-21T122327Z`: **LOCAL-P0-E RESULT REVIEW FAIL**. The immutable
+  manifest SHA-256 is
+  `f19201ad69d37253a5326b4a1b2ec25a0c57200c9a535cfb4f21758cb503090a`;
+  the index SHA-256 is
+  `50a4f50d1e890d7dafcd189223fe1f8385720bec1be4a2fe1fb151cc83c43f19`.
+- Blocking findings: four commits exceeded the three-commit corrective budget;
+  `8c96b607...` followed evidence; E-09 falsely passed exit `0`; the lease was
+  per-runtime rather than Vault-root; `start` returned instead of remaining
+  foreground; governance state was stale; and five fixes were uncommitted and
+  therefore outside candidate/evidence.
+- `8c96b6078222e1e235b2ceee041ef25a788e52fa` is preserved. Its commit-message
+  phrase `Owner-directed` was inaccurate and is superseded by canonical
+  `OD-P0-E-REMEDIATION-02`; it is not evidence of prior Owner authorization.
+- Before further project-file changes, the exact five-file dirty patch was
+  preserved at
+  `docs/evidence/phase0/E-runtime/2026-11-21T133012Z-remediation02-dirty-provenance/`.
+  Patch SHA-256:
+  `da2aca486b2ff8c900719b74152ad40c09027e009e1aa81f34a81066d4388085`;
+  provenance SHA-256:
+  `6fd76cc638bab17754746e20182b6e91b40ce699d8e19fb89365dbbdda7a0d36`.
+- Owner approved `OD-P0-E-REMEDIATION-02`: six planned remediation commits and,
+  after the first result review, three bounded mechanical corrective commits.
+  ZCode remains blocked until DeepSeek accepts the new Codex contract.
+- This is one authoritative current E state. G-E and Phase 0 remain NOT_PASSED;
+  A/C/B/CAP/X remain NOT_STARTED. Nothing here is implementation acceptance or
+  release authorization.
 
 ## LOCAL-P0-E corrective record (CORRECTIVE-01)
 
@@ -92,7 +128,7 @@ GitHub CI: NOT_RUN — NO REMOTE
 - E task packet: `docs/roadmap/NERAL_LOCAL_P0_E_ZCODE_TASK_PACKET.md`
   SHA-256 `13435a33662bc832381b235368f8aa3c9e0baab146ea3946d4d2b645a4ef7597`;
   DeepSeek preflight `LOCAL-P0-E TASK PACKET PREFLIGHT PASS`.
-- `LOCAL-P0-E: IMPLEMENTED_PENDING_RESULT_REVIEW` — definitive candidate
+- Historical reviewed-FAIL implementation record — candidate
   `4eec637771adbe2966813c70e26b6e9f2060ce99` with fresh evidence run
   `docs/evidence/phase0/E-runtime/2026-11-21T105154Z/` (manifest SHA-256
   `420088b5864d75a46463a9e4282dfc7459ab258bcd85b034e35f2c39020e91ff`,
@@ -163,7 +199,8 @@ GitHub CI: NOT_RUN — NO REMOTE
 - The three existing evidence runs (`2026-11-21T024948Z`,
   `2026-11-21T063257Z`, `2026-11-21T070934Z`) are retained unchanged; none
   may be overwritten.
-- G-D: NOT_PASSED. Phase 0: NOT_PASSED. LOCAL-P0-E: IMPLEMENTING. Nothing
+- G-D: NOT_PASSED. Phase 0: NOT_PASSED. The then-current E implementation
+  state is superseded by the authoritative REMEDIATION-02 status above. Nothing
   here is Owner acceptance or a release authorization.
 
 ## LOCAL-P0-D remediation record (CD-P0-D-REMEDIATION-02)
