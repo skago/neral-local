@@ -3,7 +3,7 @@
 | Item | Value |
 |---|---|
 | Program | Neral Local |
-| Current task | LOCAL-BOOT-01-R1 (corrective) |
+| Current task | LOCAL-BOOT-01-R2 |
 | Cloud base | a710122a2ca8e75c4d1f22e8e9176b7f182785cd |
 | Public remote | NOT_CREATED |
 | Public release | NOT_CREATED |
@@ -45,10 +45,17 @@ GitHub CI: NOT_RUN — NO REMOTE
 - R1 review: FAIL (artifact paths not run-relative, missing command stderr,
   BOOT-02 chain SHA typo, tests/README shell pollution, validator integrity
   gaps)
-- new candidate (R2): the fifth commit, subject
-  `fix: align phase0 evidence contracts`, per OD-BOOT-GIT-02
-- R2 evidence: `docs/evidence/runs/LOCAL-BOOT-01-R2/<run-id>/` (gitignored;
-  see the R2 completion report for the run id and SHA-256)
+- R2 engineering candidate: `d07efe8d56afb0c1a5c5bd4154460d8a85e1a7a4`
+  (the fifth commit, subject `fix: align phase0 evidence contracts`,
+  per OD-BOOT-GIT-02; the R2 evidence is bound to this commit)
+- R2 evidence:
+  `docs/evidence/runs/LOCAL-BOOT-01-R2/2026-11-21T172342Z/evidence-envelope.json`
+  SHA-256 `338635baf2fbc9a00db4998f3057d15f38513dc18392911ebd49c9c09315c358`
+  (gitignored; unchanged and retained)
+- governance seal commit: a sixth commit recording only this PROGRAM_STATE
+  correction — it is NOT a regenerated engineering candidate, carries no new
+  evidence run, and leaves the R2 engineering candidate and R2 evidence above
+  unchanged
 - Git audit chain: `1351503` → `5022666` → `c70f10d` → `0df9e645` → R2
   candidate (no amend/rebase/force-push)
 - LOCAL-P0-D: NOT_STARTED
