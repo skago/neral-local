@@ -26,6 +26,10 @@ from pathlib import Path
 from typing import Any
 
 from storage.filesystem.neral_vault import faults, io_durable, projections
+
+
+def phase_hint(module: str) -> str:
+    return 'mutation' if module == 'blobs' else 'mutation'
 from storage.filesystem.neral_vault.canonical import canonical_bytes, sha256_hex
 from storage.filesystem.neral_vault.errors import CorruptionError, LockError
 from storage.filesystem.neral_vault.events import HEALTHY, READ_ONLY, TORN_TAIL, utc_now
@@ -75,7 +79,7 @@ def _write_marker(recovery_dir: Path, marker: dict) -> Path:
     data = canonical_bytes(marker)
     tmp = io_durable.write_temp_half(recovery_dir, "activation.json", data, "recovery:marker")
     faults.fire("recovery:marker_half")
-    tmp.write_bytes(data)
+    io_durable.write_bytes(tmp, data, 'recovery:marker')
     io_durable.sync_temp(tmp, "recovery:marker")
     final = recovery_dir / "activation.json"
     os.replace(tmp, final)
@@ -151,7 +155,7 @@ def _activate(vault: Vault, decision_id: str, decision_dir: Path, view) -> dict[
         tmp = io_durable.write_temp_half(recovery_dir, "events.original.jsonl", original,
                                          "recovery:original_copy")
         faults.fire("recovery:during_original_copy")
-        tmp.write_bytes(original)
+        io_durable.write_bytes(tmp, original, 'recovery:original_copy')
         faults.fire("recovery:copy_complete_before_sync")
         io_durable.sync_temp(tmp, "recovery:original_copy")
         faults.fire("recovery:copy_synced_before_prefix")
@@ -166,7 +170,7 @@ def _activate(vault: Vault, decision_id: str, decision_dir: Path, view) -> dict[
         tmp = io_durable.write_temp_half(recovery_dir, "events.prefix.jsonl", prefix_bytes,
                                          "recovery:prefix")
         faults.fire("recovery:prefix_half_temp")
-        tmp.write_bytes(prefix_bytes)
+        io_durable.write_bytes(tmp, prefix_bytes, 'recovery:prefix')
         io_durable.sync_temp(tmp, "recovery:prefix")
         faults.fire("recovery:prefix_synced_before_validation")
         # validate the prefix bytes NOW: a failed validation must never rename
@@ -225,7 +229,7 @@ def _activate(vault: Vault, decision_id: str, decision_dir: Path, view) -> dict[
 
         faults.fire("recovery:activated_before_projection_rebuild")
         fresh = vault.read_log(decision_id)
-        projections.rebuild_projections(decision_dir, fresh, decision_id)
+        projections.rebuild_projections(decision_dir, fresh, decision_id, recovery_mode=True)
         report["projection"] = "rebuilt"
 
         marker["state"] = "DONE"

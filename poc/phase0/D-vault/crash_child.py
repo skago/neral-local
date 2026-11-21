@@ -33,7 +33,8 @@ def main() -> int:
     parser.add_argument("--op", choices=("append", "recover"), required=True)
     parser.add_argument("--vault", required=True)
     parser.add_argument("--decision", default="d-main")
-    parser.add_argument("--payload", default='{"note": "matrix"}')
+    parser.add_argument("--payload", default=None)
+    parser.add_argument("--payload-file", default=None)
     parser.add_argument("--event-type", default="note_added")
     parser.add_argument("--key", default=None)
     parser.add_argument("--fault", default=None)
@@ -51,6 +52,12 @@ def main() -> int:
             os._exit(137)
         if args.pause_at and name == args.pause_at:
             time.sleep(args.pause_ms / 1000)
+
+    if args.payload is None:
+        if args.payload_file:
+            args.payload = Path(args.payload_file).read_text()
+        else:
+            args.payload = '{"note": "matrix"}'
 
     faults.install(hook)
 

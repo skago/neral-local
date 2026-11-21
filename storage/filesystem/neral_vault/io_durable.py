@@ -34,12 +34,13 @@ def fsync_fd(fd: int, path: str = "<unknown>") -> None:
         os.fsync(fd)
 
 
-def fsync_dir(path: Path) -> None:
-    fd = os.open(path, os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+def fsync_dir(path: Path, phase: str = "io:dir_sync") -> None:
+    with _Wrap(phase):
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
 
 
 class _Wrap:
@@ -75,6 +76,13 @@ def write_temp_half(directory: Path, name: str, data: bytes, phase: str) -> Path
     return write_temp(directory, name, data[: len(data) // 2], phase)
 
 
+def write_bytes(path: Path, data: bytes, phase: str) -> None:
+    """Overwrite ``path`` with ``data`` (no staging), error-wrapped."""
+    with _Wrap(phase):
+        with open(path, "wb") as handle:
+            handle.write(data)
+
+
 def sync_temp(tmp: Path, phase: str) -> None:
     with _Wrap(phase):
         fd = os.open(tmp, os.O_RDONLY)
@@ -105,8 +113,10 @@ def append_line(path: Path, line: bytes, phase: str, half_seam: str | None = Non
     """Append one JSONL line durably, exposing the half/full crash seams."""
     from storage.filesystem.neral_vault import faults
 
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+    fd = None
     try:
+        with _Wrap(phase):
+            fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
         with _Wrap(phase):
             if half_seam is not None:
                 os.write(fd, line[: len(line) // 2])
@@ -119,4 +129,5 @@ def append_line(path: Path, line: bytes, phase: str, half_seam: str | None = Non
         with _Wrap(phase):
             fsync_fd(fd, str(path))
     finally:
-        os.close(fd)
+        if fd is not None:
+            os.close(fd)

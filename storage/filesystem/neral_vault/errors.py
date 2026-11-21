@@ -9,10 +9,10 @@ from __future__ import annotations
 class VaultError(Exception):
     code = "vault.error"
 
-    def __init__(self, detail: str = "", **fields: object) -> None:
-        self.detail = detail
+    def __init__(self, detail: str = "", extra: str = "", **fields: object) -> None:
+        self.detail = f"{detail}: {extra}" if extra else detail
         self.fields = fields
-        super().__init__(f"{self.code}: {detail}" if detail else self.code)
+        super().__init__(f"{self.code}: {self.detail}" if self.detail else self.code)
 
 
 class LockError(VaultError):
@@ -38,6 +38,8 @@ class SchemaVersionError(VaultError):
 class StorageFull(VaultError):
     """ENOSPC-class failure at a named durable boundary."""
 
+    code = "vault.storage_full"
+
     def __init__(self, phase: str, detail: str = "") -> None:
         self.phase = phase
         super().__init__(detail=detail or f"no space left at {phase}", phase=phase)
@@ -45,6 +47,8 @@ class StorageFull(VaultError):
 
 class DeviceGone(VaultError):
     """The storage device disappeared mid-write (forced detach)."""
+
+    code = "vault.device_gone"
 
     def __init__(self, phase: str, detail: str = "") -> None:
         self.phase = phase

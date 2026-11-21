@@ -47,18 +47,21 @@ class ApfsImage:
 
     def _validate_mount(self) -> None:
         info = self._run("hdiutil", "info").stdout
-        # find the disk image entry then its device + mount path
         blocks = info.split("\n\n")
         for block in blocks:
-            if str(self.image_path) in block:
-                device_match = re.search(r"/dev/disk\d+s\d+", block)
-                mount_match = re.search(r"mount_point\s*:\s*(.+)", block)
-                if not device_match or not mount_match:
+            if str(self.image_path) not in block:
+                continue
+            # device rows are tab/space tables: "/dev/disk5s1  <UUID>  <mount>"
+            for line in block.splitlines():
+                match = re.match(r"^(/dev/disk\d+s\d+)\s+\S+\s+(\S.*)$", line.strip())
+                if not match:
                     continue
-                mount = Path(mount_match.group(1).strip())
+                mount = Path(match.group(2).strip())
                 if mount == self.mount_point.resolve():
-                    self.device = device_match.group(0)
+                    self.device = match.group(1)
                     break
+            if self.device:
+                break
         if self.device is None:
             self.preserve()
             raise RuntimeError(f"could not validate exact device for {self.mount_point}")
@@ -67,8 +70,8 @@ class ApfsImage:
             self.preserve()
             raise RuntimeError("mount escaped the task root")
 
-    def fill(self, leave_free_mb: float = 0.0) -> Path:
-        """Fill the image to (near) exhaustion; returns the filler file."""
+    def fill(self, leave_free_kb: float = 0.0) -> Path:
+        """Fill the image to the requested kilobyte headroom."""
         assert self.device is not None, "attach first"
         filler = self.mount_point / "filler.dat"
         block = 1024 * 1024
@@ -79,14 +82,14 @@ class ApfsImage:
                     handle.flush()
                 except OSError:
                     break
-            # truncate down to the requested headroom
-            if leave_free_mb > 0:
-                stat = os_stat(self.mount_point)
-                free = stat.f_bavail * stat.f_frsize
-                target = int((free - leave_free_mb * 1024 * 1024))
-                if target > 0 and target < filler.stat().st_size:
-                    handle.truncate(filler.stat().st_size - int(leave_free_mb * 1024 * 1024))
-                    handle.flush()
+        if leave_free_kb > 0:
+            stat = os_stat(self.mount_point)
+            free = stat.f_bavail * stat.f_frsize
+            want_free = int(leave_free_kb * 1024)
+            if free < want_free:
+                shrink = min(want_free - free, filler.stat().st_size)
+                handle.truncate(filler.stat().st_size - shrink)
+                handle.flush()
         return filler
 
     def detach(self, force: bool = False) -> None:

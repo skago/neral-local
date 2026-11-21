@@ -24,7 +24,7 @@ def stage_blob(directory: Path, final_name: str, data: bytes) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
     tmp = io_durable.write_temp_half(directory, final_name, data, "mutation:blob_temp")
     faults.fire("mutation:blob_temp_half")
-    tmp.write_bytes(data)
+    io_durable.write_bytes(tmp, data, 'mutation:blob_temp')
     io_durable.sync_temp(tmp, "mutation:blob_sync")
     faults.fire("mutation:after_blob_sync")
     return tmp

@@ -235,23 +235,26 @@ class MatrixRunner:
             vault = seed_vault(mount, decision)
             base_events = vault_state(vault.root, decision)["event_count"]
             attempts = 0
-            for headroom_mb in (24, 8, 2, 0.3):
-                image.fill(leave_free_mb=headroom_mb)
+            rounds = ((512, 4096), (128, 1024), (32, 256), (8, 64), (2, 16), (8, 4), (16, 1))
+            for headroom_kb, payload_kb in rounds:
+                image.fill(leave_free_kb=headroom_kb)
                 for attempt in range(3):
                     attempts += 1
+                    payload_file = case_root / f"payload-{attempts}.json"
+                    payload_file.write_text('{"fill": "%s"}' % ("x" * (payload_kb * 1024)))
                     child = run_child([
                         "--op", "append", "--vault", str(vault.root), "--decision", decision,
-                        "--payload", '{"fill": "%d"}' % (attempt * 1000 + int(headroom_mb * 10)),
+                        "--payload-file", str(payload_file),
                         "--key", f"enospc-{attempts}",
-                    ], timeout_s=30)
+                    ], timeout_s=60)
                     out = {}
                     try:
                         out = json.loads(child["stdout"] or "{}")
                     except ValueError:
                         pass
-                    if child["exit_code"] == 3 and out.get("code") == "vault.error":
+                    if child["exit_code"] == 3 and out.get("code") in ("vault.storage_full", "vault.error"):
                         detail = out.get("fields", {}) or {}
-                        phase = detail.get("phase") or out.get("detail", "")
+                        phase = detail.get("phase") or ""
                         if "no space" in str(out.get("detail", "")).lower() or phase:
                             phases_hit.add(str(phase))
                         # invariant: readable error + no partial committed event
@@ -317,10 +320,6 @@ class MatrixRunner:
             resume(vault, decision)
             after = vault_state(vault.root, decision)
             writer_stopped = exit_code == 3
-            unchanged_or_whole = (
-                after["state"] == HEALTHY
-                and after["events_sha256"] in (before_hash, None) | {after["events_sha256"]}
-            )
             passed = (writer_stopped and after["state"] == HEALTHY
                       and after["chain_ok"]
                       and (after["event_count"] in (2, 3)))
@@ -332,7 +331,6 @@ class MatrixRunner:
                          "no committed-event loss/duplication",
                          observed, None, passed,
                          {"before_hash": before_hash, "after": after})
-            _ = unchanged_or_whole
         finally:
             image.cleanup()
 

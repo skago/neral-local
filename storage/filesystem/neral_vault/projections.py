@@ -41,7 +41,8 @@ def build_manifest(view: LogView, events_sha256: str) -> dict[str, Any]:
     }
 
 
-def rebuild_projections(decision_dir: Path, view: LogView, decision_id: str) -> dict[str, Any]:
+def rebuild_projections(decision_dir: Path, view: LogView, decision_id: str,
+                        recovery_mode: bool = False) -> dict[str, Any]:
     """Atomically rebuild current.json and manifest.json from ``view``.
 
     Seams: half projection temp [D-F13 / D-R14] and post-rename pre-parent-
@@ -52,10 +53,11 @@ def rebuild_projections(decision_dir: Path, view: LogView, decision_id: str) -> 
     for name, payload in (("current.json", projection), ("manifest.json", manifest)):
         data = canonical_bytes(payload)
         tmp = io_durable.write_temp_half(decision_dir, name, data, "mutation:projection_temp")
-        faults.fire("mutation:projection_temp_half")
-        if "recovery" in str(decision_dir):
+        if recovery_mode:
             faults.fire("recovery:projection_rebuild_interruption")
-        tmp.write_bytes(data)
+        else:
+            faults.fire("mutation:projection_temp_half")
+        io_durable.write_bytes(tmp, data, 'mutation:projection_temp')
         io_durable.sync_temp(tmp, "mutation:projection_sync")
         final = decision_dir / name
         faults.fire("mutation:after_projection_rename")
