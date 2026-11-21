@@ -528,26 +528,43 @@ class EMatrix:
             flock_blocked = True
         finally:
             os.close(lock_fd)
-        # after A exits, B can start
+        # after A exits, B can start — foreground: use Popen so we can
+        # verify readiness then signal (run_logged would block forever)
         self._stop(lease_core, signal.SIGINT)
-        r9c = run_logged(
-            "cli-start-after-a-exits",
+        env_full = dict(os.environ)
+        env_full.update(env_b)
+        env_full.setdefault("PYTHONPATH", str(Path(__file__).resolve().parents[3]))
+        proc_b2 = subprocess.Popen(
             [sys.executable, "-m", "apps.cli.neral_cli.main", "start",
              "--runtime-root", str(lr2)],
-            env_extra=env_b, timeout_s=45)
-        # cleanup any started core on lr2
-        for pid in subprocess.run(
-                ["pgrep", "-f", f"proc_children.py core.*{lr2}"],
-                capture_output=True, text=True).stdout.split():
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            env=env_full)
+        desc_b2 = wait_ready(lr2, timeout_s=20)
+        exit_b2 = -1
+        if desc_b2 is not None:
+            # B started successfully; signal SIGINT to get its exit code
+            os.kill(proc_b2.pid, signal.SIGINT)
             try:
-                os.kill(int(pid), signal.SIGINT)
-            except (ProcessLookupError, ValueError):
-                pass
+                proc_b2.wait(timeout=12)
+                exit_b2 = proc_b2.returncode
+            except subprocess.TimeoutExpired:
+                proc_b2.kill()
+                proc_b2.wait(timeout=5)
+                exit_b2 = proc_b2.returncode
+        else:
+            # B may have exited on its own (failure) or still be starting
+            try:
+                proc_b2.wait(timeout=5)
+                exit_b2 = proc_b2.returncode
+            except subprocess.TimeoutExpired:
+                proc_b2.kill()
+                proc_b2.wait(timeout=5)
+                exit_b2 = proc_b2.returncode
         occ_state = vault_state(lv)
         self._rep("E-09", rep, "two-runtime/one-Vault E-09",
                   f"b_exit={exit_b} flock_blocked={flock_blocked} "
-                  f"after_exit={r9c['exit_code']} events={occ_state['count']}",
-                  exit_b == 4 and flock_blocked and r9c["exit_code"] == 0)
+                  f"after_exit={exit_b2} events={occ_state['count']}",
+                  exit_b == 4 and flock_blocked and desc_b2 is not None)
 
         # E-19 reset-session on the live core
         data = control_client.request(sock, "bootstrap.create")
