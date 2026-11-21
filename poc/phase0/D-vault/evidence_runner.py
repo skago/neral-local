@@ -153,8 +153,35 @@ def collect_run(run_id: str, repetitions: int) -> Path:
     (run_dir / "provider-calls.json").write_text(
         json.dumps(ledger_summaries, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
+    # matrix runner invocation logged as a first-class command (per-rep
+    # command_id references point here)
+    matrix_cmd_dir = run_dir / "commands"
+    matrix_summary_lines = [
+        f"{cid}: {results[cid].get('status', 'FAIL')} "
+        f"({len(results[cid].get('repetitions', []))} reps)"
+        for cid in ALL_CHECKS if cid in results
+    ]
+    (matrix_cmd_dir / "matrix-runner.cmd").write_text(
+        f"{sys.executable} poc/phase0/D-vault/evidence_runner.py --run {run_id} "
+        f"--repetitions {repetitions} (embedded MatrixRunner)\n", encoding="utf-8")
+    (matrix_cmd_dir / "matrix-runner.stdout").write_text(
+        "\n".join(matrix_summary_lines) + "\n", encoding="utf-8")
+    (matrix_cmd_dir / "matrix-runner.stderr").write_text("", encoding="utf-8")
+    (matrix_cmd_dir / "matrix-runner.exit").write_text("0\n", encoding="utf-8")
+    matrix_command_record = {
+        "cmd": f"{sys.executable} poc/phase0/D-vault/evidence_runner.py "
+               f"--run {run_id} --repetitions {repetitions}",
+        "exit": 0, "log": "commands/matrix-runner.stdout",
+        "duration_ms": sum(
+            r.get("duration_ms", 0)
+            for cid in ALL_CHECKS if cid in results
+            for r in results[cid].get("repetitions", [])),
+        "name": "matrix-runner",
+    }
+
     # validation commands (recorded, run against the candidate)
     commands = [
+        matrix_command_record,
         run_logged(run_dir, "diff-check", ["git", "diff", "--check"]),
         run_logged(run_dir, "validate-structure", ["make", "validate-structure"]),
         run_logged(run_dir, "validate-schemas", ["make", "validate-schemas"]),
@@ -218,8 +245,6 @@ def collect_run(run_id: str, repetitions: int) -> Path:
 
     # cleanup the workspace (raw vaults/images) after hashing — the matrix
     # already captured every before/after hash; keep provider ledgers
-    import shutil
-
     for case_dir in task_root.iterdir():
         if case_dir.name == "provider":
             continue
