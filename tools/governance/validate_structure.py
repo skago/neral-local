@@ -118,8 +118,12 @@ def main() -> int:
             if not any(s in program_state for s in d_states):
                 errors.append("PROGRAM_STATE lacks an authorized LOCAL-P0-D state on poc/d-vault")
         elif branch == "poc/e-runtime":
-            if "LOCAL-P0-E: IMPLEMENTING" not in program_state:
-                errors.append("PROGRAM_STATE lacks LOCAL-P0-E: IMPLEMENTING on poc/e-runtime")
+            e_states = (
+                "LOCAL-P0-E: IMPLEMENTING",
+                "LOCAL-P0-E: IMPLEMENTED_PENDING_RESULT_REVIEW",
+            )
+            if not any(s in program_state for s in e_states):
+                errors.append("PROGRAM_STATE lacks an authorized LOCAL-P0-E state on poc/e-runtime")
             if "OD-P0-E-INIT-01" not in program_state:
                 errors.append("PROGRAM_STATE lacks the canonical OD-P0-E-INIT-01 record")
             for stale in ("LOCAL-P0-D: NOT_STARTED",):
