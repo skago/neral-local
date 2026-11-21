@@ -106,6 +106,11 @@ def main() -> int:
             "test: add LOCAL-P0-D fault and recovery matrix",
             "test: add LOCAL-P0-D evidence runner",
             "fix: correct LOCAL-P0-D vault PoC",
+            # CD-P0-D-REMEDIATION-02 (planned subjects, exact-string only)
+            "test: define LOCAL-P0-D remediation contract",
+            "fix: complete LOCAL-P0-D durability coverage",
+            "test: complete LOCAL-P0-D evidence integrity",
+            "fix: correct LOCAL-P0-D remediation",
         }
         for subject in history:
             if subject and subject not in allowed:
