@@ -76,10 +76,16 @@ def _start(args, root: Path, sock: Path) -> int:
     if descriptor is not None and rid.pid_alive(descriptor.pid):
         identity = handshake(sock)
         if identity is None:
-            # protocol/handshake mismatch (E-05)
+            # protocol/handshake mismatch (E-05): refuse to connect/mutate
             print(json.dumps({"ok": False, "error": "control.protocol_mismatch"}))
             return rc.EXIT_PROTOCOL_MISMATCH
         identity_fields = identity.get("identity") or identity
+        # protocol version mismatch: recorded vs handshake agreement (E-05)
+        handshake_version = identity_fields.get("protocol_version")
+        if (handshake_version is not None
+                and handshake_version != descriptor.protocol_version):
+            print(json.dumps({"ok": False, "error": "control.protocol_mismatch"}))
+            return rc.EXIT_PROTOCOL_MISMATCH
         if identity_fields.get("vault_id") != _vault_id(vault_root):
             print(json.dumps({"ok": False, "error": "runtime.conflict"}))
             return rc.EXIT_VAULT_CONFLICT
@@ -87,7 +93,7 @@ def _start(args, root: Path, sock: Path) -> int:
         data = request(sock, "bootstrap.create")
         _open_url(f"http://127.0.0.1:{data.get('port')}/bootstrap")
         print(json.dumps({"ok": True, "reused_instance": True,
-                          "instance_id": identity.get("instance_id")}))
+                          "instance_id": identity_fields.get("instance_id")}))
         return rc.EXIT_OK
     # stale candidate handling: only quarantine when the FULL stale predicate
     # holds (dead PID, or every live proof fails)

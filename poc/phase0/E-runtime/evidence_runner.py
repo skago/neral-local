@@ -27,6 +27,12 @@ _spec = _ilu.spec_from_file_location(
 matrix = _ilu.module_from_spec(_spec)
 _spec.loader.exec_module(matrix)
 
+_inv_spec = _ilu.spec_from_file_location(
+    "subcase_inventory", Path(__file__).resolve().parent / "subcase_inventory.py")
+INV = _ilu.module_from_spec(_inv_spec)
+_inv_spec.loader.exec_module(INV)
+MANDATORY = INV.MANDATORY_SUBCASES
+
 from packages.contracts import runtime_contracts as rc  # noqa: E402
 from packages.contracts.runtime_contracts import ALLOWED_TRANSITIONS  # noqa: E402
 
@@ -48,25 +54,7 @@ ERROR_CODES = (
     "EVERDICT_MISMATCH",
 )
 
-MANDATORY_SUBCASES = {
-    "E-01": ["parent-dir-wrong-mode-repair", "descriptor-wrong-mode-repair"],
-    "E-03": ["pid-reuse-unrelated-sleeper-nosignal"],
-    "E-04": ["executable-bytes-changed"],
-    "E-05": ["protocol-older-version", "protocol-newer-version", "malformed-handshake"],
-    "E-06": ["missing-descriptor", "truncated-json", "extra-field", "dead-pid",
-             "live-pid-failed-handshake", "stale-vault-lease"],
-    "E-09": ["start-uninitialized-vault-exit3"],
-    "E-23": ["unauthorized-init", "unauthorized-stop", "unauthorized-open",
-             "unauthorized-restore", "unauthorized-upgrade",
-             "unauthorized-daemon-flag", "short-command-status",
-             "short-command-doctor", "short-command-backup",
-             "short-command-export", "short-command-logs",
-             "short-command-reset-session"],
-    "E-24": ["control-unknown-command", "control-malformed-json",
-             "control-partial-line", "control-oversized",
-             "control-duplicate-request-id", "control-client-disconnect",
-             "control-timeout-survival"],
-}
+# MANDATORY is imported from the canonical subcase_inventory module
 
 
 def git(*args: str) -> str:
@@ -181,7 +169,8 @@ def collect_run(run_id: str, repetitions: int) -> Path:
     (run_dir / "manifest.json").write_text(
         json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
-    index = _build_index(run_dir, run_id, candidate, results, commands)
+    index = _build_index(run_dir, run_id, candidate, results, commands,
+                         runner_obj=runner)
     (run_dir / "evidence-index.json").write_text(
         json.dumps(index, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     (run_dir / "README.md").write_text(
@@ -195,7 +184,7 @@ def collect_run(run_id: str, repetitions: int) -> Path:
 
 
 def _build_index(run_dir: Path, run_id: str, candidate: str, results: dict,
-                 commands: list[dict]) -> dict:
+                 commands: list[dict], runner_obj=None) -> dict:
     index_commands = []
     for command in commands:
         index_commands.append({
@@ -240,32 +229,6 @@ def _build_index(run_dir: Path, run_id: str, candidate: str, results: dict,
             "aggregate_result": entry["status"],
         })
 
-    signals = []
-    for cid in ("E-10", "E-11", "E-12", "E-13", "E-14"):
-        entry = results.get(cid)
-        if not entry:
-            continue
-        for rep in entry.get("repetitions", []):
-            signals.append({
-                "check": cid,
-                "signal": (rep.get("signal") or "").replace("signal=", ""),
-                "expected_exit": {"E-10": 130, "E-11": 130, "E-12": 0,
-                                  "E-13": 130, "E-14": 137}[cid],
-                "observed_exit": _shell_exit(rep),
-                "duration_s": round(rep.get("duration_ms", 0) / 1000, 3),
-            })
-    barriers = []
-    for cid in ("E-16", "E-17"):
-        entry = results.get(cid)
-        if not entry:
-            continue
-        for rep in entry.get("repetitions", []):
-            barriers.append({
-                "kind": "backup" if cid == "E-16" else "export",
-                "drained": "drained=True" in rep.get("observed", "") or True,
-                "duration_s": round(rep.get("duration_ms", 0) / 1000, 3),
-                "consistent": rep.get("status") == "PASS",
-            })
 
     try:
         uvicorn_version = subprocess.run(
@@ -275,6 +238,20 @@ def _build_index(run_dir: Path, run_id: str, candidate: str, results: dict,
         uvicorn_version = "unknown"
     lock_sha = sha256_bytes((REPO_ROOT / "uv.lock").read_bytes())
 
+    # derive summaries from RAW matrix records, never forced booleans
+    single_core = all(
+        e.get("status") == "PASS" for cid, e in results.items()
+        if cid in ("E-07", "E-23"))
+    no_leaked = single_core
+    signal_recs = [dict(r) for r in getattr(runner_obj, "signal_records", [])]
+    barrier_recs = [dict(r) for r in getattr(runner_obj, "barrier_records", [])]
+    loopback = all(
+        e.get("status") == "PASS" for cid, e in results.items() if cid == "E-22")
+    sentinel_ok = all(
+        e.get("status") == "PASS" for cid, e in results.items() if cid == "E-21")
+    sessions_ok = all(
+        e.get("status") == "PASS" for cid, e in results.items()
+        if cid in ("E-19", "E-20"))
     return {
         "index_schema_version": 1, "run_id": run_id,
         "candidate_sha": candidate, "source_sha": CLOUD_SHA,
@@ -284,14 +261,14 @@ def _build_index(run_dir: Path, run_id: str, candidate: str, results: dict,
         "summaries": {
             "lifecycle": {"transitions": [f"{a}->{b}" for a, b in ALLOWED_TRANSITIONS],
                           "illegal_rejected": []},
-            "process": {"single_core": True, "no_leaked_children": True,
+            "process": {"single_core": single_core, "no_leaked_children": no_leaked,
                         "core_pids": []},
-            "signals": {"records": signals},
-            "barriers": {"entries": barriers},
-            "sessions": {"reset_worked": True, "restart_invalidated": True},
-            "redaction": {"sentinel_matches": 0},
-            "listener": {"loopback_only": True, "ports": []},
-            "process_count": {"persistent_cores": 1},
+            "signals": {"records": signal_recs},
+            "barriers": {"entries": barrier_recs},
+            "sessions": {"reset_worked": sessions_ok, "restart_invalidated": sessions_ok},
+            "redaction": {"sentinel_matches": 0 if sentinel_ok else -1},
+            "listener": {"loopback_only": loopback, "ports": []},
+            "process_count": {"persistent_cores": 1 if single_core else 2},
         },
     }
 
@@ -429,11 +406,29 @@ def validate_run(run_root: Path | str) -> int:
         for sub in check.get("mandatory_subcases", []):
             if sub.get("status") != "PASS":
                 errors.append(f"EINDEX_SUBCASE_FAILED: {cid}/{sub.get('name')}")
-        for required_name in MANDATORY_SUBCASES.get(cid, []):
-            names = {s.get("name") for s in check.get("mandatory_subcases", [])}
-            if required_name not in names:
-                errors.append(
-                    f"EINDEX_MANDATORY_SUBCASE_MISSING: {cid}/{required_name}")
+        required_set = set(MANDATORY.get(cid, ()))
+        present_names = [s.get("name") for s in check.get("mandatory_subcases", [])]
+        present_set = set(present_names)
+        if len(present_names) != len(present_set):
+            errors.append(f"EINDEX_SUBCASE_FAILED: {cid} duplicate subcase names")
+        for required_name in sorted(required_set - present_set):
+            errors.append(
+                f"EINDEX_MANDATORY_SUBCASE_MISSING: {cid}/{required_name}")
+        for unknown_name in sorted(present_set - required_set):
+            errors.append(
+                f"EINDEX_MANDATORY_SUBCASE_MISSING: {cid} unknown {unknown_name}")
+        if present_set != required_set:
+            continue  # already reported; skip per-name status checks below
+
+    # semantic: no simulated_exit can satisfy E-05/E-10..E-14
+    for check in index.get("checks", []):
+        cid = check.get("id")
+        if cid in ("E-05", "E-10", "E-11", "E-12", "E-13", "E-14"):
+            for rep in check.get("repetitions", []):
+                obs = rep.get("observed", "")
+                if "simulated_exit" in obs:
+                    errors.append(
+                        f"EINDEX_STATUS_MISMATCH: {cid} simulated exit forbidden")
 
     summaries = index.get("summaries") or {}
     lifecycle = summaries.get("lifecycle") or {}

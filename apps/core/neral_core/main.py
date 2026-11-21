@@ -14,11 +14,12 @@ import fcntl
 import json
 import os
 import signal
-import socket
 import sys
 import threading
 import time
 from pathlib import Path
+
+import uvicorn
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
@@ -55,7 +56,8 @@ class Core:
         self.sessions = SessionStore()
         self.control: ControlServer | None = None
         self.descriptor: rid.Descriptor | None = None
-        self._http_server = None
+        self._uvicorn_server = None
+        self._http_thread = None
         self.port = 0
         self._runtime_lock_fd: int | None = None
         self._vault_lock_fd: int | None = None
@@ -129,12 +131,55 @@ class Core:
         self.lifecycle.transition("RECOVERING_D", "recovery complete")
         self._recovery_report = recovery_report
 
-        # 5) loopback bind, port 0 (OS-selected) unless test port
-        self._http_server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self._http_server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self._http_server.bind(("127.0.0.1", self.test_port))
-        self._http_server.listen(8)
-        self.port = self._http_server.getsockname()[1]
+        # 5) uvicorn serves the minimal ASGI app on 127.0.0.1 inside THIS
+        # Core PID (CORRECTIVE-01 §7.1): no raw AF_INET listener outside
+        # uvicorn; Core owns signals and coordinates uvicorn shutdown.
+        from apps.core.neral_core.http_surface import AsgiLifecycleApp
+
+        self._uvicorn_server = None
+        app = AsgiLifecycleApp(self)
+        config = uvicorn.Config(
+            app, host="127.0.0.1", port=self.test_port, log_level="warning",
+            # Core owns SIGINT/SIGTERM: uvicorn must not install handlers
+            # that race our drain coordinator.
+            lifespan="off", access_log=False,)
+        self._uvicorn_server = uvicorn.Server(config)
+        # CorrMode: run uvicorn's serve in a thread; on port conflict the
+        # startup fails and run() returns — detect via started flag and the
+        # thread exiting, then surface a nonzero exit. Pre-bind is done by
+        # Server.startup via config.bind inside serve().
+        self._http_thread = threading.Thread(
+            target=self._uvicorn_server.run, daemon=True)
+        self._http_thread.start()
+        # wait for uvicorn to bind (fail-closed within 10s)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if self._uvicorn_server.started:
+                break
+            if not self._http_thread.is_alive():
+                # startup failed (port conflict): fail closed
+                self._release_vault_lock()
+                self._release_runtime_lock()
+                self._trace("start.failed", {"reason": "uvicorn_bind_failed"})
+                return 4
+            time.sleep(0.05)
+        if not self._uvicorn_server.started:
+            self._release_vault_lock()
+            self._release_runtime_lock()
+            return 4
+        # recover the OS-selected port from the live listening socket
+        for server in getattr(self._uvicorn_server, "servers", []):
+            for sock in getattr(server, "sockets", []):
+                self.port = sock.getsockname()[1]
+                break
+            if self.port:
+                break
+        if not self.port:
+            # fallback: descriptor rewrite happens after; fail closed here
+            self._release_vault_lock()
+            self._release_runtime_lock()
+            self._trace("start.failed", {"reason": "port_recovery_failed"})
+            return 4
         self.lifecycle.transition("LISTENING_LOOPBACK", f"port {self.port}")
 
         # 6) publish descriptor
@@ -209,6 +254,8 @@ class Core:
         if self.lifecycle.signal_count >= 2:
             self._forced.set()
             self._stop.set()
+            sys.stdout.flush()
+            sys.stderr.flush()
             os._exit(130)  # second SIGINT: immediate forced exit
         self._stop.set()
 
@@ -220,15 +267,18 @@ class Core:
         assert self.lifecycle is not None
         signal_name = self.lifecycle.last_signal or "SIGINT"
         self.lifecycle.transition("DRAINING", f"first {signal_name}")
-        drained = self.gate.drain(rc.DRAIN_TIMEOUT_S)
+        drained = self.gate.drain(min(rc.DRAIN_TIMEOUT_S, 8.0))
         self._trace("drain.result", {"drained": drained,
                                      "in_flight": self.gate.in_flight})
         self.lifecycle.transition("CHECKPOINTED", "drain complete")
         self.lifecycle.transition("STOPPING", "closing listeners")
         if self.control is not None:
             self.control.stop()
-        if self._http_server is not None:
-            self._http_server.close()
+        if self._uvicorn_server is not None:
+            # Core-coordinated graceful uvicorn exit (no competing signals)
+            self._uvicorn_server.should_exit = True
+            if self._http_thread is not None:
+                self._http_thread.join(timeout=3)
         # durably remove descriptor
         desc = rid.descriptor_path(self.runtime_root)
         if desc.exists():
@@ -272,9 +322,24 @@ class Core:
                     "identity": self._handshake_view() if self.descriptor else None}
         if cmd == "reset-session":
             count = self.sessions.reset()
+            self._bootstrap_value = None  # next create issues fresh material
             return {"invalidated": count}
         if cmd == "bootstrap.create":
             return self.handle_bootstrap_create()
+        if cmd == "mutation.state":
+            return {"in_flight": self.gate.in_flight,
+                    "admission_open": self.gate._admission_open,
+                    "rejected": self.gate.rejected}
+        if cmd == "mutation.begin":
+            # POC-driven D-backed mutation seam: admit + report in-flight
+            admission = self.gate.admit()
+            self._active_admission = admission
+            return {"in_flight": self.gate.in_flight}
+        if cmd == "mutation.finish":
+            if getattr(self, "_active_admission", None) is not None:
+                self._active_admission.release()
+                self._active_admission = None
+            return {"in_flight": self.gate.in_flight}
         if cmd in ("backup", "export"):
             return self._run_barrier(cmd, args)
         raise ValueError(cmd)
@@ -287,7 +352,7 @@ class Core:
         self.gate.close_admission(f"{kind}_in_progress")
         started = time.monotonic()
         try:
-            drained = self.gate.drain(rc.DRAIN_TIMEOUT_S)
+            drained = self.gate.drain(min(rc.DRAIN_TIMEOUT_S, 8.0))
             if kind == "backup":
                 vault = Vault.open(self.vault_root)
                 manifest = backup_mod.backup(vault, drain_timeout_s=0.1)
@@ -300,7 +365,7 @@ class Core:
                     "manifest_consistency": manifest.get("consistency"),
                 }
             else:
-                outcome = {"kind": "export", "entries": self._export_readonly()}
+                outcome = self._run_export(args)
         finally:
             self.gate.open_admission()
             if self.lifecycle.state == barrier_state:
@@ -315,11 +380,48 @@ class Core:
         self.barrier_ledger.append(ledger)
         return ledger
 
-    def _export_readonly(self) -> int:
-        count = 0
-        for path in sorted(self.vault_root.rglob("*.jsonl")):
-            count += 1
-        return count
+    def _run_export(self, args: dict) -> dict:
+        """Real export: writes files + a manifest under a task-owned dir."""
+        import hashlib as _h
+
+        export_root = Path(args.get("export_root") or
+                           (self.runtime_root / "exports"))
+        export_root.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        export_dir = export_root / f"export-{stamp}"
+        export_dir.mkdir()
+        files = []
+        max_seq = 0
+        chain = None
+        for path in sorted(self.vault_root.rglob("*")):
+            if path.is_file() and path.name != "writer.lock":
+                rel = path.relative_to(self.vault_root)
+                data = path.read_bytes()
+                target = export_dir / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+                files.append({"path": rel.as_posix(),
+                              "sha256": _h.sha256(data).hexdigest(),
+                              "size_bytes": len(data)})
+                if path.name == "events.jsonl":
+                    view = parse_log_bytes(data)
+                    max_seq = max(max_seq, view.last_sequence)
+                    chain = view.last_event_sha256
+        manifest = {"manifest_version": 1, "exported_at": stamp,
+                    "files": files, "max_sequence": max_seq,
+                    "chain_sha256": chain,
+                    "export_dir": export_dir.name}
+        (export_dir / "export-manifest.json").write_text(
+            json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        return {"kind": "export", "entries": len(files),
+                "max_sequence": max_seq, "chain_sha256": chain,
+                "export_dir": str(export_dir), "file_count": len(files)}
+
+
+def parse_log_bytes(data: bytes):
+    from storage.filesystem.neral_vault.events import parse_log
+
+    return parse_log(data)
 
 
 def main(argv: list[str] | None = None) -> int:

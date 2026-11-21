@@ -41,6 +41,8 @@ def request(sock_path: Path, cmd: str, args: dict | None = None,
         return response.get("data") or {}
     except socket.timeout as exc:
         raise ControlError("control.timeout") from exc
+    except ConnectionRefusedError as exc:
+        raise ControlError("control.disconnected", "connection refused") from exc
     except (socket.error, ValueError) as exc:
         raise ControlError("control.malformed_json", str(exc)) from exc
     finally:

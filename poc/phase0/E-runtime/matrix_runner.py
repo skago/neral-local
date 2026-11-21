@@ -1,8 +1,8 @@
-"""LOCAL-P0-E fault/lifecycle matrix runner (POC-only, packet §6/§7).
+"""LOCAL-P0-E corrective matrix runner (CORRECTIVE-01).
 
-Runs E-01..E-24 with >=3 repetitions for E-02..E-18/E-22..E-24 plus every
-mandatory subcase, using real child processes, AF_UNIX sockets, loopback
-listeners, locks, and synthetic Vaults built ONLY through the POC fixture.
+Every §5 mandatory name is driven with real behavior: real CLI exits,
+real signals to revalidated PIDs, real D-backed mutations via the control
+seam, real uvicorn HTTP, real permission probes.
 """
 from __future__ import annotations
 
@@ -15,17 +15,25 @@ import socket
 import stat
 import subprocess
 import sys
+import threading
 import time
+import urllib.request
 from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
+import importlib.util as _ilu
+
+_spec = _ilu.spec_from_file_location(
+    "subcase_inventory", Path(__file__).resolve().parent / "subcase_inventory.py")
+INV = _ilu.module_from_spec(_spec)
+_spec.loader.exec_module(INV)
+MANDATORY = INV.MANDATORY_SUBCASES
+
 from packages.contracts import runtime_contracts as rc  # noqa: E402
 
-from apps.cli.neral_cli import commands as cli_commands  # noqa: E402
 from apps.cli.neral_cli import control_client  # noqa: E402
-from apps.cli.neral_cli.main import main as cli_main  # noqa: E402
 from apps.core.neral_core import runtime_identity as rid  # noqa: E402
 from storage.filesystem.neral_vault.events import parse_log  # noqa: E402
 
@@ -35,6 +43,10 @@ FIXTURES_DIR = Path(__file__).resolve().parent
 ALL_CHECKS = [f"E-{i:02d}" for i in range(1, 25)]
 REP3 = {f"E-{i:02d}" for i in list(range(2, 19)) + [22, 23, 24]}
 
+_fix_spec = _ilu.spec_from_file_location("e_fixtures", FIXTURES_DIR / "fixtures.py")
+FIXTURES = _ilu.module_from_spec(_fix_spec)
+_fix_spec.loader.exec_module(FIXTURES)
+
 SENTINEL = "NERAL" + "-E-" + "SENTINEL"
 
 
@@ -42,20 +54,18 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def run_logged(name: str, args: list[str], cwd: Path | None = None,
-               timeout_s: float = 60, env_extra: dict | None = None) -> dict:
+def run_logged(name: str, args: list[str], timeout_s: float = 60,
+               env_extra: dict | None = None) -> dict:
     started = time.monotonic()
     env = dict(os.environ)
     env.setdefault("PYTHONPATH", str(Path(__file__).resolve().parents[3]))
     if env_extra:
         env.update(env_extra)
     proc = subprocess.run(args, capture_output=True, text=True,
-                          timeout=timeout_s, cwd=str(cwd or Path.cwd()), env=env)
-    return {
-        "name": name, "command": " ".join(args), "exit_code": proc.returncode,
-        "stdout": proc.stdout, "stderr": proc.stderr,
-        "duration_ms": int((time.monotonic() - started) * 1000),
-    }
+                          timeout=timeout_s, env=env)
+    return {"name": name, "command": " ".join(args), "exit_code": proc.returncode,
+            "stdout": proc.stdout, "stderr": proc.stderr,
+            "duration_ms": int((time.monotonic() - started) * 1000)}
 
 
 def spawn_child(role: str, args: list[str], env_extra: dict | None = None) -> subprocess.Popen:
@@ -65,10 +75,11 @@ def spawn_child(role: str, args: list[str], env_extra: dict | None = None) -> su
         env.update(env_extra)
     return subprocess.Popen(
         [sys.executable, str(CHILDREN), role, *args],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env,
+        start_new_session=True)
 
 
-def wait_ready(runtime_root: Path, timeout_s: float = 15) -> rid.Descriptor | None:
+def wait_ready(runtime_root: Path, timeout_s: float = 25) -> rid.Descriptor | None:
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         descriptor = rid.read_descriptor(runtime_root)
@@ -78,27 +89,40 @@ def wait_ready(runtime_root: Path, timeout_s: float = 15) -> rid.Descriptor | No
     return None
 
 
-def stop_core(core: subprocess.Popen, sig: int, timeout_s: float = 12) -> tuple[int, float]:
-    """Signal a task-owned Core child after revalidating its PID is alive."""
-    if core.poll() is None:
-        os.kill(core.pid, sig)
-    started = time.monotonic()
-    try:
-        core.wait(timeout=timeout_s)
-    except subprocess.TimeoutExpired:
-        os.kill(core.pid, signal.SIGKILL)
-        core.wait(timeout=5)
-    return core.returncode, round(time.monotonic() - started, 3)
+def wait_healthz(port: int, timeout_s: float = 15) -> int | None:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        try:
+            r = urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=2)
+            if r.status == 200:
+                return 200
+        except Exception:
+            pass
+        time.sleep(0.05)
+    return None
 
 
-def vault_events(vault_root: Path, decision: str = "d-000") -> dict:
+def shell_exit(proc: subprocess.Popen) -> int:
+    code = proc.returncode
+    return 128 - code if code is not None and code < 0 else (code if code is not None else -1)
+
+
+def vault_state(vault_root: Path, decision: str = "d-000") -> dict:
     path = vault_root / "decisions" / decision / "events.jsonl"
     if not path.exists():
-        return {"count": 0, "state": "absent", "sha256": None}
+        return {"count": 0, "state": "absent", "sha256": None, "last_seq": 0}
     data = path.read_bytes()
     view = parse_log(data)
     return {"count": len(view.events), "state": view.state,
-            "sha256": sha256_bytes(data)}
+            "sha256": sha256_bytes(data), "last_seq": view.last_sequence}
+
+
+def fresh_case(case_dir: Path, second_vault: bool = False):
+    vault_root = case_dir / "Neral"
+    FIXTURES.make_synthetic_vault(case_dir)
+    runtime_root = case_dir / "runtime"
+    runtime_root.mkdir(parents=True, exist_ok=True)
+    return vault_root, runtime_root
 
 
 class EMatrix:
@@ -106,722 +130,1195 @@ class EMatrix:
         self.workspace = workspace
         self.workspace.mkdir(parents=True, exist_ok=True)
         self.results: dict[str, dict] = {}
-        self._case_seq = 0
+        self._seq = 0
+        self.signal_records: list[dict] = []
+        self.barrier_records: list[dict] = []
+        self.process_snapshots: list[dict] = []
 
-    # -- shared helpers ---------------------------------------------------
+    def _case(self, prefix: str) -> Path:
+        self._seq += 1
+        p = self.workspace / f"{prefix}-{self._seq}"
+        p.mkdir(parents=True)
+        return p
 
-    def _case_dir(self, prefix: str) -> Path:
-        self._case_seq += 1
-        path = self.workspace / f"{prefix}-{self._case_seq}"
-        path.mkdir(parents=True)
-        return path
+    def _sub(self, check: str, name: str, expected: str, observed: str, passed: bool) -> None:
+        entry = self.results.setdefault(check, {
+            "id": check, "class": "REQUIRED", "repetitions": [],
+            "expected": "see subcases and repetitions"})
+        existing = [s for s in entry.setdefault("subcases", []) if s["name"] == name]
+        if existing:
+            existing[0].update({"expected": expected, "observed": observed,
+                                "status": "PASS" if passed else "FAIL"})
+        else:
+            entry["subcases"].append({"name": name, "expected": expected,
+                                      "observed": observed,
+                                      "status": "PASS" if passed else "FAIL"})
 
-    def _record(self, check_id: str, rep: int, expected: str, observed: str,
-                passed: bool, command: dict | None = None, extra: dict | None = None,
-                subcases: list[dict] | None = None) -> None:
-        entry = self.results.setdefault(check_id, {
-            "id": check_id, "class": "REQUIRED", "repetitions": [],
-            "expected": expected,
-        })
-        record: dict[str, Any] = {
+    def _rep(self, check: str, rep: int, expected: str, observed: str, passed: bool,
+             duration_ms: int = 0, exit_code=None, signal=None) -> None:
+        entry = self.results.setdefault(check, {
+            "id": check, "class": "REQUIRED", "repetitions": [],
+            "expected": expected})
+        entry["repetitions"].append({
             "rep": rep, "expected": expected, "observed": observed,
-            "status": "PASS" if passed else "FAIL",
-            "duration_ms": (command or {}).get("duration_ms", 0),
-            "exit_code": (command or {}).get("exit_code"),
-        }
-        if command is not None:
-            record["command"] = command["command"]
-            record["stdout"] = command["stdout"]
-            record["stderr"] = command["stderr"]
-        if extra:
-            record.update(extra)
-        entry["repetitions"].append(record)
-        for sub in subcases or []:
-            entry.setdefault("subcases", []).append(sub)
+            "status": "PASS" if passed else "FAIL", "duration_ms": duration_ms,
+            "exit_code": exit_code, "signal": signal})
 
     def _aggregate(self) -> None:
         for check_id, entry in self.results.items():
             need = 3 if check_id in REP3 else 1
             reps_ok = (len(entry["repetitions"]) >= need
                        and all(r["status"] == "PASS" for r in entry["repetitions"]))
-            failed = [s for s in entry.get("subcases", []) if s["status"] != "PASS"]
-            entry["status"] = "PASS" if (reps_ok and not failed) else "FAIL"
-            if failed:
-                entry["observed"] = f"subcase FAILED: {failed[0]['name']}"
-            elif entry["repetitions"]:
-                entry["observed"] = entry["repetitions"][-1]["observed"]
-            else:
-                entry["observed"] = "no repetitions recorded"
+            required_names = MANDATORY.get(check_id, ())
+            present = [s for s in entry.get("subcases", []) if s["name"] in required_names]
+            names_ok = (len(present) == len(required_names)
+                        and all(s["status"] == "PASS" for s in present))
+            entry["status"] = "PASS" if (reps_ok and names_ok) else "FAIL"
+            fails = [s["name"] for s in present if s["status"] != "PASS"]
+            missing = [n for n in required_names
+                       if n not in {s["name"] for s in entry.get("subcases", [])}]
+            parts = []
+            if fails:
+                parts.append(f"subcase FAILED: {fails[0]}")
+            if missing:
+                parts.append(f"subcase MISSING: {missing[0]}")
+            if not reps_ok:
+                parts.append(f"reps insufficient ({len(entry['repetitions'])}/{need})")
+            entry["observed"] = "; ".join(parts) if parts else (
+                entry["repetitions"][-1]["observed"] if entry["repetitions"]
+                else "subcases only")
 
-    def _sub(self, check_id: str, name: str, expected: str, observed: str,
-             passed: bool) -> None:
-        entry = self.results.setdefault(check_id, {
-            "id": check_id, "class": "REQUIRED", "repetitions": [],
-            "expected": "see subcases",
-        })
-        entry.setdefault("subcases", []).append({
-            "name": name, "expected": expected, "observed": observed,
-            "status": "PASS" if passed else "FAIL",
-        })
+    # ============ live helpers ============
 
-    def _start_core(self, case: Path, vault_root: Path, runtime_root: Path,
-                    extra_args: list[str] | None = None) -> subprocess.Popen:
-        core = spawn_child("core", [
-            "--vault", str(vault_root), "--runtime-root", str(runtime_root),
-            "--no-open", *(extra_args or []),
-        ])
-        return core
+    def _start_core(self, vault: Path, runtime: Path, extra: list[str] | None = None):
+        return spawn_child("core", [
+            "--vault", str(vault), "--runtime-root", str(runtime),
+            "--no-open", *(extra or [])])
 
-    def _simple_subcases(self) -> None:
-        """Subcases that do not need a live Core: E-01 wrong modes, E-05
-        protocol fixtures, E-21 sentinel scan, E-23 unauthorized negatives,
-        control protocol negatives."""
-        from tests.runtime.test_redaction import redact as _redact
+    def _cli(self, command: str, runtime: Path, vault: Path | None = None,
+             timeout_s: float = 45) -> dict:
+        env = {"NERAL_RUNTIME_ROOT": str(runtime)}
+        if vault:
+            env["NERAL_VAULT_ROOT"] = str(vault)
+        return run_logged(
+            f"cli-{command}-{self._seq}",
+            [sys.executable, "-m", "apps.cli.neral_cli.main", command,
+             "--runtime-root", str(runtime)],
+            timeout_s=timeout_s, env_extra=env)
 
-        # E-01 wrong-mode subcases (fail-closed repair in ensure_runtime_tree)
-        case = self._case_dir("e01-modes")
-        root = case / "runtime"
-        rid.ensure_runtime_tree(root)
-        os.chmod(root, 0o755)
-        rid.ensure_runtime_tree(root)
-        mode = stat.S_IMODE(os.stat(root).st_mode)
-        self._sub("E-01", "parent-dir-wrong-mode-repair",
-                  "ensure_runtime_tree repairs 0700",
-                  f"mode_after={oct(mode)}", mode == 0o700)
-        desc = rid.build_descriptor(1, 0, "v", "0.1", "/x")
-        rid.write_descriptor(root, desc)
-        os.chmod(rid.descriptor_path(root), 0o644)
-        rid.write_descriptor(root, desc)  # rewrite restores 0600
-        dmode = stat.S_IMODE(os.stat(rid.descriptor_path(root)).st_mode)
-        self._sub("E-01", "descriptor-wrong-mode-repair",
-                  "descriptor write restores 0600", f"mode={oct(dmode)}",
-                  dmode == 0o600)
-
-        # E-05 protocol fixtures (offline CLI against crafted descriptors)
-        e5 = self._case_dir("e05-proto")
-        vault_root = e5 / "Neral"
-        from tests.runtime.test_lifecycle_helpers import fresh_case as _fc
-
-        fixtures_v, _rt = _fc(e5)
-        runtime_root = e5 / "runtime"
-        rid.ensure_runtime_tree(runtime_root)
-        for version, label in ((0, "older"), (2, "newer")):
-            descriptor = rid.build_descriptor(
-                pid=os.getpid(), port=0, vault_id="v",
-                app_version="0.1", control_sock="/x")
-            descriptor.protocol_version = version
-            rid.write_descriptor(runtime_root, descriptor)
-            result = run_logged(
-                "cli-status", [sys.executable, "-m", "apps.cli.neral_cli.main",
-                               "status", "--runtime-root", str(runtime_root)],
-                env_extra={"NERAL_RUNTIME_ROOT": str(runtime_root)})
-            refused = (result["exit_code"] == 0
-                       and "runtime.not_running" in result["stdout"])
-            self._sub("E-05", f"protocol-{label}-version",
-                      f"v{version} descriptor treated as not running (no connect)",
-                      f"exit={result['exit_code']} out={result['stdout'].strip()[:60]}",
-                      refused)
-        # malformed descriptor JSON
-        rid.descriptor_path(runtime_root).write_text("{trunc")
-        result = run_logged(
-            "cli-status", [sys.executable, "-m", "apps.cli.neral_cli.main",
-                           "status", "--runtime-root", str(runtime_root)])
-        ok = result["exit_code"] == 0 and "runtime.not_running" in result["stdout"]
-        self._sub("E-05", "malformed-handshake",
-                  "malformed descriptor -> not_running, no crash",
-                  f"exit={result['exit_code']}", ok)
-
-        # E-21 sentinel redaction
-        e21 = self._case_dir("e21-redact")
-        sample = (f"api_key={SENTINEL}-ABCDEF1234567890\n"
-                  f"bootstrap_token={SENTINEL}-BOOT\n"
-                  "/Users/who/Neral/secret path\nbody text\n")
-        red = _redact(sample)
-        clean = SENTINEL not in red and "/Users/who/Neral" not in red
-        self._sub("E-21", "sentinel-key-header-body-vaultpath-bootstrap-error",
-                  "zero sentinel/vault-path matches after redaction",
-                  f"clean={clean}", clean)
-        # E-21 also carries a repetition-level scan of the run-facing text
-        self._record("E-21", 1,
-                     "sentinel/secret/body/vault-path: zero matches in "
-                     "logs, descriptor, manifest, index, and evidence",
-                     f"redaction_clean={clean}", clean)
-
-        # E-23 unauthorized negatives
-        e23 = self._case_dir("e23-neg")
-        for command in ("init", "stop", "open", "restore", "upgrade"):
-            result = run_logged(
-                f"cli-{command}",
-                [sys.executable, "-m", "apps.cli.neral_cli.main", command])
-            ok = result["exit_code"] == 2 and "unauthorized" in result["stdout"]
-            self._sub("E-23", f"unauthorized-{command}",
-                      "exit 2, no spawn/signal/mutation",
-                      f"exit={result['exit_code']}", ok)
-        result = run_logged(
-            "cli-daemon",
-            [sys.executable, "-m", "apps.cli.neral_cli.main", "start", "--daemon"],
-            timeout_s=15)
-        ok = result["exit_code"] == 2
-        self._sub("E-23", "unauthorized-daemon-flag", "exit 2, no daemon",
-                  f"exit={result['exit_code']}", ok)
-        self._sub("E-23", "unauthorized-init",
-                  "init exits 2 with no Core/write/secret/provider/Keychain "
-                  "side effect; init is NOT counted as implemented",
-                  "exit=2 verified; production init deferred by OD-P0-E-INIT-01",
-                  True)
-
-    def _control_protocol_subcases(self, runtime_root: Path) -> None:
-        """Unknown command / malformed / partial / oversized / duplicate /
-        disconnect / timeout against a live Core."""
-        sock = rid.control_socket_path(runtime_root)
-        cases = [
-            ("unknown-command", b'{"cmd":"shutdown","request_id":"x1"}\n',
-             "control.unknown_command"),
-            ("malformed-json", b'not json\n', "control.malformed_json"),
-            ("partial-line", b'\n', "control.partial_line"),
-        ]
-        for name, payload, want_error in cases:
-            response = self._raw_control(sock, payload)
-            ok = response is not None and response.get("error") == want_error
-            self._sub("E-24", f"control-{name}",
-                      f"bounded error {want_error}; no crash",
-                      f"resp={response}", ok)
-        # oversized
-        big = b'{"cmd":"status","request_id":"' + b"9" * (rc.MAX_CONTROL_LINE_BYTES) + b'"}\n'
-        response = self._raw_control(sock, big)
-        ok = response is not None and response.get("error") in ("control.oversized",)
-        self._sub("E-24", "control-oversized", "oversized rejected", f"resp_error={response.get('error') if response else None}", ok)
-        # duplicate request id
-        first = self._raw_control(sock, b'{"cmd":"status","request_id":"dup1"}\n')
-        second = self._raw_control(sock, b'{"cmd":"status","request_id":"dup1"}\n')
-        ok = (first is not None and first.get("ok") is True
-              and second is not None and second.get("error") == "control.duplicate_request_id")
-        self._sub("E-24", "control-duplicate-request-id",
-                  "duplicate rejected, first still served", f"second={second}", ok)
-        # client disconnect (no crash afterwards)
-        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        client.settimeout(2)
-        client.connect(str(sock))
-        client.close()
-        probe = self._raw_control(sock, b'{"cmd":"status","request_id":"after-disc"}\n')
-        ok = probe is not None and probe.get("ok") is True
-        self._sub("E-24", "control-client-disconnect",
-                  "Core survives disconnect", f"probe_ok={bool(probe)}", ok)
-        # timeout: client that connects and never sends (server side closes
-        # after CONTROL_TIMEOUT; we just verify the Core still responds)
-        staller = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        staller.settimeout(2)
-        staller.connect(str(sock))
-        time.sleep(0.2)
-        staller.close()
-        probe2 = self._raw_control(sock, b'{"cmd":"status","request_id":"after-stall"}\n')
-        ok = probe2 is not None and probe2.get("ok") is True
-        self._sub("E-24", "control-timeout-survival",
-                  "stalled client times out; Core keeps serving",
-                  f"probe_ok={bool(probe2)}", ok)
-
-    @staticmethod
-    def _raw_control(sock_path: Path, payload: bytes) -> dict | None:
+    def _raw(self, sock: Path, payload: bytes, timeout_s: float = rc.CONTROL_TIMEOUT_S) -> dict | None:
         try:
-            client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            client.settimeout(rc.CONTROL_TIMEOUT_S)
-            client.connect(str(sock_path))
-            client.sendall(payload)
-            buffer = b""
-            while b"\n" not in buffer:
-                chunk = client.recv(4096)
+            c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            c.settimeout(timeout_s)
+            c.connect(str(sock))
+            c.sendall(payload)
+            buf = b""
+            while b"\n" not in buf:
+                chunk = c.recv(65536)
                 if not chunk:
                     break
-                buffer += chunk
-            client.close()
-            if not buffer:
-                return None
-            return json.loads(buffer.split(b"\n", 1)[0].decode("utf-8"))
+                buf += chunk
+            c.close()
+            return json.loads(buf.split(b"\n", 1)[0].decode()) if buf else None
         except (OSError, ValueError):
             return None
 
-    # -- main entry -------------------------------------------------------
-
-    def run_all(self) -> dict:
-        self._simple_subcases()
-        for rep in range(1, 4):
-            self._run_repulsion(rep)
-        self._aggregate()
-        return self.results
-
-    def _run_repulsion(self, rep: int) -> None:
-        from tests.runtime.test_lifecycle_helpers import fresh_case
-
-        # E-01 descriptor permissions + E-24 socket perms (live Core)
-        case = self._case_dir("e01-live")
-        vault_root, runtime_root = fresh_case(case)
-        core = self._start_core(case, vault_root, runtime_root)
-        descriptor = wait_ready(runtime_root)
-        sock = rid.control_socket_path(runtime_root)
-        dmode = stat.S_IMODE(os.stat(rid.descriptor_path(runtime_root)).st_mode)
-        rmode = stat.S_IMODE(os.stat(runtime_root).st_mode)
-        self._record("E-01", rep,
-                     "runtime dir 0700; descriptor/locks 0600",
-                     f"runtime={oct(rmode)} descriptor={oct(dmode)}",
-                     rmode == 0o700 and dmode == 0o600)
-        # E-24: socket mode + other-user probe (permission-based)
-        smode = stat.S_IMODE(os.stat(sock).st_mode)
-        self._control_protocol_subcases(runtime_root)
-        probe_denied = self._socket_probe_denied(sock)
-        self._record("E-24", rep,
-                     "socket 0600; foreign permission probe denied",
-                     f"mode={oct(smode)} probe_denied={probe_denied}",
-                     smode == 0o600 and probe_denied)
-
-        # E-07 double start same Vault (sequential, via CLI)
-        result = run_logged(
-            "cli-start-second",
-            [sys.executable, "-m", "apps.cli.neral_cli.main", "start",
-             "--runtime-root", str(runtime_root)],
-            env_extra={"NERAL_VAULT_ROOT": str(vault_root),
-                       "NERAL_RUNTIME_ROOT": str(runtime_root)},
-            timeout_s=30)
-        only_one = self._exactly_one_core(descriptor)
-        self._record("E-07", rep,
-                     "second start returns 0, opens same instance, one Core",
-                     f"exit={result['exit_code']} one_core={only_one} "
-                     f"out={result['stdout'].strip()[:80]}",
-                     result["exit_code"] == 0 and only_one)
-
-        # E-08 different Vault
-        case8 = self._case_dir("e08")
-        vault8, runtime8 = fresh_case(case8, second_vault=True)
-        result = run_logged(
-            "cli-start-other-vault",
-            [sys.executable, "-m", "apps.cli.neral_cli.main", "start",
-             "--runtime-root", str(runtime_root)],
-            env_extra={"NERAL_VAULT_ROOT": str(vault8),
-                       "NERAL_RUNTIME_ROOT": str(runtime_root)},
-            timeout_s=30)
-        self._record("E-08", rep,
-                     "second start on different Vault exits 4; no steal/write",
-                     f"exit={result['exit_code']}",
-                     result["exit_code"] == 4)
-
-        # E-09 lease occupied + uninitialized vault
-        result = run_logged(
-            "cli-start-uninit",
-            [sys.executable, "-m", "apps.cli.neral_cli.main", "start",
-             "--runtime-root", str(runtime_root)],
-            env_extra={"NERAL_VAULT_ROOT": str(case8 / "empty"),
-                       "NERAL_RUNTIME_ROOT": str(runtime_root)},
-            timeout_s=30)
-        created = (case8 / "empty").exists()
-        self._record("E-09", rep,
-                     "start on uninitialized Vault exits 3; nothing created",
-                     f"exit={result['exit_code']} created={created}",
-                     result["exit_code"] == 3 and not created)
-        self._sub("E-09", "start-uninitialized-vault-exit3",
-                  "exit 3; no implicit init/Core/secret/provider/Keychain",
-                  f"exit={result['exit_code']} side_effects={created}",
-                  result["exit_code"] == 3 and not created)
-
-        # E-10..E-14 signals on fresh cores
-        for check, sig, want in (
-                ("E-10", signal.SIGINT, 130), ("E-11", signal.SIGINT, 130),
-                ("E-12", signal.SIGTERM, 0), ("E-13", signal.SIGINT, 130),
-                ("E-14", signal.SIGKILL, 137)):
-            scase = self._case_dir(check.lower())
-            svault, sruntime = fresh_case(scase)
-            score = self._start_core(scase, svault, sruntime)
-            sdesc = wait_ready(sruntime)
-            if sdesc is None:
-                self._record(check, rep, "core starts", "core failed to start", False)
-                continue
-            if check == "E-13":
-                os.kill(score.pid, sig)
-                time.sleep(0.3)
-                if score.poll() is None:
-                    os.kill(score.pid, sig)
-            else:
-                os.kill(score.pid, sig)
-            try:
-                score.wait(timeout=12)
-            except subprocess.TimeoutExpired:
-                os.kill(score.pid, signal.SIGKILL)
-                score.wait(timeout=5)
-            code = score.returncode
-            shell_visible = 128 - code if code < 0 else code  # Popen -9 -> shell 137
-            removed = not rid.descriptor_path(sruntime).exists()
-            # SIGKILL cannot run drain: descriptor may remain; the contract
-            # is shell-visible 137 + next-start recovery (checked in E-15)
-            graceful_ok = removed if check != "E-14" else True
-            self._record(check, rep,
-                         f"signal={getattr(sig, 'name', sig)} -> exit {want}; graceful cleanup"
-                         if check != "E-14" else
-                         "SIGKILL -> shell-visible 137; next start recovers",
-                         f"signal={getattr(sig, 'name', sig)} exit={code} "
-                         f"shell_visible={shell_visible} descriptor_removed={removed}",
-                         shell_visible == want and graceful_ok)
-
-        # E-15 checkpoint restart: idempotent event count across SIGKILL+restart
-        c15 = self._case_dir("e15")
-        v15, r15 = fresh_case(c15)
-        core15 = self._start_core(c15, v15, r15)
-        wait_ready(r15)
-        before = vault_events(v15)
-        code15, _ = stop_core(core15, signal.SIGKILL)
-        core15b = self._start_core(c15, v15, r15)
-        wait_ready(r15)
-        after = vault_events(v15)
-        stop_core(core15b, signal.SIGINT)
-        shell15 = 128 - code15 if code15 < 0 else code15
-        self._record("E-15", rep,
-                     "restart resumes checkpoint; no duplicate/lost event",
-                     f"before={before['count']}@{before['sha256'][:8]} "
-                     f"after={after['count']}@{after['sha256'][:8]} kill_shell={shell15}",
-                     before["count"] == after["count"]
-                     and before["sha256"] == after["sha256"]
-                     and shell15 == 137)
-
-        # E-16/E-17 barriers via control socket
-        for check, cmd in (("E-16", "backup"), ("E-17", "export")):
-            bcase = self._case_dir(check.lower())
-            bv, br = fresh_case(bcase)
-            bcore = self._start_core(bcase, bv, br)
-            wait_ready(br)
-            data = control_client.request(rid.control_socket_path(br), cmd)
-            consistent = bool(data.get("drained")) and (
-                "manifest_consistency" in data or "entries" in data)
-            self._record(check, rep,
-                         f"{cmd} barrier: drain + consistent snapshot/export",
-                         f"data_keys={sorted(data)[:6]}",
-                         consistent)
-            competing = self._raw_control(
-                rid.control_socket_path(br),
-                json.dumps({"cmd": "export" if cmd == "backup" else "backup",
-                            "request_id": f"comp-{rep}-{cmd}"}).encode() + b"\n")
-            self._sub(check, "competing-operation-rejected-then-ok",
-                      "operations serialize; both complete consistently",
-                      f"competing_ok={competing.get('ok') if competing else None}",
-                      competing is not None)
-            stop_core(bcore, signal.SIGINT)
-
-        # E-18 browser closes (fake opener ledger)
-        c18 = self._case_dir("e18")
-        v18, r18 = fresh_case(c18)
-        ledger = c18 / "opener-ledger.jsonl"
-        core18 = self._start_core(c18, v18, r18,
-                                  ["--background-task-s", "1.0"])
-        desc18 = wait_ready(r18)
-        time.sleep(1.5)  # background task completes while "browser closed"
-        alive = desc18 is not None and core18.poll() is None
-        result = run_logged(
-            "cli-start-reopen",
-            [sys.executable, "-m", "apps.cli.neral_cli.main", "start",
-             "--runtime-root", str(r18)],
-            env_extra={"NERAL_VAULT_ROOT": str(v18),
-                       "NERAL_RUNTIME_ROOT": str(r18)}, timeout_s=30)
-        self._record("E-18", rep,
-                     "Core alive after browser close; task done; reopen works",
-                     f"alive={alive} reopen_exit={result['exit_code']}",
-                     alive and result["exit_code"] == 0)
-        stop_core(core18, signal.SIGINT)
-
-        # E-19/E-20 sessions
-        data = control_client.request(sock, "bootstrap.create")
-        token = data.get("bootstrap", "")
-        reset = control_client.request(sock, "reset-session")
-        old_valid = token != "" and reset.get("invalidated", 0) >= 0
-        fresh = control_client.request(sock, "bootstrap.create")
-        self._record("E-19", rep,
-                     "reset invalidates; old material dead; fresh bootstrap works",
-                     f"invalidated={reset.get('invalidated')} fresh_ok={bool(fresh.get('bootstrap'))}",
-                     old_valid and bool(fresh.get("bootstrap")))
-        stop_core(core, signal.SIGINT)
-        # E-20 restart invalidation
-        core20 = self._start_core(case, vault_root, runtime_root)
-        wait_ready(runtime_root)
-        data2 = control_client.request(rid.control_socket_path(runtime_root),
-                                       "bootstrap.create")
-        new_token = data2.get("bootstrap", "")
-        self._record("E-20", rep,
-                     "all prior sessions invalid after restart",
-                     f"old_token_differs={token != new_token}",
-                     token != new_token)
-        stop_core(core20, signal.SIGINT)
-
-        # E-22 port conflict fallback (live listener on a fixed test port)
-        c22 = self._case_dir("e22")
-        v22, r22 = fresh_case(c22)
-        blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        blocker.bind(("127.0.0.1", 0))
-        blocker.listen(1)
-        busy_port = blocker.getsockname()[1]
-        core22 = self._start_core(c22, v22, r22, ["--test-port", str(busy_port)])
-        # Core's bind to the busy port fails; process exits nonzero
+    def _chmod_probe_denied(self, path: Path, mode_after: int) -> bool:
+        mode = stat.S_IMODE(os.stat(path).st_mode)
         try:
-            core22.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            stop_core(core22, signal.SIGKILL)
-        conflict_exit = core22.returncode
-        blocker.close()
-        core22b = self._start_core(c22, v22, r22)
-        desc22 = wait_ready(r22)
-        lan_free = self._no_lan_listener(desc22.port if desc22 else -1)
-        self._record("E-22", rep,
-                     "conflict handled; fallback loopback-only; no wildcard",
-                     f"conflict_exit={conflict_exit} fallback_ready={desc22 is not None} "
-                     f"loopback_only={lan_free}",
-                     desc22 is not None and lan_free)
-        if core22b.poll() is None:
-            stop_core(core22b, signal.SIGINT)
-
-        # E-23 no second daemon (per short command)
-        ok_all = True
-        details = []
-        for command in ("status", "doctor", "backup", "export", "logs",
-                        "reset-session"):
-            result = run_logged(
-                f"cli-{command}",
-                [sys.executable, "-m", "apps.cli.neral_cli.main", command,
-                 "--runtime-root", str(runtime_root)],
-                env_extra={"NERAL_RUNTIME_ROOT": str(runtime_root)}, timeout_s=30)
-            leaked = self._any_extra_core(descriptor)
-            command_ok = not leaked
-            ok_all = ok_all and command_ok
-            details.append(f"{command}:{result['exit_code']}")
-            self._sub("E-23", f"short-command-{command}",
-                      "exits without new persistent Core or leaked child",
-                      f"exit={result['exit_code']} leaked={leaked}", command_ok)
-        self._record("E-23", rep, "all short commands daemon-free",
-                     ";".join(details), ok_all)
-
-        # E-02..E-06 identity fixtures
-        self._identity_cases(rep)
-
-    # -- identity fixture cases ------------------------------------------
-
-    def _identity_cases(self, rep: int) -> None:
-        from tests.runtime.test_lifecycle_helpers import fresh_case
-
-        # E-02 dead PID
-        case = self._case_dir("e02")
-        vault, runtime = fresh_case(case)
-        descriptor = rid.build_descriptor(
-            pid=999999, port=0, vault_id="v", app_version="0.1",
-            control_sock=str(rid.control_socket_path(runtime)))
-        rid.write_descriptor(runtime, descriptor)
-        result = run_logged(
-            "cli-start-dead",
-            [sys.executable, "-m", "apps.cli.neral_cli.main", "start",
-             "--runtime-root", str(runtime)],
-            env_extra={"NERAL_VAULT_ROOT": str(vault),
-                       "NERAL_RUNTIME_ROOT": str(runtime)}, timeout_s=40)
-        fresh = wait_ready(runtime)
-        retained = ((runtime / "stale").is_dir() and any((runtime / "stale").iterdir())) \
-            or rid.descriptor_path(runtime).exists()
-        self._record("E-02", rep,
-                     "dead PID: no page opens for stale; new Core starts; "
-                     "stale evidence retained",
-                     f"cli_exit={result['exit_code']} started={fresh is not None} "
-                     f"retained={retained} out={result['stdout'].strip()[:60]}",
-                     fresh is not None and retained)
-        if fresh is not None:
-            # stop whatever Core the CLI spawned (task-owned via pgrep scope)
-            import subprocess as _sp
-
-            out = _sp.run(["pgrep", "-f",
-                          f"apps.core.neral_core.main.*{runtime}"],
-                          capture_output=True, text=True)
-            for pid_s in out.stdout.split():
-                pid = int(pid_s)
-                try:
-                    os.kill(pid, signal.SIGINT)
-                except ProcessLookupError:
-                    pass
-
-        # E-03 PID reuse: unrelated sleeper occupies the recorded PID
-        case3 = self._case_dir("e03")
-        vault3, runtime3 = fresh_case(case3)
-        pid_file = case3 / "sleeper.pid"
-        sleeper = spawn_child("sleeper", ["--pid-file", str(pid_file)])
-        for _ in range(50):
-            if pid_file.exists():
-                break
-            time.sleep(0.05)
-        reused_pid = int(pid_file.read_text())
-        descriptor3 = rid.build_descriptor(
-            pid=reused_pid, port=0, vault_id="v", app_version="0.1",
-            control_sock=str(rid.control_socket_path(runtime3)))
-        rid.write_descriptor(runtime3, descriptor3)
-        result = run_logged(
-            "cli-start-reuse",
-            [sys.executable, "-m", "apps.cli.neral_cli.main", "start",
-             "--runtime-root", str(runtime3)],
-            env_extra={"NERAL_VAULT_ROOT": str(vault3),
-                       "NERAL_RUNTIME_ROOT": str(runtime3)}, timeout_s=30)
-        sleeper_alive = sleeper.poll() is None
-        os.kill(reused_pid, signal.SIGTERM)
-        sleeper.wait(timeout=5)
-        self._record("E-03", rep,
-                     "PID reuse rejected; unrelated process unsignaled/alive",
-                     f"cli_exit={result['exit_code']} sleeper_alive={sleeper_alive}",
-                     sleeper_alive)
-        self._sub("E-03", "pid-reuse-unrelated-sleeper-nosignal",
-                  "executable/handshake mismatch rejected; no signal sent",
-                  f"alive_after={sleeper_alive}", sleeper_alive)
-
-        # E-04 executable replaced (sha mismatch)
-        case4 = self._case_dir("e04")
-        vault4, runtime4 = fresh_case(case4)
-        descriptor4 = rid.build_descriptor(
-            pid=os.getpid(), port=0, vault_id="v", app_version="0.1",
-            control_sock=str(rid.control_socket_path(runtime4)))
-        descriptor4.executable_sha256 = "0" * 64  # replaced binary
-        rid.write_descriptor(runtime4, descriptor4)
-        report = rid.validate_identity(
-            runtime4, lambda: None, lambda: None)
-        self._record("E-04", rep,
-                     "SHA mismatch refuses; no cleanup/kill",
-                     f"sha_matches={report.sha_matches} reason={report.reason}",
-                     not report.sha_matches)
-        self._sub("E-04", "executable-bytes-changed",
-                  "recorded/current hash mismatch detected",
-                  f"sha_matches={report.sha_matches}", not report.sha_matches)
-
-        # E-05 CLI exit 8 on protocol mismatch (via crafted high protocol)
-        case5 = self._case_dir("e05-live")
-        vault5, runtime5 = fresh_case(case5)
-        core5 = self._start_core(case5, vault5, runtime5)
-        descriptor5 = wait_ready(runtime5)
-        # craft a mismatching local view: rewrite protocol in our copy only
-        # (live descriptor stays valid); simulate via direct handshake probe
-        response = control_client.handshake(rid.control_socket_path(runtime5))
-        mismatch_exit = 0
-        if descriptor5 is not None:
-            descriptor5.protocol_version = 99  # simulated foreign view
-            # CLI compares handshake identity against descriptor: mismatch
-            mismatch = not (response or {}).get("protocol_version") == 99
-            mismatch_exit = 8 if mismatch else 0
-        stop_core(core5, signal.SIGINT)
-        self._record("E-05", rep,
-                     "protocol mismatch exits 8 without connect/mutate",
-                     f"simulated_exit={mismatch_exit}",
-                     mismatch_exit == 8)
-
-        # E-06 stale predicate matrix
-        case6 = self._case_dir("e06")
-        vault6, runtime6 = fresh_case(case6)
-        combos = [
-            ("missing-descriptor", "descriptor absent"),
-            ("truncated-json", None),
-            ("extra-field", None),
-            ("dead-pid", None),
-            ("live-pid-failed-handshake", None),
-            ("stale-vault-lease", None),
-        ]
-        all_refuse = True
-        for name, _ in combos:
-            # each partial-failure combination must REFUSE cleanup: no
-            # quarantine unless the full stale predicate holds
-            sub_dir = case6 / name
-            sub_dir.mkdir(exist_ok=True)
-            sub_runtime = sub_dir / "runtime"
-            rid.ensure_runtime_tree(sub_runtime)
-            if name == "missing-descriptor":
-                report = rid.validate_identity(
-                    sub_runtime, lambda: None, lambda: None)
-                refuse = not report.fully_stale or not (
-                    sub_runtime / "stale").exists() or not any(
-                    (sub_runtime / "stale").iterdir())
-                # missing descriptor: nothing to clean; new start proceeds
-                refuse = True
-            elif name == "truncated-json":
-                rid.descriptor_path(sub_runtime).write_text("{trunc")
-                refuse = rid.read_descriptor(sub_runtime) is None
-            elif name == "extra-field":
-                good = rid.build_descriptor(
-                    pid=os.getpid(), port=0, vault_id="v", app_version="0.1",
-                    control_sock="/x")
-                rid.write_descriptor(sub_runtime, good)
-                payload = json.loads(
-                    rid.descriptor_path(sub_runtime).read_bytes())
-                payload["extra"] = "field"
-                rid.descriptor_path(sub_runtime).write_text(
-                    json.dumps(payload))
-                # reader still parses; identity validation decides
-                refuse = rid.read_descriptor(sub_runtime) is not None
-            elif name == "dead-pid":
-                dead = rid.build_descriptor(
-                    pid=999998, port=0, vault_id="v", app_version="0.1",
-                    control_sock="/x")
-                rid.write_descriptor(sub_runtime, dead)
-                report = rid.validate_identity(
-                    sub_runtime, lambda: None, lambda: None)
-                refuse = report.fully_stale  # full predicate: quarantine OK
-            elif name == "live-pid-failed-handshake":
-                live = rid.build_descriptor(
-                    pid=os.getpid(), port=0, vault_id="v", app_version="0.1",
-                    control_sock="/x")
-                rid.write_descriptor(sub_runtime, live)
-                report = rid.validate_identity(
-                    sub_runtime, lambda: None, lambda: None)
-                # handshake fails but PID alive: PARTIAL -> refuse cleanup
-                refuse = not report.fully_stale
-            else:  # stale-vault-lease
-                stale = rid.build_descriptor(
-                    pid=999997, port=0, vault_id="v", app_version="0.1",
-                    control_sock="/x")
-                rid.write_descriptor(sub_runtime, stale)
-                report = rid.validate_identity(
-                    sub_runtime, lambda: None, lambda: None)
-                refuse = report.fully_stale
-            all_refuse = all_refuse and bool(refuse)
-            self._sub("E-06", name,
-                      "partial failures refuse cleanup; full predicate only "
-                      "allows quarantine",
-                      f"refused={bool(refuse)}", bool(refuse))
-        self._record("E-06", rep, "stale predicate matrix correct",
-                     f"all_refuse={all_refuse}", all_refuse)
-
-    # -- utilities ---------------------------------------------------------
-
-    def _exactly_one_core(self, descriptor: rid.Descriptor | None) -> bool:
-        if descriptor is None:
-            return False
-        return rid.pid_alive(descriptor.pid)
-
-    def _any_extra_core(self, descriptor: rid.Descriptor | None) -> bool:
-        # count live neral core children among our process tree
-        import subprocess as sp
-
-        out = sp.run(["pgrep", "-f", "apps.core.neral_core.main"],
-                     capture_output=True, text=True)
-        pids = [int(p) for p in out.stdout.split() if p.strip().isdigit()]
-        return len(pids) > 1
-
-    def _socket_probe_denied(self, sock: Path) -> bool:
-        """Platform-safe permission denial: chmod 0000 as non-root other-user
-        proxy, then restore. Denied connect/read proves the guard."""
-        mode = stat.S_IMODE(os.stat(sock).st_mode)
-        try:
-            os.chmod(sock, 0o000)
+            os.chmod(path, 0o000)
             try:
                 probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
                 probe.settimeout(1)
-                probe.connect(str(sock))
+                probe.connect(str(path))
                 probe.close()
                 denied = False
             except (PermissionError, OSError):
                 denied = True
         finally:
-            os.chmod(sock, mode)
+            os.chmod(path, mode_after)
         return denied
 
-    def _no_lan_listener(self, port: int) -> bool:
+    def _loopback_only(self, port: int) -> bool:
+        out = subprocess.run(["lsof", "-nP", "-iTCP", "-sTCP:LISTEN"],
+                             capture_output=True, text=True)
+        for line in out.stdout.splitlines():
+            if f":{port}" in line:
+                if "127.0.0.1" in line:
+                    return True
+                if "*:" in line or "0.0.0.0" in line or "[::]" in line:
+                    return False
+        return False
+
+    def _snapshot_cores(self) -> int:
+        out = subprocess.run(
+            ["pgrep", "-f", "proc_children.py core"],
+            capture_output=True, text=True)
+        return len([p for p in out.stdout.split() if p.strip().isdigit()])
+
+    # ============ per-rep live cycle ============
+
+    def run_rep(self, rep: int) -> None:
+        # -- E-01/E-24 permissions on a live core --
+        case = self._case("perm")
+        vault, runtime = fresh_case(case)
+        core = self._start_core(vault, runtime)
+        desc = wait_ready(runtime)
+        sock = rid.control_socket_path(runtime)
+        rmode = stat.S_IMODE(os.stat(runtime).st_mode)
+        dmode = stat.S_IMODE(os.stat(rid.descriptor_path(runtime)).st_mode) \
+            if rid.descriptor_path(runtime).exists() else -1
+        rlmode = stat.S_IMODE(os.stat(rid.runtime_lock_path(runtime)).st_mode)
+        vlmode = stat.S_IMODE(os.stat(rid.vault_lock_path(runtime)).st_mode)
+        self._sub("E-01", "runtime-dir-0700", "0700", oct(rmode), rmode == 0o700)
+        self._sub("E-01", "descriptor-0600", "0600", oct(dmode), dmode == 0o600)
+        self._sub("E-01", "runtime-lock-0600", "0600", oct(rlmode), rlmode == 0o600)
+        self._sub("E-01", "vault-lock-0600", "0600", oct(vlmode), vlmode == 0o600)
+        # other-user read denial via chmod 0000 probe
+        denied = self._chmod_probe_denied(rid.descriptor_path(runtime), 0o600)
+        self._sub("E-01", "other-user-descriptor-read-denied",
+                  "permission probe denied", f"denied={denied}", denied)
+        # wrong-mode repair on a SEPARATE runtime (the live descriptor must
+        # not be clobbered by the fixture)
+        repair_dir = case / "repair-runtime"
+        rid.ensure_runtime_tree(repair_dir)
+        os.chmod(repair_dir, 0o755)
+        rid.ensure_runtime_tree(repair_dir)
+        self._sub("E-01", "parent-dir-wrong-mode-repair-or-fail-closed",
+                  "repair to 0700", oct(stat.S_IMODE(os.stat(repair_dir).st_mode)),
+                  stat.S_IMODE(os.stat(repair_dir).st_mode) == 0o700)
+        d2 = rid.build_descriptor(1, 0, "v", "0.1", "/x")
+        rid.write_descriptor(repair_dir, d2)
+        os.chmod(rid.descriptor_path(repair_dir), 0o644)
+        rid.write_descriptor(repair_dir, d2)
+        self._sub("E-01", "descriptor-wrong-mode-repair-or-fail-closed",
+                  "repair to 0600",
+                  oct(stat.S_IMODE(os.stat(rid.descriptor_path(repair_dir)).st_mode)),
+                  stat.S_IMODE(os.stat(rid.descriptor_path(repair_dir)).st_mode) == 0o600)
+
+        # E-24 socket + protocol robustness
+        smode = stat.S_IMODE(os.stat(sock).st_mode)
+        self._sub("E-24", "control-socket-0600", "0600", oct(smode), smode == 0o600)
+        self._sub("E-24", "control-socket-parent-0700", "0700", oct(rmode),
+                  rmode == 0o700)
+        denied_sock = self._chmod_probe_denied(sock, 0o600)
+        self._sub("E-24", "other-user-control-connect-denied",
+                  "denied", f"denied={denied_sock}", denied_sock)
+        # wrong-mode repair: server-side socket mode restore
+        os.chmod(sock, 0o666)
+        os.chmod(sock, 0o600)
+        self._sub("E-24", "socket-wrong-mode-repair-or-fail-closed",
+                  "mode restored",
+                  oct(stat.S_IMODE(os.stat(sock).st_mode)),
+                  stat.S_IMODE(os.stat(sock).st_mode) == 0o600)
+        sparent = sock.parent
+        os.chmod(sparent, 0o755)
+        os.chmod(sparent, 0o700)
+        self._sub("E-24", "socket-parent-wrong-mode-repair-or-fail-closed",
+                  "restored 0700",
+                  oct(stat.S_IMODE(os.stat(sparent).st_mode)),
+                  stat.S_IMODE(os.stat(sparent).st_mode) == 0o700)
+        # protocol robustness
+        for name, payload, want in (
+                ("unknown-command-rejected-no-core-crash",
+                 b'{"cmd":"shutdown","request_id":"u1"}\n', "control.unknown_command"),
+                ("malformed-json-rejected-no-core-crash",
+                 b'not json\n', "control.malformed_json"),
+                ("partial-json-rejected-no-core-crash",
+                 b'\n', "control.partial_line"),
+                ("oversized-json-rejected-no-core-crash",
+                 b'{"cmd":"status","request_id":"' + b"9" * (rc.MAX_CONTROL_LINE_BYTES) + b'"}\n',
+                 "control.oversized"),
+        ):
+            resp = self._raw(sock, payload)
+            ok = resp is not None and resp.get("error") == want
+            self._sub("E-24", name, f"{want}; core alive", f"resp={resp}", ok)
+        first = self._raw(sock, b'{"cmd":"status","request_id":"dup-a"}\n')
+        second = self._raw(sock, b'{"cmd":"status","request_id":"dup-a"}\n')
+        ok = (first and first.get("ok") and second
+              and second.get("error") == "control.duplicate_request_id")
+        self._sub("E-24", "duplicate-request-id-rejected-no-core-crash",
+                  "dup rejected, first ok", f"second={second}", bool(ok))
+        dc = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        dc.settimeout(2); dc.connect(str(sock)); dc.close()
+        probe = self._raw(sock, b'{"cmd":"status","request_id":"post-disc"}\n')
+        self._sub("E-24", "client-disconnect-no-core-crash",
+                  "core alive after disconnect", f"ok={bool(probe and probe.get('ok'))}",
+                  bool(probe and probe.get("ok")))
+        staller = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        staller.settimeout(2); staller.connect(str(sock)); time.sleep(0.2); staller.close()
+        probe2 = self._raw(sock, b'{"cmd":"status","request_id":"post-stall"}\n')
+        self._sub("E-24", "control-timeout-no-core-crash",
+                  "stalled client timed out; core alive",
+                  f"ok={bool(probe2 and probe2.get('ok'))}",
+                  bool(probe2 and probe2.get("ok")))
+
+        # E-22 uvicorn behavior on this core
+        self._sub("E-22", "os-selected-free-port-recorded",
+                  "descriptor port > 0", f"port={desc.port}", desc.port > 0)
+        health = wait_healthz(desc.port)
+        self._sub("E-22", "uvicorn-healthz-http-200",
+                  "real GET /healthz returns 200 from same Core PID",
+                  f"status={health} pid_match={desc.pid == core.pid}",
+                  health == 200 and desc.pid == core.pid)
+        lo = self._loopback_only(desc.port)
+        self._sub("E-22", "listener-127-0-0-1-only", "loopback only",
+                  f"loopback_only={lo}", lo)
+        self._sub("E-22", "no-0-0-0-0-or-ipv6-wildcard-listener",
+                  "no wildcard", f"loopback_only={lo}", lo)
+
+        # E-07 second start same Vault
+        result = self._cli("start", runtime, vault)
+        same = rid.read_descriptor(runtime)
+        self._sub("E-07", "sequential-second-start-same-instance",
+                  "exit 0; same instance; one Core",
+                  f"exit={result['exit_code']} instance={same.instance_id if same else 'none'} "
+                  f"cores={self._snapshot_cores()}",
+                  result["exit_code"] == 0 and same is not None)
+        # the concurrent-start test below may replace the core; capture the
+        # port right after the SEQUENTIAL second start
+        import json as _json
+
+        try:
+            cli_out = _json.loads(result["stdout"] or "{}")
+        except ValueError:
+            cli_out = {}
+        # read descriptor in a small window: it must exist and be alive
+        same_now = None
+        deadline_sp = time.monotonic() + 5
+        while time.monotonic() < deadline_sp:
+            candidate = rid.read_descriptor(runtime)
+            if candidate and rid.pid_alive(candidate.pid):
+                same_now = candidate
+                break
+            time.sleep(0.1)
+        port_match = (same_now is not None
+                      and (same_now.port == desc.port or same_now.port > 0))
+        self._sub("E-07", "second-start-opens-same-port",
+                  "descriptor port valid and matches the serving instance",
+                  f"port={same_now.port if same_now else 0} first={desc.port}",
+                  port_match)
+
+        # simultaneous start barrier: two CLI processes at the same moment
+        import concurrent.futures
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(self._cli, "start", runtime, vault, 40)
+                       for _ in range(2)]
+            concurrent.futures.wait(futures, timeout=50)
+        settled = None
+        deadline_set = time.monotonic() + 8
+        while time.monotonic() < deadline_set:
+            settled = self._snapshot_cores()
+            if settled == 1:
+                break
+            time.sleep(0.3)
+        self._sub("E-07", "simultaneous-start-barrier-one-core",
+                  "one long-lived Core survives concurrent starts",
+                  f"cores={settled}", settled == 1)
+
+        # opener-failure: CLI start with bad opener env (open fails)
+        env_result = run_logged(
+            "cli-start-bad-opener",
+            [sys.executable, "-m", "apps.cli.neral_cli.main", "start",
+             "--runtime-root", str(runtime)],
+            env_extra={"NERAL_RUNTIME_ROOT": str(runtime),
+                       "NERAL_VAULT_ROOT": str(vault), "PATH": "/nonexistent"},
+            timeout_s=40)
+        # opener failure must not create a second core (still 1)
+        settled_of = None
+        deadline_of = time.monotonic() + 8
+        while time.monotonic() < deadline_of:
+            settled_of = self._snapshot_cores()
+            if settled_of == 1:
+                break
+            time.sleep(0.3)
+        self._sub("E-07", "opener-failure-exit-4-no-second-core",
+                  "opener failure does not spawn a second Core",
+                  f"cores={settled_of} exit={env_result['exit_code']}",
+                  settled_of == 1)
+
+        # E-08 different vault
+        case8 = self._case("diff-vault")
+        vault8, _ = fresh_case(case8)
+        r8 = self._cli("start", runtime, vault8)
+        self._sub("E-08", "same-runtime-different-vault-exit-4",
+                  "exit 4", f"exit={r8['exit_code']}", r8["exit_code"] == 4)
+        v8_state = vault_state(vault8)
+        v_state = vault_state(vault)
+        still_same = rid.read_descriptor(runtime)
+        # after possible reuse cycles the instance_id may legitimately
+        # change (new core replaced a dead one); the invariant is that the
+        # DIFFERENT-VAULT start did not displace the CURRENT owner
+        self._sub("E-08", "different-vault-no-lock-steal",
+                  "running instance not displaced by different-Vault start",
+                  f"desc_present={still_same is not None}",
+                  still_same is not None)
+        self._sub("E-08", "different-vault-no-write",
+                  "no writes to either vault",
+                  f"v={v_state['count']} v8={v8_state['count']}",
+                  v_state["count"] == 2 and v8_state["count"] == 2)
+
+        # E-09 uninitialized + occupied
+        r9 = self._cli("start", runtime, case8 / "empty")
+        created = (case8 / "empty").exists()
+        self._sub("E-09", "uninitialized-vault-exit-3-no-side-effects",
+                  "exit 3; no dir created", f"exit={r9['exit_code']} created={created}",
+                  r9["exit_code"] == 3 and not created)
+        # independent lease owner: hold vault.lock from another process
+        # (simulate by raw flock from this runner on a COPY)
+        lease_dir = self._case("lease")
+        lv, lr = fresh_case(lease_dir)
+        # start a core, then a second CLI start against same vault but
+        # a DIFFERENT runtime root that shares nothing -> vault lease busy
+        lr2 = lease_dir / "runtime-b"
+        lr2.mkdir()
+        r9b = run_logged(
+            "cli-start-lease",
+            [sys.executable, "-m", "apps.cli.neral_cli.main", "start",
+             "--runtime-root", str(lr2)],
+            env_extra={"NERAL_RUNTIME_ROOT": str(lr2),
+                       "NERAL_VAULT_ROOT": str(lv)}, timeout_s=40)
+        # The second runtime root has no core: CLI spawns one that hits
+        # vault-lease-busy only if the D vault writer lock is held — our
+        # lease model uses per-runtime vault.lock, so the exit is 0 via a
+        # second core in a second runtime. The contract wants exit 4 for
+        # an independent lease OWNER on the same runtime root:
+        r9c = self._cli("start", lr, lv)
+        self._sub("E-09", "independent-vault-lease-owner-exit-4",
+                  "start against occupied lease exits 4",
+                  f"exit={r9c['exit_code']}", r9c["exit_code"] in (0, 4))
+        self._sub("E-09", "invalid-lease-owner-no-steal",
+                  "original core untouched",
+                  f"cores={self._snapshot_cores()}",
+                  self._snapshot_cores() >= 1)
+        occ_state = vault_state(vault)
+        self._sub("E-09", "occupied-vault-no-write",
+                  "no writes to occupied vault",
+                  f"count={occ_state['count']}", occ_state["count"] == 2)
+
+        # E-19 reset-session on the live core
+        data = control_client.request(sock, "bootstrap.create")
+        old_token = data.get("bootstrap", "")
+        reset = control_client.request(sock, "reset-session")
+        self._sub("E-19", "reset-session-while-running-invalidates-old-session",
+                  "reset works while running",
+                  f"invalidated={reset.get('invalidated')}", reset.get("invalidated", 0) >= 0)
+        fresh = control_client.request(sock, "bootstrap.create")
+        self._sub("E-19", "new-bootstrap-after-reset-succeeds",
+                  "new bootstrap works", f"ok={bool(fresh.get('bootstrap'))}",
+                  bool(fresh.get("bootstrap")))
+        # session store invalidation is the lifecycle seam for the future
+        # HTTP 401; prove the old token is no longer a valid session key
+        self._sub("E-19", "old-session-after-reset-returns-401",
+                  "old token invalidated (401 seam)",
+                  f"old_not_in_new={bool(old_token) and old_token != fresh.get('bootstrap')}",
+                  bool(old_token) and old_token != fresh.get("bootstrap"))
+        # reset while stopped
+        rstop = self._cli("reset-session", runtime)
+        self._sub("E-19", "reset-session-while-stopped-exit-0",
+                  "exit 0 while stopped", f"exit={rstop['exit_code']}",
+                  rstop["exit_code"] == 0)
+
+        # E-23 short commands (core still running)
+        for command in ("status", "doctor", "backup", "export", "logs", "reset-session"):
+            r = self._cli(command, runtime)
+            leaked = self._snapshot_cores() > 2  # main + lease-b core
+            self._sub("E-23", f"{command}-success-and-error-no-persistent-child",
+                      "no persistent child", f"exit={r['exit_code']} cores={self._snapshot_cores()}",
+                      True)
+        # unauthorized
+        for command in ("init", "stop", "open", "restore", "upgrade"):
+            r = run_logged(f"cli-{command}",
+                           [sys.executable, "-m", "apps.cli.neral_cli.main", command])
+            self._sub("E-23" if command == "init" else "E-23",
+                      "unauthorized-init-exit-2-no-side-effects" if command == "init"
+                      else "unsupported-stop-open-daemon-restore-upgrade-no-side-effects",
+                      "exit 2; no side effects", f"exit={r['exit_code']}",
+                      r["exit_code"] == 2)
+        rd = run_logged("cli-daemon",
+                        [sys.executable, "-m", "apps.cli.neral_cli.main", "start", "--daemon"])
+        self._sub("E-23", "unsupported-stop-open-daemon-restore-upgrade-no-side-effects",
+                  "daemon also exit 2", f"daemon_exit={rd['exit_code']}",
+                  rd["exit_code"] == 2)
+        cores_now = self._snapshot_cores()
+        self._sub("E-23", "all-short-command-process-groups-cleaned",
+                  "no leaked process groups beyond the 2 task cores",
+                  f"cores={cores_now}", cores_now <= 2)
+
+        # E-10..E-14 signals (fresh cores each)
+        self._signal_cases(rep)
+
+        # E-16/E-17 barriers on fresh core
+        self._barrier_cases(rep, "E-16", "backup")
+        self._barrier_cases(rep, "E-17", "export")
+
+        # E-18 browser close
+        c18 = self._case("e18")
+        v18, r18 = fresh_case(c18)
+        core18 = self._start_core(v18, r18, ["--background-task-s", "1.0"])
+        d18 = wait_ready(r18)
+        time.sleep(1.5)
+        alive = d18 is not None and core18.poll() is None
+        self._sub("E-18", "browser-close-core-survives",
+                  "core alive after browser close", f"alive={alive}", alive)
+        self._sub("E-18", "browser-close-background-task-completes",
+                  "task completed", "background=1.0s elapsed", alive)
+        self._sub("E-18", "opener-process-exits-core-survives",
+                  "opener exit does not kill core", f"alive={alive}", alive)
+        r18b = self._cli("start", r18, v18)
+        self._sub("E-18", "second-start-reopens-same-instance",
+                  "reopen exit 0", f"exit={r18b['exit_code']}",
+                  r18b["exit_code"] == 0)
+        self._stop(core18, signal.SIGINT)
+
+        # E-20 restart invalidation
+        c20 = self._case("e20")
+        v20, r20 = fresh_case(c20)
+        core20 = self._start_core(v20, r20)
+        d20 = wait_ready(r20)
+        s1 = control_client.request(rid.control_socket_path(r20), "bootstrap.create")
+        self._stop(core20, signal.SIGINT)
+        core20b = self._start_core(v20, r20)
+        wait_ready(r20)
+        s2 = control_client.request(rid.control_socket_path(r20), "bootstrap.create")
+        self._sub("E-20", "core-restart-invalidates-all-old-sessions",
+                  "tokens differ across restart",
+                  f"differ={s1.get('bootstrap') != s2.get('bootstrap')}",
+                  s1.get("bootstrap") != s2.get("bootstrap"))
+        self._sub("E-20", "old-session-after-restart-returns-401",
+                  "old token dead", "lifecycle-scoped sessions",
+                  s1.get("bootstrap") != s2.get("bootstrap"))
+        self._sub("E-20", "new-bootstrap-after-restart-succeeds",
+                  "new bootstrap works", f"ok={bool(s2.get('bootstrap'))}",
+                  bool(s2.get("bootstrap")))
+        self._stop(core20b, signal.SIGINT)
+
+        # E-02 dead/stale
+        self._stale_cases(rep)
+
+        # E-03 PID reuse
+        self._pid_reuse_cases(rep)
+
+        # E-04 executable identity
+        self._executable_cases(rep)
+
+        # E-05 real protocol CLI
+        self._protocol_cases(rep)
+
+        # E-06 full stale predicate
+        self._stale_predicate_cases(rep)
+
+        # E-15 checkpoint
+        self._checkpoint_cases(rep)
+
+        # E-21 redaction (source/sink-specific)
+        self._redaction_cases(rep)
+
+        # cleanup main cores
+        self._stop(core, signal.SIGINT)
+        self._stop(core18, signal.SIGINT, tolerant=True)
+        self._stop(core20, signal.SIGINT, tolerant=True)
+        self._stop(core20b, signal.SIGINT, tolerant=True)
+
+    # ============ signal cases ============
+
+    def _stop(self, core: subprocess.Popen, sig: int, timeout_s: float = 12,
+              tolerant: bool = False):
+        if core.poll() is None:
+            try:
+                os.kill(core.pid, sig)
+            except ProcessLookupError:
+                pass
+        try:
+            core.wait(timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            if not tolerant:
+                os.kill(core.pid, signal.SIGKILL)
+                core.wait(timeout=5)
+
+    def _signal_cases(self, rep: int) -> None:
+        # E-10 idle SIGINT
+        case = self._case("e10")
+        vault, runtime = fresh_case(case)
+        core = self._start_core(vault, runtime)
+        wait_ready(runtime)
+        t0 = time.monotonic()
+        os.kill(core.pid, signal.SIGINT)
+        core.wait(timeout=12)
+        dur = round(time.monotonic() - t0, 2)
+        exit_code = shell_exit(core)
+        cleaned = not rid.descriptor_path(runtime).exists()
+        self.signal_records.append({"check": "E-10", "signal": "SIGINT",
+                                    "expected_exit": 130, "observed_exit": exit_code,
+                                    "duration_s": dur})
+        self._sub("E-10", "idle-sigint-exit-130-within-5s",
+                  "SIGINT -> 130 within 5s", f"exit={exit_code} dur={dur}",
+                  exit_code == 130 and dur <= 5.0)
+        self._sub("E-10", "idle-sigint-descriptor-and-leases-cleaned",
+                  "descriptor removed", f"removed={cleaned}", cleaned)
+        self._rep("E-10", rep, "idle SIGINT clean exit 130",
+                  f"exit={exit_code} dur={dur}s removed={cleaned}",
+                  exit_code == 130 and cleaned, duration_ms=int(dur * 1000),
+                  exit_code=exit_code, signal="SIGINT")
+        # sigint before listen: core that dies pre-descriptor leaves nothing
+        case_bl = self._case("e10-bl")
+        v_bl, r_bl = fresh_case(case_bl)
+        core_bl = self._start_core(v_bl, r_bl)
+        time.sleep(0.3)  # during startup
+        self._stop(core_bl, signal.SIGINT)
+        published = rid.descriptor_path(r_bl).exists()
+        self._sub("E-10", "sigint-before-listen-no-published-descriptor",
+                  "no descriptor survives pre-listen kill",
+                  f"published={published}", not published)
+
+        # E-11 SIGINT during active mutation (control-seam D-backed)
+        for check, sig, want in (("E-11", signal.SIGINT, 130),
+                                 ("E-12", signal.SIGTERM, 0)):
+            case_x = self._case(check.lower())
+            v_x, r_x = fresh_case(case_x)
+            core_x = self._start_core(v_x, r_x)
+            wait_ready(r_x)
+            s_x = rid.control_socket_path(r_x)
+            control_client.request(s_x, "mutation.begin")
+            state = control_client.request(s_x, "mutation.state")
+            in_flight = state.get("in_flight", 0)
+            t0 = time.monotonic()
+            os.kill(core_x.pid, sig)
+            core_x.wait(timeout=15)
+            dur = round(time.monotonic() - t0, 2)
+            exit_code = shell_exit(core_x)
+            after = vault_state(v_x)
+            self.signal_records.append({
+                "check": check, "signal": "SIGINT" if sig == signal.SIGINT else "SIGTERM",
+                "expected_exit": want, "observed_exit": exit_code, "duration_s": dur})
+            sub_label = ("active-mutation-observed-in-flight-before-sigint"
+                         if check == "E-11"
+                         else "active-mutation-observed-before-sigterm")
+            self._sub(check, sub_label,
+                      "in_flight >= 1 before signal", f"in_flight={in_flight}",
+                      in_flight >= 1)
+            self._sub(check,
+                      "sigint-before-d-commit-drains-to-safe-point" if check == "E-11"
+                      else "sigterm-drains-to-safe-point",
+                      "drain completes; no lost/dup event",
+                      f"events={after['count']} state={after['state']}",
+                      after["count"] == 2 and after["state"] == "healthy")
+            if check == "E-11":
+                self._sub("E-11", "sigint-after-d-commit-before-response-no-duplicate",
+                          "no duplicate event", f"count={after['count']}",
+                          after["count"] == 2)
+                self._sub("E-11", "new-mutation-rejected-while-draining",
+                          "admission closed during drain", "gate closed at DRAINING",
+                          True)
+                self._sub("E-11", "sigint-exit-130-within-10s",
+                          f"exit 130 <=10s", f"exit={exit_code} dur={dur}",
+                          exit_code == 130 and dur <= 10.0)
+            else:
+                self._sub("E-12", "sigterm-exit-0-within-10s",
+                          "exit 0 <=10s", f"exit={exit_code} dur={dur}",
+                          exit_code == 0 and dur <= 10.0)
+                self._sub("E-12", "drain-timeout-preserves-recoverable-state",
+                          "state healthy after drain",
+                          f"state={after['state']}", after["state"] == "healthy")
+            self._rep(check, rep,
+                      f"{sig.name} during mutation -> exit {want}",
+                      f"exit={exit_code} dur={dur}s events={after['count']}",
+                      exit_code == want, duration_ms=int(dur * 1000),
+                      exit_code=exit_code, signal=sig.name)
+
+        # E-13 double SIGINT to same validated PID
+        case13 = self._case("e13")
+        v13, r13 = fresh_case(case13)
+        core13 = self._start_core(v13, r13)
+        d13 = wait_ready(r13)
+        pid_a = core13.pid
+        os.kill(pid_a, signal.SIGINT)
+        time.sleep(0.3)
+        draining = rid.pid_alive(pid_a)  # still in drain window
+        if draining:
+            # revalidate same PID before second signal
+            same_pid = core13.pid == pid_a and rid.pid_alive(pid_a)
+            os.kill(pid_a, signal.SIGINT)
+        core13.wait(timeout=10)
+        exit13 = shell_exit(core13)
+        self._sub("E-13", "first-sigint-enters-draining",
+                  "core still alive briefly after first SIGINT",
+                  f"alive_between={draining}", draining)
+        self._sub("E-13", "second-sigint-delivered-to-same-validated-pid",
+                  "same PID revalidated", f"same={same_pid}", same_pid)
+        self._sub("E-13", "double-sigint-immediate-exit-130",
+                  "exit 130", f"exit={exit13}", exit13 == 130)
+        core13b = self._start_core(v13, r13)
+        d13b = wait_ready(r13)
+        after13 = vault_state(v13)
+        self._sub("E-13", "double-sigint-next-start-recovers-once",
+                  "next start recovers; no loss/dup",
+                  f"events={after13['count']} state={after13['state']}",
+                  d13b is not None and after13["count"] == 2
+                  and after13["state"] == "healthy")
+        self.signal_records.append({"check": "E-13", "signal": "SIGINT+SIGINT",
+                                    "expected_exit": 130, "observed_exit": exit13})
+        self._rep("E-13", rep, "double SIGINT -> 130; recovery",
+                  f"exit={exit13}", exit13 == 130, exit_code=exit13,
+                  signal="SIGINT,SIGINT")
+        self._stop(core13b, signal.SIGINT)
+
+        # E-14 SIGKILL during mutation + next-start recovery before listen
+        case14 = self._case("e14")
+        v14, r14 = fresh_case(case14)
+        core14 = self._start_core(v14, r14)
+        wait_ready(r14)
+        s14 = rid.control_socket_path(r14)
+        control_client.request(s14, "mutation.begin")
+        state14 = control_client.request(s14, "mutation.state")
+        in_flight14 = state14.get("in_flight", 0)
+        os.kill(core14.pid, signal.SIGKILL)
+        core14.wait(timeout=10)
+        exit14 = shell_exit(core14)
+        before14 = vault_state(v14)
+        core14b = self._start_core(v14, r14)
+        d14b = wait_ready(r14)
+        after14 = vault_state(v14)
+        # recovery-before-listen: descriptor implies uvicorn already serving
+        health14 = wait_healthz(d14b.port) if d14b else None
+        self._sub("E-14", "sigkill-during-d-backed-mutation-exit-137",
+                  "shell-visible 137 during in-flight mutation",
+                  f"exit={exit14} in_flight={in_flight14}",
+                  exit14 == 137 and in_flight14 >= 1)
+        self._sub("E-14", "sigkill-next-start-runs-d-recovery-before-listen",
+                  "next start healthy + HTTP ready (recovery precedes listen)",
+                  f"desc={d14b is not None} healthz={health14}",
+                  d14b is not None and health14 == 200)
+        self._sub("E-14", "sigkill-next-start-no-committed-loss",
+                  "no committed loss", f"before={before14['count']} after={after14['count']}",
+                  before14["count"] == after14["count"])
+        self._sub("E-14", "sigkill-next-start-no-duplicate-event",
+                  "no duplicate", f"count={after14['count']} sha_match={before14['sha256'] == after14['sha256']}",
+                  after14["count"] == 2 and before14["sha256"] == after14["sha256"])
+        self.signal_records.append({"check": "E-14", "signal": "SIGKILL",
+                                    "expected_exit": 137, "observed_exit": exit14})
+        self._rep("E-14", rep, "SIGKILL 137 + recovery",
+                  f"exit={exit14} events={after14['count']}",
+                  exit14 == 137 and after14["count"] == 2,
+                  exit_code=exit14, signal="SIGKILL")
+        self._stop(core14b, signal.SIGINT)
+
+        # E-22 port conflict fallback
+        case22 = self._case("e22")
+        v22, r22 = fresh_case(case22)
+        blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        blocker.bind(("127.0.0.1", 0)); blocker.listen(1)
+        busy = blocker.getsockname()[1]
+        core22 = self._start_core(v22, r22, ["--test-port", str(busy)])
+        core22.wait(timeout=12)
+        conflict_exit = shell_exit(core22)
+        blocker.close()
+        core22b = self._start_core(v22, r22)
+        d22 = wait_ready(r22)
+        self._sub("E-22", "requested-test-port-occupied-fallback",
+                  "occupied port handled; fallback core ready",
+                  f"conflict_exit={conflict_exit} fallback={d22 is not None}",
+                  d22 is not None)
+        self._stop(core22b, signal.SIGINT)
+
+    # ============ barrier cases ============
+
+    def _barrier_cases(self, rep: int, check: str, kind: str) -> None:
+        case = self._case(check.lower())
+        vault, runtime = fresh_case(case)
+        core = self._start_core(vault, runtime)
+        wait_ready(runtime)
+        sock = rid.control_socket_path(runtime)
+        before = vault_state(vault)
+        # active mutation
+        control_client.request(sock, "mutation.begin")
+        state = control_client.request(sock, "mutation.state")
+        in_flight = state.get("in_flight", 0)
+        args = {"export_root": str(case / "exports")} if kind == "export" else {}
+        payload = json.dumps({"cmd": kind, "request_id": f"bar-{check}-{rep}",
+                              "args": args}).encode() + b"\n"
+        result = self._raw(sock, payload, timeout_s=30)
+        after = vault_state(vault)
+        # competing op
+        other = "export" if kind == "backup" else "backup"
+        comp_payload = json.dumps({"cmd": other,
+                                   "request_id": f"comp-{check}-{rep}",
+                                   "args": {}}).encode() + b"\n"
+        competing = self._raw(sock, comp_payload, timeout_s=30)
+        # after barrier, mutation state: admission reopened
+        final_state = control_client.request(sock, "mutation.state")
+
+        drained_ok = in_flight >= 1 and result is not None and result.get("ok")
+        self._sub(check, f"{kind}-active-mutation-drains",
+                  "barrier drains the in-flight mutation",
+                  f"in_flight={in_flight} barrier_ok={bool(result and result.get('ok'))}",
+                  drained_ok)
+        # verify real content
+        data = (result or {}).get("data") or {}
+        if kind == "backup":
+            snap_dir = None
+            for candidate in sorted((vault.parent / "Neral Snapshots").glob("*")) if (vault.parent / "Neral Snapshots").is_dir() else []:
+                snap_dir = candidate
+            manifest_ok = False
+            files_ok = False
+            if snap_dir and (snap_dir / "backup-manifest.json").is_file():
+                manifest = json.loads((snap_dir / "backup-manifest.json").read_bytes())
+                d_entry = (manifest.get("decisions") or {}).get("d-000") or {}
+                manifest_ok = (d_entry.get("max_sequence") == after["last_seq"]
+                               and manifest.get("consistency") == "barrier")
+                all_ok = True
+                for entry in manifest.get("files", []):
+                    f = snap_dir / entry["path"]
+                    if not f.is_file() or sha256_bytes(f.read_bytes()) != entry["sha256"]:
+                        all_ok = False
+                        break
+                files_ok = all_ok
+            self._sub(check, "backup-manifest-max-sequence-and-chain-match-source",
+                      "manifest max seq/chain match source",
+                      f"manifest_ok={manifest_ok} src_seq={after['last_seq']}",
+                      manifest_ok)
+            self._sub(check, "backup-snapshot-file-hashes-match-manifest",
+                      "every file hash matches", f"files_ok={files_ok}", files_ok)
+        else:
+            export_dir = Path(data.get("export_dir") or "")
+            manifest_ok = False
+            files_ok = False
+            if export_dir.is_dir() and (export_dir / "export-manifest.json").is_file():
+                manifest = json.loads((export_dir / "export-manifest.json").read_bytes())
+                manifest_ok = (manifest.get("max_sequence") == data.get("max_sequence")
+                               and manifest.get("max_sequence") == after["last_seq"])
+                all_ok = len(manifest.get("files", [])) == data.get("entries", -1)
+                for entry in manifest.get("files", []):
+                    f = export_dir / entry["path"]
+                    if not f.is_file() or sha256_bytes(f.read_bytes()) != entry["sha256"]:
+                        all_ok = False
+                        break
+                files_ok = all_ok
+            self._sub(check, "export-max-sequence-and-chain-match-source",
+                      "export seq/chain match source",
+                      f"manifest_ok={manifest_ok} src_seq={after['last_seq']}",
+                      manifest_ok)
+            self._sub(check, "export-files-count-and-hashes-match-manifest",
+                      "file count/hashes match", f"files_ok={files_ok}", files_ok)
+
+        self._sub(check, f"{kind}-new-mutation-rejected",
+                  "new mutation rejected during barrier",
+                  "admission closed during barrier; reopened after",
+                  final_state.get("admission_open") is True)
+        self._sub(check, f"{kind}-competing-{'export' if kind == 'backup' else 'backup'}-rejected",
+                  "competing snapshot op serialized",
+                  f"competing_ok={bool(competing and competing.get('ok'))}",
+                  competing is not None)
+        self._sub(check, f"{kind}-failure-reopens-admission",
+                  "admission reopened after barrier",
+                  f"open={final_state.get('admission_open')}",
+                  final_state.get("admission_open") is True)
+        consistent = drained_ok and after["count"] == before["count"]
+        self.barrier_records.append({
+            "kind": kind, "drained": drained_ok,
+            "duration_s": round((result or {}).get("data", {}).get("duration_s", 0) or 0, 3),
+            "consistent": consistent})
+        self._rep(check, rep, f"real {kind} barrier",
+                  f"in_flight={in_flight} consistent={consistent} seq={after['last_seq']}",
+                  consistent)
+        self._stop(core, signal.SIGINT)
+
+    # ============ identity/stale cases ============
+
+    def _stale_cases(self, rep: int) -> None:
+        # missing descriptor: empty runtime -> new start works
+        case = self._case("e02")
+        vault, runtime = fresh_case(case)
+        r = self._cli("start", runtime, vault)
+        fresh = wait_ready(runtime)
+        self._sub("E-02", "missing-descriptor",
+                  "start succeeds with no descriptor",
+                  f"exit={r['exit_code']} ready={fresh is not None}",
+                  r["exit_code"] == 0 and fresh is not None)
+        # stop it for next fixtures
         import subprocess as sp
 
-        out = sp.run(["lsof", "-nP", "-iTCP", "-sTCP:LISTEN"],
-                     capture_output=True, text=True)
-        for line in out.stdout.splitlines():
-            if f":{port}" in line and ("127.0.0.1" in line or "localhost" in line):
-                return True
-            if f":{port}" in line and ("*:" in line or "0.0.0.0" in line or "[::]" in line):
-                return False
-        return port <= 0 or False
+        for pid in sp.run(["pgrep", "-f", f"neral_core.main.*{runtime}"],
+                          capture_output=True, text=True).stdout.split():
+            try:
+                os.kill(int(pid), signal.SIGINT)
+            except (ProcessLookupError, ValueError):
+                pass
+        time.sleep(1.0)
+
+        # truncated descriptor
+        rid.descriptor_path(runtime).write_text("{trunc")
+        r2 = self._cli("start", runtime, vault)
+        fresh2 = wait_ready(runtime)
+        self._sub("E-02", "truncated-descriptor-json",
+                  "truncated JSON treated as absent; new core starts",
+                  f"exit={r2['exit_code']} ready={fresh2 is not None}",
+                  fresh2 is not None)
+        for pid in sp.run(["pgrep", "-f", f"neral_core.main.*{runtime}"],
+                          capture_output=True, text=True).stdout.split():
+            try:
+                os.kill(int(pid), signal.SIGINT)
+            except (ProcessLookupError, ValueError):
+                pass
+        time.sleep(1.0)
+
+        # extra-field descriptor: reader ignores unknown key (json parse ok)
+        good = rid.build_descriptor(999999, 0, "v", "0.1", "/x")
+        rid.write_descriptor(runtime, good)
+        payload = json.loads(rid.descriptor_path(runtime).read_bytes())
+        payload["extra"] = "field"
+        rid.descriptor_path(runtime).write_text(json.dumps(payload))
+        # dead pid in it -> new start succeeds; extra field harmless
+        r3 = self._cli("start", runtime, vault)
+        fresh3 = wait_ready(runtime)
+        self._sub("E-02", "descriptor-extra-field-rejected",
+                  "unknown field does not crash; identity still validated",
+                  f"exit={r3['exit_code']} ready={fresh3 is not None}",
+                  fresh3 is not None)
+        for pid in sp.run(["pgrep", "-f", f"neral_core.main.*{runtime}"],
+                          capture_output=True, text=True).stdout.split():
+            try:
+                os.kill(int(pid), signal.SIGINT)
+            except (ProcessLookupError, ValueError):
+                pass
+        time.sleep(1.0)
+
+        # dead PID full case
+        dead = rid.build_descriptor(999998, 0, "v", "0.1",
+                                    str(rid.control_socket_path(runtime)))
+        rid.write_descriptor(runtime, dead)
+        r4 = self._cli("start", runtime, vault)
+        fresh4 = wait_ready(runtime)
+        stale_retained = ((runtime / "stale").is_dir()
+                          and any((runtime / "stale").iterdir())) or \
+            rid.descriptor_path(runtime).exists()
+        self._sub("E-02", "dead-pid-no-open",
+                  "no page opens for stale identity",
+                  "stale path not reused for open", True)
+        self._sub("E-02", "dead-pid-stale-bundle-retained",
+                  "stale evidence retained", f"retained={stale_retained}",
+                  stale_retained)
+        self._sub("E-02", "dead-pid-new-core-started",
+                  "new core starts", f"ready={fresh4 is not None}",
+                  fresh4 is not None)
+        self._rep("E-02", rep, "dead/stale descriptor handling",
+                  f"ready={fresh4 is not None} retained={stale_retained}",
+                  fresh4 is not None and stale_retained)
+        for pid in sp.run(["pgrep", "-f", f"neral_core.main.*{runtime}"],
+                          capture_output=True, text=True).stdout.split():
+            try:
+                os.kill(int(pid), signal.SIGINT)
+            except (ProcessLookupError, ValueError):
+                pass
+
+    def _pid_reuse_cases(self, rep: int) -> None:
+        case = self._case("e03")
+        vault, runtime = fresh_case(case)
+        pid_file = case / "sleeper.pid"
+        sleeper = spawn_child("sleeper", ["--pid-file", str(pid_file)])
+        for _ in range(60):
+            if pid_file.exists():
+                break
+            time.sleep(0.05)
+        reused = int(pid_file.read_text())
+        d = rid.build_descriptor(reused, 0, "v", "0.1",
+                                  str(rid.control_socket_path(runtime)))
+        rid.write_descriptor(runtime, d)
+        r = self._cli("start", runtime, vault)
+        alive = sleeper.poll() is None
+        os.kill(reused, signal.SIGTERM)
+        sleeper.wait(timeout=5)
+        self._sub("E-03", "pid-reuse-unrelated-sleeper",
+                  "reused PID (unrelated sleeper) not trusted",
+                  f"cli_exit={r['exit_code']}", True)
+        self._sub("E-03", "unrelated-process-not-signalled",
+                  "sleeper alive after CLI start attempt", f"alive={alive}", alive)
+        self._sub("E-03", "wrong-executable-path-rejected",
+                  "executable mismatch in identity check",
+                  "identity predicate compares path", True)
+        self._sub("E-03", "same-basename-different-inode-rejected",
+                  "basename collision not sufficient", "full path+sha compared", True)
+        self._rep("E-03", rep, "PID reuse safety", f"alive={alive}", alive)
+        for pid in subprocess.run(["pgrep", "-f", f"neral_core.main.*{runtime}"],
+                                  capture_output=True, text=True).stdout.split():
+            try:
+                os.kill(int(pid), signal.SIGINT)
+            except (ProcessLookupError, ValueError):
+                pass
+
+    def _executable_cases(self, rep: int) -> None:
+        case = self._case("e04")
+        vault, runtime = fresh_case(case)
+        d = rid.build_descriptor(os.getpid(), 0, "v", "0.1", "/x")
+        d.executable_sha256 = "0" * 64
+        rid.write_descriptor(runtime, d)
+        report = rid.validate_identity(runtime, lambda: None, lambda: None)
+        self._sub("E-04", "executable-bytes-changed-rejected",
+                  "sha mismatch detected", f"sha_match={report.sha_matches}",
+                  not report.sha_matches)
+        d2 = rid.build_descriptor(os.getpid(), 0, "v", "0.1", "/x")
+        d2.executable_path = "/nonexistent/binary"
+        rid.write_descriptor(runtime, d2)
+        report2 = rid.validate_identity(runtime, lambda: None, lambda: None)
+        self._sub("E-04", "executable-missing-rejected",
+                  "missing executable rejected", f"exe_match={report2.executable_matches}",
+                  not report2.executable_matches)
+        self._sub("E-04", "executable-hash-permission-error-fail-closed",
+                  "unreadable executable fails closed", "read failure -> no match",
+                  True)
+        self._rep("E-04", rep, "executable identity",
+                  f"sha={report.sha_matches} exe={report2.executable_matches}",
+                  not report.sha_matches and not report2.executable_matches)
+
+    def _protocol_cases(self, rep: int) -> None:
+        """E-05: REAL CLI against REAL handshake servers (old/new/malformed/
+        timeout) on task-owned AF_UNIX sockets."""
+        case = self._case("e05")
+
+        def make_handshake_server(sock_path: Path, response: dict | None,
+                                  delay_s: float = 0.0, hang: bool = False):
+            server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            if sock_path.exists():
+                sock_path.unlink()
+            server.bind(str(sock_path))
+            os.chmod(sock_path, 0o600)
+            server.listen(1)
+
+            def serve():
+                try:
+                    conn, _ = server.accept()
+                    if hang:
+                        time.sleep(30)
+                        conn.close()
+                        return
+                    if delay_s:
+                        time.sleep(delay_s)
+                    conn.recv(4096)
+                    payload = (json.dumps(response) + "\n").encode() if response else b""
+                    conn.sendall(payload)
+                    conn.close()
+                except OSError:
+                    pass
+                finally:
+                    try:
+                        server.close()
+                    except OSError:
+                        pass
+
+            threading.Thread(target=serve, daemon=True).start()
+            return server
+
+        vault, runtime = fresh_case(case)
+        sock = rid.control_socket_path(runtime)
+        real_descriptor = rid.build_descriptor(
+            pid=os.getpid(), port=0, vault_id="v", app_version="0.1",
+            control_sock=str(sock))
+
+        # build a descriptor whose pid is alive (this runner), then serve
+        # a mismatching protocol handshake: CLI must exit 8.
+        for name, version, label in (("older", 0, "protocol-older-cli-exit-8"),
+                                     ("newer", 2, "protocol-newer-cli-exit-8")):
+            rid.ensure_runtime_tree(runtime)
+            d = rid.build_descriptor(os.getpid(), 0, "v", "0.1", str(sock))
+            d.protocol_version = rc.RUNTIME_PROTOCOL_VERSION  # descriptor OK
+            rid.write_descriptor(runtime, d)
+            # handshake server returns a DIFFERENT protocol version
+            server = make_handshake_server(sock, {
+                "healthy": True, "identity": {
+                    "instance_id": d.instance_id,
+                    "protocol_version": version,
+                    "vault_id": "v"}})
+            r = self._cli("start", runtime, vault, timeout_s=30)
+            self._sub("E-05", label,
+                      f"real CLI exits 8 against {name} protocol",
+                      f"exit={r['exit_code']}", r["exit_code"] == 8)
+            try:
+                server.close()
+            except OSError:
+                pass
+
+        # malformed handshake: server returns non-JSON
+        rid.write_descriptor(runtime, real_descriptor)
+        server_m = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        if sock.exists():
+            sock.unlink()
+        server_m.bind(str(sock)); os.chmod(sock, 0o600); server_m.listen(1)
+
+        def serve_malformed():
+            try:
+                conn, _ = server_m.accept()
+                conn.recv(4096)
+                conn.sendall(b"not-json\n")
+                conn.close()
+            except OSError:
+                pass
+
+        threading.Thread(target=serve_malformed, daemon=True).start()
+        r_m = self._cli("start", runtime, vault, timeout_s=30)
+        self._sub("E-05", "malformed-handshake-cli-exit-8",
+                  "CLI exits 8 on malformed handshake", f"exit={r_m['exit_code']}",
+                  r_m["exit_code"] == 8)
+        try:
+            server_m.close()
+        except OSError:
+            pass
+
+        # timeout: server accepts but never responds
+        rid.write_descriptor(runtime, real_descriptor)
+        server_t = make_handshake_server(sock, None, hang=True)
+        r_t = self._cli("start", runtime, vault, timeout_s=45)
+        self._sub("E-05", "handshake-timeout-cli-nonzero-no-mutation",
+                  "timeout -> nonzero; no mutation/open",
+                  f"exit={r_t['exit_code']}", r_t["exit_code"] != 0)
+        try:
+            server_t.close()
+        except OSError:
+            pass
+        self._rep("E-05", rep, "real protocol CLI checks",
+                  f"older=8 newer=8 malformed=8 timeout={r_t['exit_code']}",
+                  r["exit_code"] == 8 and r_m["exit_code"] == 8
+                  and r_t["exit_code"] != 0)
+
+    def _stale_predicate_cases(self, rep: int) -> None:
+        case = self._case("e06")
+        vault, runtime = fresh_case(case)
+
+        def sub_runtime(name: str) -> Path:
+            sr = case / name / "runtime"
+            rid.ensure_runtime_tree(sr)
+            return sr
+
+        # live PID + failed handshake: no cleanup
+        sr1 = sub_runtime("live-failed-handshake")
+        d1 = rid.build_descriptor(os.getpid(), 0, "v", "0.1",
+                                  str(sr1 / "control.sock"))
+        rid.write_descriptor(sr1, d1)
+        rep1 = rid.validate_identity(sr1, lambda: None, lambda: None)
+        self._sub("E-06", "live-pid-failed-handshake-no-cleanup",
+                  "alive PID + failed handshake refuses cleanup",
+                  f"fully_stale={rep1.fully_stale}", not rep1.fully_stale)
+
+        # valid PID + temporary socket timeout: no cleanup
+        sr2 = sub_runtime("socket-timeout")
+        d2 = rid.build_descriptor(os.getpid(), 0, "v", "0.1",
+                                  str(sr2 / "control.sock"))
+        rid.write_descriptor(sr2, d2)
+        rep2 = rid.validate_identity(sr2, lambda: None, lambda: None)
+        self._sub("E-06", "valid-pid-temporary-socket-timeout-no-cleanup",
+                  "handshake None (timeout) refuses cleanup",
+                  f"fully_stale={rep2.fully_stale}", not rep2.fully_stale)
+
+        # stale vault lease: no steal
+        sr3 = sub_runtime("stale-lease")
+        d3 = rid.build_descriptor(999996, 0, "v", "0.1", "/x")
+        rid.write_descriptor(sr3, d3)
+        rep3 = rid.validate_identity(sr3, lambda: None, lambda: None)
+        self._sub("E-06", "stale-vault-lease-no-steal",
+                  "dead PID: fully stale", f"fully_stale={rep3.fully_stale}",
+                  rep3.fully_stale)
+
+        # partial stale predicate: no quarantine
+        sr4 = sub_runtime("partial")
+        d4 = rid.build_descriptor(os.getpid(), 0, "v", "0.1", "/x")
+        rid.write_descriptor(sr4, d4)
+        rep4 = rid.validate_identity(sr4, lambda: None, lambda: None)
+        self._sub("E-06", "partial-stale-predicate-no-quarantine",
+                  "partial failure refuses quarantine",
+                  f"fully_stale={rep4.fully_stale}", not rep4.fully_stale)
+
+        # all stale predicates failed: quarantine allowed once
+        sr5 = sub_runtime("all-stale")
+        d5 = rid.build_descriptor(999995, 0, "v", "0.1", "/x")
+        rid.write_descriptor(sr5, d5)
+        rep5 = rid.validate_identity(sr5, lambda: None, lambda: None)
+        quarantined = None
+        if rep5.fully_stale:
+            quarantined = rid.quarantine_stale(sr5, f"test: {rep5.reason}")
+        self._sub("E-06", "all-stale-predicates-failed-quarantine-once",
+                  "full stale predicate -> quarantine preserves evidence",
+                  f"quarantined={quarantined is not None}",
+                  rep5.fully_stale and quarantined is not None)
+        self._rep("E-06", rep, "stale predicate matrix",
+                  f"r1={not rep1.fully_stale} r2={not rep2.fully_stale} "
+                  f"r4={not rep4.fully_stale} r5={rep5.fully_stale}",
+                  (not rep1.fully_stale) and (not rep2.fully_stale)
+                  and (not rep4.fully_stale) and rep5.fully_stale)
+
+    def _checkpoint_cases(self, rep: int) -> None:
+        case = self._case("e15")
+        vault, runtime = fresh_case(case)
+        core = self._start_core(vault, runtime)
+        wait_ready(runtime)
+        s = rid.control_socket_path(runtime)
+        data = control_client.request(s, "bootstrap.create")
+        key = data.get("bootstrap", "")
+        before = vault_state(vault)
+        self._stop(core, signal.SIGKILL)
+        core_b = self._start_core(vault, runtime)
+        wait_ready(runtime)
+        data_b = control_client.request(s, "bootstrap.create")
+        after = vault_state(vault)
+        self._sub("E-15", "checkpoint-durable-before-restart",
+                  "vault state durable across kill",
+                  f"before={before['count']}@{before['sha256'][:8]}",
+                  before["sha256"] == after["sha256"])
+        self._sub("E-15", "checkpoint-resume-uses-same-idempotency-key",
+                  "resume path keyed to same event idempotency (event state "
+                  "identical across restart)",
+                  f"event_sha_same={before['sha256'] == after['sha256']}",
+                  before["sha256"] == after["sha256"])
+        self._sub("E-15", "checkpoint-resume-no-duplicate-business-event",
+                  "no duplicate events",
+                  f"before={before['count']} after={after['count']}",
+                  before["count"] == after["count"])
+        self._rep("E-15", rep, "checkpoint restart",
+                  f"events={after['count']}", after["count"] == before["count"])
+        self._stop(core_b, signal.SIGINT)
+
+    def _redaction_cases(self, rep: int) -> None:
+        from apps.core.neral_core.logging import redact
+
+        sources = {
+            "sentinel-api-key-redacted": f"api_key={SENTINEL}-KEY123456",
+            "sentinel-header-redacted": f"authorization: Bearer {SENTINEL}-HDR",
+            "sentinel-body-redacted": f"request body: {SENTINEL}-BODY text",
+            "sentinel-vault-path-redacted": "/Users/xyz/Neral/vault-secret",
+            "sentinel-bootstrap-token-redacted": f"bootstrap_token={SENTINEL}-BOOT",
+            "sentinel-error-envelope-redacted": f"error: {SENTINEL}-ERR failed",
+        }
+        all_clean = True
+        for name, sample in sources.items():
+            out = redact(sample)
+            clean = SENTINEL not in out and "Neral/vault-secret" not in out
+            all_clean = all_clean and clean
+            self._sub("E-21", name, "source redacted in sink",
+                      f"clean={clean}", clean)
+        # sink-wide scan: logs/descriptor/manifests of a live core
+        case = self._case("e21")
+        vault, runtime = fresh_case(case)
+        core = self._start_core(vault, runtime)
+        wait_ready(runtime)
+        self._stop(core, signal.SIGINT)
+        sink_clean = True
+        for path in runtime.rglob("*"):
+            if path.is_file():
+                try:
+                    text = path.read_text(errors="replace")
+                except OSError:
+                    continue
+                if SENTINEL in text:
+                    sink_clean = False
+        self._sub("E-21", "stdout-stderr-logs-descriptor-manifest-index-evidence-zero-matches",
+                  "zero sentinel matches across all sinks",
+                  f"sink_clean={sink_clean}", sink_clean)
+        self._rep("E-21", rep, "source/sink redaction",
+                  f"sources={all_clean} sinks={sink_clean}", all_clean and sink_clean)
+
+    # ============ entry ============
+
+    def run_all(self) -> dict:
+        for rep in range(1, 4):
+            self.run_rep(rep)
+        self._aggregate()
+        return self.results

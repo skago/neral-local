@@ -27,6 +27,10 @@ DESCRIPTOR_FIELDS = (
 
 CONTROL_COMMANDS = (
     "status", "doctor", "backup", "export", "reset-session", "bootstrap.create",
+    # POC-driven mutation admission seam (E-11/E-16/E-17 evidence): expose
+    # in-flight/admission state and a bounded begin/finish so tests can
+    # synchronize REAL drain behavior without a production write path.
+    "mutation.state", "mutation.begin", "mutation.finish",
 )
 
 CORE_STATES = (
