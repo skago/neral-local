@@ -208,6 +208,9 @@ def manifest_semantic_errors(obj: dict) -> list[str]:
     required = [c for c in obj.get("checks", []) if c.get("class") == "REQUIRED"]
     if obj.get("verdict") == "PASS" and any(c.get("status") != "PASS" for c in required):
         errors.append("manifest PASS with a non-PASS REQUIRED check")
+    check_ids = [c.get("id") for c in obj.get("checks", []) if c.get("id")]
+    if len(check_ids) != len(set(check_ids)):
+        errors.append("manifest contains duplicate check ids")
     if obj.get("poc") == "CAP" and not obj.get("capacity"):
         errors.append("CAP manifest lacks capacity")
     if obj.get("poc") in {"E", "C"} and obj.get("capacity") and obj["capacity"].get("status") != "NOT_APPLICABLE":
@@ -245,6 +248,9 @@ CASES = [
     ("phase0-manifest.schema.json", "invalid-manifest-check-missing-duration.json", False),
     ("phase0-manifest.schema.json", "invalid-manifest-missing-operator.json", False),
     ("phase0-manifest.schema.json", "invalid-manifest-missing-reviewer.json", False),
+    # LOCAL-P0-D §9.6: duplicate check ids and REQUIRED-fail/PASS-verdict
+    ("phase0-manifest.schema.json", "invalid-manifest-duplicate-check-ids.json", False),
+    ("phase0-manifest.schema.json", "invalid-manifest-required-fail-verdict-pass.json", False),
     # LOCAL-BOOT-01-R1: gate summaries (Phase 0 §9.2) with a string dataset
     ("phase0-gate.schema.json", "valid-gate-not-run.json", True),
     ("phase0-gate.schema.json", "valid-gate-plan-like-string-dataset.json", True),

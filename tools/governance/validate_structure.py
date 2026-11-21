@@ -15,10 +15,12 @@ EXPECTED_DIRS = [
     "packages/contracts",
     "packages/contracts/schemas",
     "storage/filesystem",
+    "storage/filesystem/neral_vault",
     "providers",
     "packaging",
     "tests/fixtures/evidence",
     "tests/governance",
+    "tests/storage/filesystem",
     "tools/governance",
     "poc/phase0/D-vault",
     "poc/phase0/E-runtime",
@@ -49,6 +51,7 @@ EXPECTED_FILES = [
     "docs/roadmap/NERAL_LOCAL_PROGRAM_EXECUTION_AND_REPOSITORY_GOVERNANCE_2026-11-20.md",
     "docs/roadmap/NERAL_LOCAL_PHASE0_POC_PLAN_2026-11-20.md",
     "docs/roadmap/NERAL_LOCAL_BOOT_01_ZCODE_TASK_PACKET.md",
+    "docs/roadmap/NERAL_LOCAL_P0_D_ZCODE_TASK_PACKET.md",
     "docs/governance/PROGRAM_STATE.md",
     "docs/governance/OWNER_DECISIONS.md",
     "docs/governance/SOURCE_PROVENANCE.md",
@@ -57,6 +60,7 @@ EXPECTED_FILES = [
     "packages/contracts/schemas/evidence-envelope.schema.json",
     "packages/contracts/schemas/phase0-manifest.schema.json",
     "packages/contracts/schemas/phase0-gate.schema.json",
+    "poc/phase0/D-vault/test-plan.md",
 ]
 
 ROADMAP_HASHES = {
@@ -66,6 +70,8 @@ ROADMAP_HASHES = {
         "6db6e3816631499ae34cdb17e5b0e91a2095fc3b1cc1dc6d21112fbe2613511c",
     "docs/roadmap/NERAL_LOCAL_BOOT_01_ZCODE_TASK_PACKET.md":
         "848a0fa0081139ed6b178632fa9745bff5ea0d063f120a43fcf123ce558d1f3d",
+    "docs/roadmap/NERAL_LOCAL_P0_D_ZCODE_TASK_PACKET.md":
+        "edadf7d06eeb75bb364338af1c99433dfcc5f954ed4fbb3ad039ff1e1d13ff9f",
 }
 
 
@@ -92,8 +98,22 @@ def main() -> int:
         if remote:
             errors.append("git remote must be empty")
         branch = git("branch", "--show-current")
-        if branch not in {"main", "poc/bootstrap"}:
+        # Phase-aware state check (LOCAL-P0-D packet §9.1): the Bootstrap-only
+        # PROGRAM_STATE substring is retained on poc/bootstrap; the D branch
+        # requires exactly the reviewed D transition states. Arbitrary states
+        # are never accepted.
+        if branch not in {"main", "poc/bootstrap", "poc/d-vault"}:
             errors.append(f"unexpected branch: {branch}")
+        program_state = (ROOT / "docs/governance/PROGRAM_STATE.md").read_text(encoding="utf-8")
+        if branch == "poc/d-vault":
+            if "LOCAL-P0-D: IMPLEMENTING" not in program_state:
+                errors.append("PROGRAM_STATE lacks LOCAL-P0-D: IMPLEMENTING on poc/d-vault")
+            if "LOCAL-BOOT-01: GATE_PASS — CODEX ENGINEERING GATE" not in program_state:
+                errors.append("PROGRAM_STATE lacks the Codex engineering-gate record on poc/d-vault")
+            if "LOCAL-BOOT-01: IMPLEMENTED_PENDING_REVIEW" not in program_state:
+                errors.append("PROGRAM_STATE lost the retained Bootstrap history states")
+        elif "LOCAL-BOOT-01: IMPLEMENTED_PENDING_REVIEW" not in program_state:
+            errors.append("PROGRAM_STATE lacks candidate state")
     except RuntimeError as exc:
         errors.append(str(exc))
 
@@ -107,10 +127,12 @@ def main() -> int:
     )
     if probe.returncode != 0:
         errors.append("docs/evidence/runs/ is not gitignored")
-
-    program_state = (ROOT / "docs/governance/PROGRAM_STATE.md").read_text(encoding="utf-8")
-    if "LOCAL-BOOT-01: IMPLEMENTED_PENDING_REVIEW" not in program_state:
-        errors.append("PROGRAM_STATE lacks candidate state")
+    phase0_probe = subprocess.run(
+        ["git", "check-ignore", "-q", "docs/evidence/phase0/probe"],
+        cwd=ROOT, text=True, capture_output=True,
+    )
+    if phase0_probe.returncode != 0:
+        errors.append("docs/evidence/phase0/ is not gitignored")
 
     if errors:
         for error in errors:

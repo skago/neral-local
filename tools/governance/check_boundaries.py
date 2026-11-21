@@ -93,18 +93,34 @@ def main() -> int:
         history = subprocess.run(
             ["git", "log", "--format=%s"], cwd=ROOT, text=True, capture_output=True, check=False
         ).stdout.strip().splitlines()
-        # OD-BOOT-GIT-01 (OWNER_DECISIONS.md) approves exactly one corrective
-        # commit on top of the bootstrap chain; its fixed subject is allowlisted
-        # verbatim. Any other subject is still rejected.
+        # Bootstrap chain + corrective + the reviewed LOCAL-P0-D subjects
+        # (packet §10.1/§10.2). Exact-string matching only — no blanket
+        # "anything after Bootstrap" rule.
         allowed = {
             "chore: initialize neral-local repository",
             "chore: bootstrap neral-local governance and tooling",
             "chore: record preflight provenance",
             "fix: align phase0 evidence contracts",
+            "chore: start LOCAL-P0-D vault PoC",
+            "feat: implement LOCAL-P0-D filesystem vault",
+            "test: add LOCAL-P0-D fault and recovery matrix",
+            "test: add LOCAL-P0-D evidence runner",
+            "fix: correct LOCAL-P0-D vault PoC",
         }
         for subject in history:
             if subject and subject not in allowed:
                 errors.append(f"unexpected commit history: {subject}")
+        # Dependency direction: production-shaped code must never import the
+        # POC harness or tests (packet §4.1).
+        for rel in ("storage", "packages"):
+            base = ROOT / rel
+            if not base.is_dir():
+                continue
+            for path in base.rglob("*.py"):
+                text = path.read_text(encoding="utf-8", errors="ignore")
+                for token in ("from poc", "import poc", "from tests", "import tests"):
+                    if token in text:
+                        errors.append(f"production import of {token.strip()} in {path.relative_to(ROOT)}")
     except Exception as exc:  # noqa: BLE001
         errors.append(str(exc))
 

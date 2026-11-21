@@ -3,7 +3,7 @@
 | Item | Value |
 |---|---|
 | Program | Neral Local |
-| Current task | LOCAL-BOOT-01-R2 |
+| Current task | LOCAL-P0-D |
 | Cloud base | a710122a2ca8e75c4d1f22e8e9176b7f182785cd |
 | Public remote | NOT_CREATED |
 | Public release | NOT_CREATED |
@@ -13,11 +13,13 @@
 
 ```text
 LOCAL-GOV-00: APPROVED — OWNER 2026-11-20
-LOCAL-BOOT-01: CORRECTIVE_R2_IMPLEMENTED_PENDING_REVIEW
+LOCAL-P0-D: IMPLEMENTING
+LOCAL-BOOT-01: GATE_PASS — CODEX ENGINEERING GATE
+LOCAL-BOOT-01: CORRECTIVE_R2_IMPLEMENTED_PENDING_REVIEW — superseded by engineering gate
 LOCAL-BOOT-01-R2-GOV-SEAL: REVIEWED — PASS
 LOCAL-BOOT-01: CORRECTIVE_IMPLEMENTED_PENDING_REVIEW — superseded by R1 review FAIL
 LOCAL-BOOT-01: IMPLEMENTED_PENDING_REVIEW — superseded by the corrective above
-LOCAL-P0-D/E/A/C/B/CAP/X: NOT_STARTED
+LOCAL-P0-E/A/C/B/CAP/X: NOT_STARTED
 LOCAL-P1-MVP: NOT_STARTED
 LOCAL-RC-01: NOT_STARTED
 OD-1/2/4/5/6: APPROVED
@@ -30,6 +32,16 @@ public_remote: NOT_CREATED
 public_release: NOT_CREATED
 GitHub CI: NOT_RUN — NO REMOTE
 ```
+
+## LOCAL-P0-D transition record
+
+- Branch `poc/d-vault` from `c1c03292fbdf96ccae68c208bb318e3ff2e4bc09`.
+- Task packet: `docs/roadmap/NERAL_LOCAL_P0_D_ZCODE_TASK_PACKET.md`
+  SHA-256 `edadf7d06eeb75bb364338af1c99433dfcc5f954ed4fbb3ad039ff1e1d13ff9f`,
+  DeepSeek preflight `LOCAL-P0-D TASK PACKET REVIEW PASS`.
+- `LOCAL-BOOT-01: GATE_PASS — CODEX ENGINEERING GATE` records the Codex
+  engineering-gate statement in the reviewed packet §2. It is NOT Owner
+  acceptance, NOT Phase 0 PASS, NOT `G-D`, and NOT a release authorization.
 
 ## LOCAL-BOOT-01-R2-GOV-SEAL review record
 
