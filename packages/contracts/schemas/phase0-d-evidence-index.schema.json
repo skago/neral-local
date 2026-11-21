@@ -1,0 +1,147 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://neral.local/schemas/phase0-d-evidence-index.schema.json",
+  "title": "Neral Local Phase 0 D detailed evidence index",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "index_schema_version",
+    "run_id",
+    "candidate_sha",
+    "source_sha",
+    "commands",
+    "checks"
+  ],
+  "properties": {
+    "index_schema_version": { "const": 1 },
+    "run_id": { "type": "string", "minLength": 1 },
+    "candidate_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "source_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "commands": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "command_id", "command", "exit_code", "duration_ms",
+          "stdout", "stderr"
+        ],
+        "properties": {
+          "command_id": { "type": "string", "minLength": 1 },
+          "command": { "type": "string", "minLength": 1 },
+          "exit_code": { "type": "integer" },
+          "duration_ms": { "type": "integer", "minimum": 0 },
+          "stdout": { "$ref": "#/$defs/fileRef" },
+          "stderr": { "$ref": "#/$defs/fileRef" }
+        }
+      }
+    },
+    "checks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id", "class", "status", "expected", "observed",
+          "duration_ms", "repetitions", "command_ids", "artifacts",
+          "subcases", "aggregate_result"
+        ],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "class": { "enum": ["REQUIRED", "OBSERVATIONAL", "EXCEPTION_ELIGIBLE", "OUT_OF_SCOPE_ASSERTION"] },
+          "status": { "type": "string", "minLength": 1 },
+          "expected": { "type": "string", "minLength": 1 },
+          "observed": { "type": "string" },
+          "duration_ms": { "type": "integer", "minimum": 0 },
+          "repetitions": {
+            "type": "array",
+            "minItems": 3,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["rep", "status", "command_id"],
+              "properties": {
+                "rep": { "type": "integer", "minimum": 1 },
+                "status": { "enum": ["PASS", "FAIL", "BLOCKED", "NOT_RUN"] },
+                "command_id": { "type": "string", "minLength": 1 }
+              }
+            }
+          },
+          "command_ids": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "artifacts": {
+            "type": "array",
+            "items": { "$ref": "#/$defs/fileRef" }
+          },
+          "subcases": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "status", "expected", "observed"],
+              "properties": {
+                "name": { "type": "string", "minLength": 1 },
+                "status": { "enum": ["PASS", "FAIL", "BLOCKED", "NOT_RUN"] },
+                "expected": { "type": "string", "minLength": 1 },
+                "observed": { "type": "string" },
+                "command_id": { "type": "string" }
+              }
+            }
+          },
+          "aggregate_result": { "enum": ["PASS", "FAIL", "BLOCKED", "NOT_RUN"] }
+        }
+      }
+    },
+    "provider_windows": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["before", "after"],
+      "properties": {
+        "before": { "$ref": "#/$defs/providerWindow" },
+        "after": { "$ref": "#/$defs/providerWindow" }
+      }
+    },
+    "d_f16_boundaries": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["required", "actual"],
+      "properties": {
+        "required": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+        "actual": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "hit_counts": { "type": "object" },
+        "real_enospc_mapped": { "type": "boolean" }
+      }
+    },
+    "d_r_state": {
+      "type": "object",
+      "additionalProperties": { "type": "object" }
+    }
+  },
+  "$defs": {
+    "fileRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256", "size_bytes"],
+      "properties": {
+        "path": { "type": "string", "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$)).+$" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "size_bytes": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "providerWindow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ledger", "calls", "summary"],
+      "properties": {
+        "ledger": { "$ref": "#/$defs/fileRef" },
+        "calls": { "type": "integer", "minimum": 0 },
+        "summary": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

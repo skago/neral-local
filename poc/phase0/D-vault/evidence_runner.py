@@ -16,6 +16,7 @@ import json
 import os
 import platform
 import socket
+import shutil
 import subprocess
 import sys
 import time
@@ -136,17 +137,21 @@ def collect_run(run_id: str, repetitions: int) -> Path:
 
     (run_dir / "recovery-reports").mkdir(exist_ok=True)
     (run_dir / "backup-manifests").mkdir(exist_ok=True)
-    provider_ledger = run_dir / "matrix-workspace" / "provider"
-    if provider_ledger.is_dir():
-        for ledger in provider_ledger.glob("*.jsonl"):
-            target = run_dir / "provider-calls.json"
-            summary = {}
-            ledger_summary = load('fake_provider').ledger_summary
-
-            summary[ledger.stem] = ledger_summary(str(ledger))
-            target.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
-    if not (run_dir / "provider-calls.json").exists():
-        (run_dir / "provider-calls.json").write_text("{}\n", encoding="utf-8")
+    # CD-P0-D-REMEDIATION-02: aggregate ALL provider ledgers in stable sorted
+    # order (never reset-and-overwrite inside the loop) and copy the raw
+    # ledgers into the run for byte-level review.
+    provider_windows: dict[str, dict] = {}
+    ledger_summaries: dict[str, dict] = {}
+    provider_ledger_dir = run_dir / "matrix-workspace" / "provider"
+    if provider_ledger_dir.is_dir():
+        ledger_summary = load('fake_provider').ledger_summary
+        raw_dir = run_dir / "provider-ledgers"
+        raw_dir.mkdir(exist_ok=True)
+        for ledger in sorted(provider_ledger_dir.glob("*.jsonl")):
+            ledger_summaries[ledger.stem] = ledger_summary(str(ledger))
+            shutil.copyfile(ledger, raw_dir / ledger.name)
+    (run_dir / "provider-calls.json").write_text(
+        json.dumps(ledger_summaries, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
     # validation commands (recorded, run against the candidate)
     commands = [
@@ -199,6 +204,11 @@ def collect_run(run_id: str, repetitions: int) -> Path:
     }
     (run_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
+    # --- CD-P0-D-REMEDIATION-02: detailed fail-closed evidence index -------
+    index = _build_evidence_index(run_dir, run_id, candidate, results, commands)
+    (run_dir / "evidence-index.json").write_text(
+        json.dumps(index, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
     (run_dir / "README.md").write_text(
         f"# LOCAL-P0-D raw evidence run {run_id}\n\n"
         f"- candidate: `{candidate}`\n- verdict (computed): `{verdict}`\n"
@@ -216,6 +226,129 @@ def collect_run(run_id: str, repetitions: int) -> Path:
         if case_dir.is_dir():
             shutil.rmtree(case_dir, ignore_errors=True)
     return run_dir
+
+
+
+
+def _file_ref(run_dir: Path, rel: str) -> dict:
+    data = (run_dir / rel).read_bytes()
+    return {"path": rel, "sha256": sha256_hex(data), "size_bytes": len(data)}
+
+
+def _build_evidence_index(run_dir: Path, run_id: str, candidate: str,
+                          results: dict, commands: list[dict]) -> dict:
+    """CD-P0-D-REMEDIATION-02 §4: detailed evidence index binding every
+    command, check, repetition, subcase, and artifact with path/hash/size."""
+    index_commands = []
+    for command in commands:
+        index_commands.append({
+            "command_id": command["name"],
+            "command": command["cmd"],
+            "exit_code": command["exit"],
+            "duration_ms": command.get("duration_ms", 0),
+            "stdout": _file_ref(run_dir, f"commands/{command['name']}.stdout"),
+            "stderr": _file_ref(run_dir, f"commands/{command['name']}.stderr"),
+        })
+    command_ids = [c["command_id"] for c in index_commands]
+
+    index_checks = []
+    for cid in ALL_CHECKS:
+        entry = results.get(cid)
+        if entry is None:
+            index_checks.append({
+                "id": cid, "class": "REQUIRED", "status": "FAIL",
+                "expected": "missing from matrix results", "observed": "not run",
+                "duration_ms": 0, "repetitions": [], "command_ids": [],
+                "artifacts": [{"path": "fault-matrix.json",
+                               "sha256": sha256_hex((run_dir / "fault-matrix.json").read_bytes()),
+                               "size_bytes": (run_dir / "fault-matrix.json").stat().st_size}],
+                "subcases": [], "aggregate_result": "FAIL",
+            })
+            continue
+        reps = entry["repetitions"]
+        rep_index = [
+            {"rep": r.get("rep", i + 1), "status": r.get("status", "FAIL"),
+             "command_id": r.get("command_id", "matrix-runner")}
+            for i, r in enumerate(reps)
+        ]
+        artifacts = [_file_ref(run_dir, "fault-matrix.json")]
+        if cid in RECOVERY_CASES:
+            artifacts.append(_file_ref(run_dir, f"recovery-switch/{cid}.json"))
+        for rep in reps:
+            for key in ("stdout_path", "stderr_path"):
+                rel = rep.get(key)
+                if rel and (run_dir / rel).is_file():
+                    artifacts.append(_file_ref(run_dir, rel))
+        index_checks.append({
+            "id": cid, "class": "REQUIRED", "status": entry["status"],
+            "expected": entry["expected"], "observed": entry.get("observed", ""),
+            "duration_ms": sum(r.get("duration_ms", 0) for r in reps),
+            "repetitions": rep_index,
+            "command_ids": command_ids,
+            "artifacts": artifacts,
+            "subcases": [{"name": s["name"], "status": s["status"],
+                          "expected": s.get("expected", ""),
+                          "observed": s.get("observed", "")}
+                         for s in entry.get("subcases", [])],
+            "aggregate_result": entry["status"],
+        })
+
+    index: dict = {
+        "index_schema_version": 1,
+        "run_id": run_id,
+        "candidate_sha": candidate,
+        "source_sha": CLOUD_SHA,
+        "commands": index_commands,
+        "checks": index_checks,
+    }
+
+    # provider windows: before + after ledgers, both mandatory
+    windows: dict[str, dict] = {}
+    raw_dir = run_dir / "provider-ledgers"
+    if raw_dir.is_dir():
+        for ledger in sorted(raw_dir.glob("*.jsonl")):
+            rel = f"provider-ledgers/{ledger.name}"
+            summary = json.loads((run_dir / "provider-calls.json").read_bytes()).get(
+                ledger.stem, {})
+            windows[ledger.stem] = {
+                "ledger": _file_ref(run_dir, rel),
+                "calls": summary.get("calls", 0),
+                "summary": json.dumps(summary, sort_keys=True),
+            }
+    index["provider_windows"] = windows
+
+    # D-F16 boundary set + real-smoke flag
+    f16 = results.get("D-F16")
+    if f16:
+        rep = f16["repetitions"][-1] if f16["repetitions"] else {}
+        index["d_f16_boundaries"] = {
+            "required": rep.get("required_boundaries", []),
+            "actual": rep.get("actual_boundaries", []),
+            "hit_counts": rep.get("boundary_hit_counts", {}),
+            "real_enospc_mapped": rep.get("real_enospc_mapped", False),
+        }
+
+    # D-R11..D-R14 crash-time state evidence
+    d_r_state: dict[str, dict] = {}
+    for cid in RECOVERY_CASES:
+        entry = results.get(cid)
+        if not entry or not entry.get("repetitions"):
+            continue
+        rep = entry["repetitions"][-1]
+        crash = rep.get("crash_time")
+        if crash:
+            d_r_state[cid] = {
+                "crash_time": crash,
+                "original_sha256": rep.get("original_sha256"),
+                "prefix_sha256": rep.get("prefix_sha256"),
+                "canonical_final_sha256": rep.get("canonical_final_sha256"),
+                "markers": rep.get("markers", []),
+                "projection_state": rep.get("projection_state"),
+                "projection_verified": rep.get("projection_verified"),
+                "original_copy_identical": rep.get("original_copy_identical"),
+            }
+    index["d_r_state"] = d_r_state
+    return index
 
 
 # --- validation -------------------------------------------------------------
@@ -296,12 +429,170 @@ def validate_run(run_root: Path | str) -> int:
     if any_subcase_failed and manifest["verdict"] == "PASS":
         errors.append("VERDICT_MISMATCH: manifest verdict PASS with failed mandatory subcases")
 
+    # --- CD-P0-D-REMEDIATION-02 §4: detailed evidence-index validation ----
+    index_path = run_root / "evidence-index.json"
+    if not index_path.is_file():
+        errors.append("INDEX_MISSING: evidence-index.json absent")
+    else:
+        try:
+            errors.extend(_validate_evidence_index(run_root, manifest, matrix))
+        except (ValueError, KeyError, TypeError) as exc:
+            errors.append(f"INDEX_SCHEMA_INVALID: unreadable evidence-index ({exc})")
+
     if errors:
         for error in errors:
             print(f"FAIL: {error}")
         return 1
     print(f"PASS: D evidence run {run_root.name}: 36 REQUIRED checks, verdict={manifest['verdict']}")
     return 0
+
+
+INDEX_ERROR_CODES = (
+    "INDEX_SCHEMA_INVALID",
+    "INDEX_FILE_MISSING",
+    "INDEX_HASH_MISMATCH",
+    "INDEX_SIZE_MISMATCH",
+    "INDEX_PATH_NOT_RUN_RELATIVE",
+    "INDEX_PATH_ESCAPE",
+    "INDEX_COMMAND_REFERENCE_MISSING",
+    "INDEX_ARTIFACT_REFERENCE_MISSING",
+    "INDEX_CANDIDATE_MISMATCH",
+    "INDEX_DF16_BOUNDARY_MISSING",
+    "INDEX_SUBCASE_FAILED",
+    "INDEX_STATUS_MISMATCH",
+    "INDEX_PROVIDER_WINDOW_MISSING",
+    "INDEX_DR_STATE_INVALID",
+)
+
+
+def _index_file_ref_errors(run_root: Path, ref: dict, owner: str) -> list[str]:
+    from pathlib import PurePosixPath
+
+    rel = ref.get("path", "")
+    pure = PurePosixPath(rel)
+    if pure.is_absolute() or rel.startswith("/") or rel.startswith("commands/../"):
+        return [f"INDEX_PATH_NOT_RUN_RELATIVE: {owner} {rel}"]
+    if ".." in pure.parts:
+        return [f"INDEX_PATH_ESCAPE: {owner} {rel}"]
+    target = (run_root / rel).resolve() if rel else run_root
+    if not str(target).startswith(str(run_root.resolve())):
+        return [f"INDEX_PATH_ESCAPE: {owner} {rel}"]
+    if not target.is_file():
+        return [f"INDEX_FILE_MISSING: {owner} {rel}"]
+    data = target.read_bytes()
+    if sha256_hex(data) != ref.get("sha256"):
+        return [f"INDEX_HASH_MISMATCH: {owner} {rel}"]
+    if len(data) != ref.get("size_bytes"):
+        return [f"INDEX_SIZE_MISMATCH: {owner} {rel}"]
+    return []
+
+
+def _validate_evidence_index(run_root: Path, manifest: dict, matrix: dict,
+                             index: dict | None = None) -> list[str]:
+    from jsonschema import Draft202012Validator
+
+    errors: list[str] = []
+    if index is None:
+        index = json.loads((run_root / "evidence-index.json").read_bytes())
+
+    schema = json.loads(
+        (REPO_ROOT / "packages/contracts/schemas/phase0-d-evidence-index.schema.json").read_bytes())
+    for err in Draft202012Validator(schema).iter_errors(index):
+        errors.append(f"INDEX_SCHEMA_INVALID: {err.message}")
+
+    # candidate SHA binding across manifest and index
+    if index.get("candidate_sha") != manifest.get("candidate_sha"):
+        errors.append("INDEX_CANDIDATE_MISMATCH: index/manifest candidate differ")
+    if index.get("source_sha") != manifest.get("source_sha"):
+        errors.append("INDEX_CANDIDATE_MISMATCH: index/manifest source differ")
+
+    # every command: files exist + hash/size recompute; references resolvable
+    command_ids = set()
+    for command in index.get("commands", []):
+        command_ids.add(command.get("command_id"))
+        for key in ("stdout", "stderr"):
+            ref = command.get(key) or {}
+            errors.extend(_index_file_ref_errors(run_root, ref, f"command.{command.get('command_id')}.{key}"))
+
+    matrix_by_id = {c["id"]: c for c in matrix.get("checks", [])}
+    index_checks = {c["id"]: c for c in index.get("checks", [])}
+    for check in ALL_CHECKS:
+        entry = index_checks.get(check)
+        if entry is None:
+            errors.append(f"INDEX_STATUS_MISMATCH: {check} missing from index")
+            continue
+        for artifact in entry.get("artifacts", []):
+            errors.extend(_index_file_ref_errors(run_root, artifact, f"check.{check}.artifact"))
+        for command_id in entry.get("command_ids", []):
+            if command_id not in command_ids:
+                errors.append(f"INDEX_COMMAND_REFERENCE_MISSING: {check} -> {command_id}")
+        for rep in entry.get("repetitions", []):
+            if rep.get("command_id") and rep["command_id"] not in command_ids:
+                errors.append(f"INDEX_COMMAND_REFERENCE_MISSING: {check}.rep{rep.get('rep')} -> {rep['command_id']}")
+        # status: recomputed from repetitions + subcases vs stored
+        recomputed, failed_subcases = _recomputed_status({
+            "repetitions": [
+                {"status": r.get("status")} for r in entry.get("repetitions", [])
+            ],
+            "subcases": entry.get("subcases", []),
+        })
+        for sub in failed_subcases:
+            errors.append(f"INDEX_SUBCASE_FAILED: {check}/{sub['name']}")
+        if entry.get("aggregate_result") != recomputed:
+            errors.append(
+                f"INDEX_STATUS_MISMATCH: {check} aggregate_result={entry.get('aggregate_result')} "
+                f"recomputed={recomputed}")
+        m_entry = matrix_by_id.get(check) or {}
+        if m_entry.get("status") != entry.get("aggregate_result"):
+            errors.append(
+                f"INDEX_STATUS_MISMATCH: {check} index={entry.get('aggregate_result')} "
+                f"matrix={m_entry.get('status')}")
+
+    # provider windows: BOTH before and after mandatory
+    windows = index.get("provider_windows") or {}
+    for window_name in ("before", "after"):
+        window = windows.get(window_name)
+        if not window:
+            errors.append(f"INDEX_PROVIDER_WINDOW_MISSING: {window_name}")
+            continue
+        ref = window.get("ledger") or {}
+        errors.extend(_index_file_ref_errors(run_root, ref, f"provider.{window_name}"))
+
+    # D-F16 boundary set equality (required == actual), never trust PASS
+    f16 = index.get("d_f16_boundaries") or {}
+    required = set(f16.get("required") or [])
+    actual = set(f16.get("actual") or [])
+    if not required:
+        errors.append("INDEX_DF16_BOUNDARY_MISSING: required inventory absent")
+    missing = sorted(required - actual)
+    if missing:
+        errors.append(f"INDEX_DF16_BOUNDARY_MISSING: boundaries not exercised: {missing}")
+    if f16.get("real_enospc_mapped") is not True:
+        errors.append("INDEX_DF16_BOUNDARY_MISSING: real APFS exhaustion smoke not mapped")
+
+    # D-R11..D-R14 crash-time state evidence
+    d_r_state = index.get("d_r_state") or {}
+    for cid in ("D-R11", "D-R12", "D-R13", "D-R14"):
+        state = d_r_state.get(cid)
+        if not state:
+            errors.append(f"INDEX_DR_STATE_INVALID: {cid} state evidence missing")
+            continue
+        crash = state.get("crash_time") or {}
+        for field in ("classification", "canonical_sha256", "canonical_size",
+                      "canonical_is_original", "canonical_is_prefix",
+                      "canonical_not_mixed"):
+            if field not in crash:
+                errors.append(f"INDEX_DR_STATE_INVALID: {cid}.{field} missing")
+        if cid in ("D-R12", "D-R13", "D-R14") and crash.get("canonical_is_prefix") is not True:
+            errors.append(f"INDEX_DR_STATE_INVALID: {cid} canonical at crash is not the validated prefix")
+        if cid == "D-R11" and crash.get("canonical_not_mixed") is not True:
+            errors.append(f"INDEX_DR_STATE_INVALID: D-R11 canonical at crash is mixed")
+        if state.get("original_copy_identical") is not True:
+            errors.append(f"INDEX_DR_STATE_INVALID: {cid} original copy not byte-identical")
+        if state.get("projection_verified") is not True:
+            errors.append(f"INDEX_DR_STATE_INVALID: {cid} projection not verified after recovery")
+
+    return errors
 
 
 def _check_file(run_root: Path, rel: str, owner: str, kind: str) -> list[str]:

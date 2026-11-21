@@ -113,6 +113,58 @@ def _write_fake_run(tmp_path: Path, *, matrix_status: str, manifest_status: str,
         "checks": checks, "verdict": verdict, "operator": "z", "reviewer": "d",
     }
     (run_root / "manifest.json").write_text(json.dumps(manifest) + "\n", encoding="utf-8")
+    # consistent evidence index derived from the same entries
+    import hashlib
+
+    def ref(rel: str) -> dict:
+        data = (run_root / rel).read_bytes()
+        return {"path": rel, "sha256": hashlib.sha256(data).hexdigest(),
+                "size_bytes": len(data)}
+
+    index_commands = [{
+        "command_id": "c", "command": "true", "exit_code": 0, "duration_ms": 1,
+        "stdout": ref("commands/c.stdout"),
+        "stderr": ref("commands/c.stdout"),
+    }]
+    index_checks = []
+    for clone in all_entries:
+        cid = clone["id"]
+        subs = [{"name": s["name"], "status": s["status"], "expected": s.get("expected", "e"),
+                 "observed": s.get("observed", "o")} for s in clone.get("subcases", [])]
+        recomputed = "PASS" if all(r["status"] == "PASS" for r in clone["repetitions"]) and all(
+            s["status"] == "PASS" for s in subs) else "FAIL"
+        index_checks.append({
+            "id": cid, "class": "REQUIRED", "status": clone.get("status", "PASS"),
+            "expected": "e", "observed": "o", "duration_ms": 3,
+            "repetitions": [{"rep": i, "status": "PASS", "command_id": "c"} for i in range(1, 4)],
+            "command_ids": ["c"],
+            "artifacts": [ref("fault-matrix.json")],
+            "subcases": subs, "aggregate_result": clone.get("status", "PASS"),
+        })
+    (run_root / "commands" / "cmd-a.stdout").write_text("out", encoding="utf-8")
+    (run_root / "commands" / "cmd-a.stderr").write_text("", encoding="utf-8")
+    ledgers = run_root / "provider-ledgers"
+    ledgers.mkdir(exist_ok=True)
+    windows = {}
+    for name in ("before", "after"):
+        ledger = ledgers / f"{name}.jsonl"
+        ledger.write_text('{"call":1}\n', encoding="utf-8")
+        windows[name] = {"ledger": ref(f"provider-ledgers/{name}.jsonl"),
+                         "calls": 1, "summary": "s"}
+    index = {
+        "index_schema_version": 1, "run_id": "run", "candidate_sha": "a" * 40,
+        "source_sha": "b" * 40, "commands": index_commands, "checks": index_checks,
+        "provider_windows": windows,
+        "d_f16_boundaries": {"required": ["b1"], "actual": ["b1"],
+                             "real_enospc_mapped": True},
+        "d_r_state": {cid: {"crash_time": {
+            "classification": "healthy", "canonical_sha256": "h", "canonical_size": 1,
+            "canonical_is_original": False, "canonical_is_prefix": True,
+            "canonical_not_mixed": True},
+            "original_copy_identical": True, "projection_verified": True}
+            for cid in ("D-R11", "D-R12", "D-R13", "D-R14")},
+    }
+    (run_root / "evidence-index.json").write_text(json.dumps(index) + "\n", encoding="utf-8")
     return run_root
 
 
@@ -150,3 +202,195 @@ def test_validator_accepts_fully_consistent_pass(tmp_path: Path) -> None:
         verdict="PASS")
     rc = ev.validate_run(run_root)
     assert rc == 0
+
+
+# --- CD-P0-D-REMEDIATION-02: evidence-index validator negative cases ---------
+
+def _file_ref_of(path: Path, rel: str) -> dict:
+    import hashlib
+
+    data = path.read_bytes()
+    return {"path": rel, "sha256": hashlib.sha256(data).hexdigest(),
+            "size_bytes": len(data)}
+
+
+def _provider_windows(run_root: Path) -> dict:
+    ledgers_dir = run_root / "provider-ledgers"
+    ledgers_dir.mkdir(parents=True, exist_ok=True)
+    windows = {}
+    for name in ("before", "after"):
+        ledger = ledgers_dir / f"{name}.jsonl"
+        ledger.write_text('{"call": 1}\n', encoding="utf-8")
+        windows[name] = {
+            "ledger": _file_ref_of(ledger, f"provider-ledgers/{name}.jsonl"),
+            "calls": 1, "summary": "s",
+        }
+    return windows
+
+
+def _index_stub(run_root: Path) -> dict:
+    import hashlib
+
+    commands = []
+    for name in ("cmd-a", "cmd-b"):
+        for suffix in ("stdout", "stderr"):
+            f = run_root / "commands" / f"{name}.{suffix}"
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(f"{suffix}-content", encoding="utf-8")
+    commands.append({
+        "command_id": "cmd-a", "command": "true", "exit_code": 0, "duration_ms": 1,
+        "stdout": _file_ref_of(run_root / "commands/cmd-a.stdout", "commands/cmd-a.stdout"),
+        "stderr": _file_ref_of(run_root / "commands/cmd-a.stderr", "commands/cmd-a.stderr"),
+    })
+    checks = []
+    for cid in ev_ALL_CHECKS():
+        f16_extra = {}
+        reps = [{"rep": i, "status": "PASS", "command_id": "cmd-a"} for i in range(1, 4)]
+        checks.append({
+            "id": cid, "class": "REQUIRED", "status": "PASS",
+            "expected": "e", "observed": "o", "duration_ms": 3,
+            "repetitions": reps, "command_ids": ["cmd-a"],
+            "artifacts": [], "subcases": [], "aggregate_result": "PASS",
+        })
+    index = {
+        "index_schema_version": 1, "run_id": "r", "candidate_sha": "a" * 40,
+        "source_sha": "b" * 40, "commands": commands, "checks": checks,
+        "provider_windows": _provider_windows(run_root),
+        "d_f16_boundaries": {"required": ["b1"], "actual": ["b1"],
+                             "real_enospc_mapped": True},
+        "d_r_state": {cid: {"crash_time": {
+            "classification": "healthy", "canonical_sha256": "h",
+            "canonical_size": 1, "canonical_is_original": False,
+            "canonical_is_prefix": True, "canonical_not_mixed": True},
+            "original_copy_identical": True, "projection_verified": True}
+            for cid in ("D-R11", "D-R12", "D-R13", "D-R14")},
+    }
+    return index
+
+
+def ev_ALL_CHECKS():
+    ev = _load_evidence_runner()
+    return ev.ALL_CHECKS
+
+
+def _validate_index(index: dict, run_root: Path, manifest: dict, matrix: dict) -> list[str]:
+    ev = _load_evidence_runner()
+    return ev._validate_evidence_index(run_root, manifest, matrix, index=index)
+
+
+def _base_ctx(tmp_path: Path):
+    ev = _load_evidence_runner()
+    run_root = tmp_path / "run"
+    run_root.mkdir()
+    manifest = {"candidate_sha": "a" * 40, "source_sha": "b" * 40}
+    matrix = {"checks": [{"id": cid, "status": "PASS"} for cid in ev.ALL_CHECKS]}
+    return run_root, manifest, matrix
+
+
+def test_index_rejects_missing_stdout(tmp_path: Path) -> None:
+    run_root, manifest, matrix = _base_ctx(tmp_path)
+    index = _index_stub(run_root)
+    (run_root / "commands" / "cmd-a.stdout").unlink()
+    errs = _validate_index(index, run_root, manifest, matrix)
+    assert any("INDEX_FILE_MISSING" in e and "stdout" in e for e in errs), errs
+
+
+def test_index_rejects_missing_stderr(tmp_path: Path) -> None:
+    run_root, manifest, matrix = _base_ctx(tmp_path)
+    index = _index_stub(run_root)
+    (run_root / "commands" / "cmd-a.stderr").unlink()
+    errs = _validate_index(index, run_root, manifest, matrix)
+    assert any("INDEX_FILE_MISSING" in e and "stderr" in e for e in errs), errs
+
+
+def test_index_rejects_hash_mismatch(tmp_path: Path) -> None:
+    run_root, manifest, matrix = _base_ctx(tmp_path)
+    index = _index_stub(run_root)
+    (run_root / "commands" / "cmd-a.stdout").write_text("tampered", encoding="utf-8")
+    errs = _validate_index(index, run_root, manifest, matrix)
+    assert any("INDEX_HASH_MISMATCH" in e for e in errs), errs
+
+
+def test_index_rejects_size_mismatch(tmp_path: Path) -> None:
+    run_root, manifest, matrix = _base_ctx(tmp_path)
+    index = _index_stub(run_root)
+    index["commands"][0]["stdout"]["size_bytes"] = 999
+    errs = _validate_index(index, run_root, manifest, matrix)
+    assert any("INDEX_SIZE_MISMATCH" in e for e in errs), errs
+
+
+def test_index_rejects_path_escape(tmp_path: Path) -> None:
+    run_root, manifest, matrix = _base_ctx(tmp_path)
+    index = _index_stub(run_root)
+    index["commands"][0]["stdout"]["path"] = "../outside.txt"
+    errs = _validate_index(index, run_root, manifest, matrix)
+    assert any("INDEX_PATH_ESCAPE" in e for e in errs), errs
+
+
+def test_index_rejects_command_reference_missing(tmp_path: Path) -> None:
+    run_root, manifest, matrix = _base_ctx(tmp_path)
+    index = _index_stub(run_root)
+    index["checks"][0]["command_ids"] = ["nope"]
+    errs = _validate_index(index, run_root, manifest, matrix)
+    assert any("INDEX_COMMAND_REFERENCE_MISSING" in e for e in errs), errs
+
+
+def test_index_rejects_candidate_mismatch(tmp_path: Path) -> None:
+    run_root, manifest, matrix = _base_ctx(tmp_path)
+    index = _index_stub(run_root)
+    index["candidate_sha"] = "c" * 40
+    errs = _validate_index(index, run_root, manifest, matrix)
+    assert any("INDEX_CANDIDATE_MISMATCH" in e for e in errs), errs
+
+
+def test_index_rejects_df16_missing_boundary(tmp_path: Path) -> None:
+    run_root, manifest, matrix = _base_ctx(tmp_path)
+    index = _index_stub(run_root)
+    index["d_f16_boundaries"] = {"required": ["b1", "b2"], "actual": ["b1"],
+                                 "real_enospc_mapped": True}
+    errs = _validate_index(index, run_root, manifest, matrix)
+    assert any("INDEX_DF16_BOUNDARY_MISSING" in e for e in errs), errs
+
+
+def test_index_rejects_failed_mandatory_subcase(tmp_path: Path) -> None:
+    run_root, manifest, matrix = _base_ctx(tmp_path)
+    index = _index_stub(run_root)
+    for check in index["checks"]:
+        if check["id"] == "D-F03":
+            check["subcases"] = [{"name": "s", "status": "FAIL",
+                                  "expected": "e", "observed": "o"}]
+    errs = _validate_index(index, run_root, manifest, matrix)
+    assert any("INDEX_SUBCASE_FAILED" in e for e in errs), errs
+
+
+def test_index_rejects_status_mismatch_vs_matrix(tmp_path: Path) -> None:
+    run_root, manifest, matrix = _base_ctx(tmp_path)
+    index = _index_stub(run_root)
+    for check in matrix["checks"]:
+        if check["id"] == "D-F05":
+            check["status"] = "FAIL"
+    errs = _validate_index(index, run_root, manifest, matrix)
+    assert any("INDEX_STATUS_MISMATCH" in e and "D-F05" in e for e in errs), errs
+
+
+def test_index_rejects_missing_provider_window(tmp_path: Path) -> None:
+    run_root, manifest, matrix = _base_ctx(tmp_path)
+    index = _index_stub(run_root)
+    index["provider_windows"].pop("after")
+    errs = _validate_index(index, run_root, manifest, matrix)
+    assert any("INDEX_PROVIDER_WINDOW_MISSING" in e for e in errs), errs
+
+
+def test_index_rejects_dr_state_mixed_canonical(tmp_path: Path) -> None:
+    run_root, manifest, matrix = _base_ctx(tmp_path)
+    index = _index_stub(run_root)
+    index["d_r_state"]["D-R11"]["crash_time"]["canonical_not_mixed"] = False
+    errs = _validate_index(index, run_root, manifest, matrix)
+    assert any("INDEX_DR_STATE_INVALID" in e and "D-R11" in e for e in errs), errs
+
+
+def test_index_accepts_consistent_pass(tmp_path: Path) -> None:
+    run_root, manifest, matrix = _base_ctx(tmp_path)
+    index = _index_stub(run_root)
+    errs = _validate_index(index, run_root, manifest, matrix)
+    assert errs == [], errs[:5]
