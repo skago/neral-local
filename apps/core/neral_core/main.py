@@ -34,6 +34,7 @@ from apps.core.neral_core.logging import RedactingLogger
 from apps.core.neral_core.mutation_gate import AdmissionClosed, MutationGate
 from apps.core.neral_core.sessions import SessionStore
 from storage.filesystem.neral_vault import backup as backup_mod
+from storage.filesystem.neral_vault.errors import LockError
 from storage.filesystem.neral_vault.vault import Vault
 
 APP_VERSION = "0.1.0-poc-e"
@@ -61,6 +62,8 @@ class Core:
         self.port = 0
         self._runtime_lock_fd: int | None = None
         self._vault_lock_fd: int | None = None
+        self._vault: Vault | None = None
+        self._barrier_lock = threading.Lock()
         self._stop = threading.Event()
         self._forced = threading.Event()
         self._bootstrap_value: str | None = None
@@ -108,15 +111,27 @@ class Core:
         self.lifecycle.transition("STARTING", "runtime lock acquired")
         self.lifecycle.transition("RUNTIME_LOCKED", "runtime.lock held")
 
-        # 3) D Vault writer lease
+        # 3) D Vault writer lease (REMEDIATION-02 §6): the Vault-root
+        # writer.lock is the CROSS-RUNTIME authority — two runtime roots
+        # cannot both write one Vault. The runtime-local vault.lock remains
+        # the E-01 observable but is not the ownership proof.
         vault = Vault.open(self.vault_root)
         vault.require_identity()
+        try:
+            vault.acquire_writer(blocking=False)  # depth 0→1 (lifetime)
+        except LockError:
+            self._release_runtime_lock()
+            self._trace("start.refused", {"reason": "vault_writer_busy"})
+            return rc.EXIT_VAULT_CONFLICT
+        self._vault = vault
         vault_lock = rid.vault_lock_path(self.runtime_root)
         vfd = os.open(vault_lock, os.O_RDWR | os.O_CREAT, 0o600)
         try:
             fcntl.flock(vfd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             os.close(vfd)
+            vault.release_writer()
+            self._vault = None
             self._release_runtime_lock()
             self._trace("start.refused", {"reason": "vault_lease_busy"})
             return rc.EXIT_VAULT_CONFLICT
@@ -301,6 +316,9 @@ class Core:
             self._runtime_lock_fd = None
 
     def _release_vault_lock(self) -> None:
+        if self._vault is not None:
+            self._vault.release_writer()  # depth 1→0: lifetime release
+            self._vault = None
         if self._vault_lock_fd is not None:
             fcntl.flock(self._vault_lock_fd, fcntl.LOCK_UN)
             os.close(self._vault_lock_fd)
@@ -348,14 +366,17 @@ class Core:
         assert self.lifecycle is not None
         barrier_state = "BARRIER_BACKUP" if kind == "backup" else "BARRIER_EXPORT"
         origin = self.lifecycle.state
+        # mutual exclusion of backup/export (REMEDIATION-02 §9)
+        if not self._barrier_lock.acquire(blocking=False):
+            raise RuntimeError("barrier_busy")
         self.lifecycle.transition(barrier_state, f"{kind} requested")
         self.gate.close_admission(f"{kind}_in_progress")
         started = time.monotonic()
         try:
             drained = self.gate.drain(min(rc.DRAIN_TIMEOUT_S, 8.0))
             if kind == "backup":
-                vault = Vault.open(self.vault_root)
-                manifest = backup_mod.backup(vault, drain_timeout_s=0.1)
+                assert self._vault is not None
+                manifest = backup_mod.backup(self._vault, drain_timeout_s=0.1)
                 outcome = {
                     "kind": "backup",
                     "snapshot_path": "[REDACTED]",
@@ -368,6 +389,7 @@ class Core:
                 outcome = self._run_export(args)
         finally:
             self.gate.open_admission()
+            self._barrier_lock.release()
             if self.lifecycle.state == barrier_state:
                 self.lifecycle.transition(origin, f"{kind} complete; admission reopened")
         ledger = {

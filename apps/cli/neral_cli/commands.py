@@ -104,31 +104,31 @@ def _start(args, root: Path, sock: Path) -> int:
         if report.fully_stale:
             rid.quarantine_stale(root, f"stale: {report.reason}")
         # else: fall through to start attempt; lock decides
-    # spawn the foreground Core as a child of this start command
-    core = subprocess.Popen(
-        [sys.executable, "-m", "apps.core.neral_core.main",
-         "--vault", str(vault_root), "--runtime-root", str(root), "--no-open"],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        start_new_session=False)
-    deadline = time.monotonic() + 15
-    while time.monotonic() < deadline:
-        if rid.descriptor_path(root).exists():
-            fresh = rid.read_descriptor(root)
-            if fresh and rid.pid_alive(fresh.pid):
-                data = request(sock, "bootstrap.create")
-                _open_url(f"http://127.0.0.1:{data.get('port')}/bootstrap")
-                print(json.dumps({"ok": True, "started": True,
-                                  "instance_id": fresh.instance_id}))
-                return rc.EXIT_OK
-        if core.poll() is not None:
-            break
-        time.sleep(0.05)
-    code = core.poll()
-    if code == rc.EXIT_VAULT_CONFLICT or code == rc.EXIT_VAULT_UNINITIALIZED:
-        print(json.dumps({"ok": False, "error": f"core_exit_{code}"}))
-        return code
-    print(json.dumps({"ok": False, "error": "runtime.start_failed"}))
-    return rc.EXIT_RUNTIME_ERROR
+    # REMEDIATION-02 §7.1: primary start becomes the Core foreground process
+    # DIRECTLY — no spawned child, no parent waiter, no ignored-signal shim.
+    # The CLI process IS the Core; SIGINT/SIGTERM reach the Core naturally.
+    from apps.core.neral_core.main import main as core_main
+    from apps.core.neral_core.browser import make_opener
+
+    core_result = core_main([
+        "--vault", str(vault_root), "--runtime-root", str(root,
+        ), *(["--no-open"] if _no_open_requested() else []),
+    ])
+    if core_result == rc.EXIT_OK:
+        print(json.dumps({"ok": True, "started": True,
+                          "instance_id": _last_instance_id(root)}))
+    elif core_result in (rc.EXIT_VAULT_CONFLICT, rc.EXIT_VAULT_UNINITIALIZED):
+        print(json.dumps({"ok": False, "error": f"core_exit_{core_result}"}))
+    return core_result
+
+
+def _no_open_requested() -> bool:
+    return os.environ.get("NERAL_NO_OPEN") == "1"
+
+
+def _last_instance_id(root: Path) -> str | None:
+    descriptor = rid.read_descriptor(root)
+    return descriptor.instance_id if descriptor else None
 
 
 def _default_vault() -> Path:
