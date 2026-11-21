@@ -220,9 +220,19 @@ def collect_run(run_id: str, repetitions: int) -> Path:
 
 # --- validation -------------------------------------------------------------
 
-def validate_run(run_root: Path) -> int:
+def _recomputed_status(entry: dict, repetitions_required: int = 3) -> tuple[str, list[dict]]:
+    """Recompute a matrix check status from repetitions + mandatory subcases
+    (CD-P0-D-RCA-01 fix C): the stored entry.status is never trusted alone."""
+    reps_ok = (len(entry.get("repetitions", [])) >= repetitions_required
+               and all(r.get("status") == "PASS" for r in entry.get("repetitions", [])))
+    failed = [s for s in entry.get("subcases", []) if s.get("status") != "PASS"]
+    return ("PASS" if (reps_ok and not failed) else "FAIL"), failed
+
+
+def validate_run(run_root: Path | str) -> int:
     from jsonschema import Draft202012Validator
 
+    run_root = Path(run_root)
     errors: list[str] = []
     schema = json.loads((REPO_ROOT / "packages/contracts/schemas/phase0-manifest.schema.json").read_text())
     manifest = json.loads((run_root / "manifest.json").read_text())
@@ -242,6 +252,8 @@ def validate_run(run_root: Path) -> int:
 
     matrix = json.loads((run_root / "fault-matrix.json").read_text())
     matrix_by_id = {c["id"]: c for c in matrix["checks"]}
+    manifest_by_id = {c["id"]: c for c in manifest["checks"]}
+    any_subcase_failed = False
     for check in ALL_CHECKS:
         entry = matrix_by_id.get(check)
         if entry is None:
@@ -255,6 +267,24 @@ def validate_run(run_root: Path) -> int:
                 if not rel:
                     continue
                 errors.extend(_check_file(run_root, rel, check, key))
+        # CD-P0-D-RCA-01 fail-closed set: subcase FAILs, matrix aggregation
+        # inconsistency, and manifest/matrix status divergence are all
+        # independently fatal; the validator never trusts a self-reported
+        # status and recomputes from repetitions + mandatory subcases.
+        recomputed, failed_subcases = _recomputed_status(entry)
+        if failed_subcases:
+            any_subcase_failed = True
+            for sub in failed_subcases:
+                errors.append(f"SUBCASE_FAILED: {check}/{sub['name']} status={sub.get('status')}")
+        if entry.get("status") != recomputed:
+            errors.append(
+                f"MATRIX_STATUS_MISMATCH: {check} stored {entry.get('status')}, "
+                f"recomputed {recomputed}")
+        manifest_status = (manifest_by_id.get(check) or {}).get("status")
+        if manifest_status != entry.get("status"):
+            errors.append(
+                f"MANIFEST_MATRIX_STATUS_MISMATCH: {check} manifest={manifest_status} "
+                f"matrix={entry.get('status')}")
 
     # artifacts listed by the run root itself (command logs referenced by manifest)
     for command in manifest["commands"]:
@@ -263,6 +293,8 @@ def validate_run(run_root: Path) -> int:
     expected_verdict = "PASS" if all(c["status"] == "PASS" for c in manifest["checks"]) else "FAIL"
     if manifest["verdict"] != expected_verdict:
         errors.append(f"VERDICT_MISMATCH: manifest says {manifest['verdict']}, computed {expected_verdict}")
+    if any_subcase_failed and manifest["verdict"] == "PASS":
+        errors.append("VERDICT_MISMATCH: manifest verdict PASS with failed mandatory subcases")
 
     if errors:
         for error in errors:

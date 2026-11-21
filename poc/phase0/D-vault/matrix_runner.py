@@ -170,9 +170,22 @@ class MatrixRunner:
         entry["repetitions"].append(record)
 
     def _aggregate(self) -> None:
+        # CD-P0-D-RCA-01: mandatory subcases participate in the parent check
+        # status. A check PASSes only when every repetition PASSes AND every
+        # mandatory subcase PASSes; observed must surface a failing subcase
+        # instead of only the last repetition.
         for entry in self.results.values():
-            entry["status"] = "PASS" if all(r["status"] == "PASS" for r in entry["repetitions"]) and len(entry["repetitions"]) >= self.repetitions else "FAIL"
-            entry["observed"] = entry["repetitions"][-1]["observed"]
+            reps_ok = (len(entry["repetitions"]) >= self.repetitions
+                       and all(r["status"] == "PASS" for r in entry["repetitions"]))
+            failed_subcases = [s for s in entry.get("subcases", []) if s["status"] != "PASS"]
+            entry["status"] = "PASS" if (reps_ok and not failed_subcases) else "FAIL"
+            if failed_subcases:
+                entry["observed"] = "; ".join(
+                    f"subcase FAILED: {s['name']} ({s.get('observed', '')})"
+                    for s in failed_subcases
+                )
+            else:
+                entry["observed"] = entry["repetitions"][-1]["observed"]
 
     # -- D-F01..D-F15 --------------------------------------------------------
 
@@ -725,9 +738,10 @@ class MatrixRunner:
                   f"timed_out={timed_out} new_snapshots={len(new_snapshots)}",
                   timed_out and len(new_snapshots) == 0)
 
-        # target inside vault
+        # target inside vault (resolve first: macOS temp paths are symlinked,
+        # and the production guard compares against the resolved target)
         try:
-            backup_mod.backup(vault, target_root=vault.root / "inside")
+            backup_mod.backup(vault, target_root=vault.root.resolve() / "inside")
             inside_refused = False
         except VaultError:
             inside_refused = True
@@ -865,7 +879,9 @@ class MatrixRunner:
                   and disclosure and after["event_count"] == 2
                   and after["state"] == HEALTHY)
         self._sub("D-F03", "provider-crash-before-receipt",
-                  "one call, zero events, explicit disclosure, no silent retry",
+                  "exactly one provider call; no new event / event count "
+                  "remains at seeded baseline; explicit possibly-charged "
+                  "disclosure; no silent retry",
                   f"calls={summary['calls']} disclosure={disclosure} events={after['event_count']}",
                   passed, {"disclosures": report.get("disclosures", [])})
 

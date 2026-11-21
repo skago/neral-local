@@ -229,10 +229,18 @@ def append_decision_event(
         io_durable.commit_temp(tmp, _journal_path(decision_dir, mutation_id), "mutation:journal_prepare")
         faults.fire("mutation:after_prepare_sync")
 
-        # --- provider boundary (§5.5): call, blob, durable receipt --------
+        # --- provider boundary (§5.5): durable entry, call, blob, receipt ---
         if provider_call is not None:
-            receipt_raw = provider_call({"decision_id": decision_id, "type": event_type, "key": key})
+            # CD-P0-D-RCA-01 root-cause fix: persist the possibly-chargeable
+            # boundary BEFORE entering the provider call, so any crash after
+            # the call (and before the receipt is durable) still leaves a
+            # journal from which resume() can emit the conservative
+            # "possibly charged and result not saved" disclosure. provider_called
+            # here means: "the possibly-chargeable provider boundary has been
+            # entered; recovery must disclose conservatively."
             journal["provider_called"] = True
+            _journal_write(decision_dir, mutation_id, journal)
+            receipt_raw = provider_call({"decision_id": decision_id, "type": event_type, "key": key})
             journal["provider_call_id"] = receipt_raw.get("provider_call_id")
             result_bytes = canonical_bytes(receipt_raw["result"])
             digest = sha256_hex(result_bytes)

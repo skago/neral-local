@@ -3,7 +3,7 @@
 | Item | Value |
 |---|---|
 | Program | Neral Local |
-| Current task | LOCAL-P0-D |
+| Current task | LOCAL-P0-D (RCA corrective 04) |
 | Cloud base | a710122a2ca8e75c4d1f22e8e9176b7f182785cd |
 | Public remote | NOT_CREATED |
 | Public release | NOT_CREATED |
@@ -42,6 +42,28 @@ GitHub CI: NOT_RUN — NO REMOTE
 - `LOCAL-BOOT-01: GATE_PASS — CODEX ENGINEERING GATE` records the Codex
   engineering-gate statement in the reviewed packet §2. It is NOT Owner
   acceptance, NOT Phase 0 PASS, NOT `G-D`, and NOT a release authorization.
+
+## LOCAL-P0-D RCA corrective record (CD-P0-D-RCA-01)
+
+- CD-P0-D-RCA-01: Codex authorization — one and only one root-cause-limited
+  4th corrective commit on `b8559ba2e032dd7c244fe9a5eb669c9b9b1678b3`,
+  subject `fix: correct LOCAL-P0-D vault PoC`. This is a Codex engineering
+  authorization under task packet §10.2, NOT an Owner decision, NOT Owner
+  acceptance.
+- Process deviation recorded: the first three corrective commits were
+  consumed 3/3 before the DeepSeek result review, per the exhausted budget
+  that triggered the Codex root-cause reassessment.
+- Superseded candidate `b8559ba2...` and run `2026-11-21T024948Z`
+  self-reported verdict PASS, but CANNOT be used for G-D PASS: the
+  `provider-crash-before-receipt` mandatory subcase FAILed and the matrix
+  aggregator/validator missed it (root causes B/C of CD-P0-D-RCA-01).
+- Old candidate and old evidence run are retained unchanged, not overwritten.
+- G-D remains NOT_REVIEWED / NOT_PASSED. Phase 0 is not passed. This record
+  is not Owner acceptance, Phase 0 PASS, or a release authorization.
+- The 4th corrective candidate and its fresh evidence run are recorded in
+  the implementation report that accompanies this state update (the report
+  is issued after the commit; this file deliberately does not self-reference
+  a not-yet-generated candidate SHA).
 
 ## LOCAL-BOOT-01-R2-GOV-SEAL review record
 

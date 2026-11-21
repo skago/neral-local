@@ -270,6 +270,67 @@ def test_resume_reports_provider_disclosure_without_retry(vault: Vault) -> None:
     assert report["cleaned"] or report["rolled_forward"] == []
 
 
+def test_journal_records_provider_called_before_entering_provider(vault: Vault) -> None:
+    """CD-P0-D-RCA-01 fix A: the possibly-chargeable boundary must be durable
+    BEFORE the provider callback runs — read from DISK inside the callback."""
+    seen_on_disk: list[bool] = []
+
+    def probing_provider(request: dict) -> dict:
+        journals = list((vault.decision_dir("d") / "intents").glob("*.json"))
+        assert journals, "no durable journal existed when the provider ran"
+        on_disk = json.loads(journals[0].read_bytes())
+        seen_on_disk.append(bool(on_disk.get("provider_called")))
+        return {"provider_call_id": "call-probe", "result": {"analysis": "x"}}
+
+    append_decision_event(vault, "d", "analysis_completed",
+                          {"kind": "analysis_request", "request": {}},
+                          idempotency_key="probe-k", provider_call=probing_provider)
+    assert seen_on_disk == [True], (
+        "provider callback ran before provider_called=True was durable on disk")
+
+
+def test_real_path_crash_after_provider_call_before_receipt(vault: Vault) -> None:
+    """CD-P0-D-RCA-01 regression: crash (fault seam) after the provider call
+    and before the receipt is durable — driven through the REAL coordinator
+    path, not a hand-written journal. resume() must: not call the provider
+    again, leave the event count at the seeded baseline, and emit the
+    possibly-charged disclosure."""
+    import subprocess
+    import sys as _sys
+
+    append_decision_event(vault, "d", "note_added", {"seed": 1}, idempotency_key="seed")
+
+    repo_root = _find_repo_root()
+    script = (
+        "import sys, os; sys.path.insert(0, %r); "
+        "from pathlib import Path; "
+        "from storage.filesystem.neral_vault import faults; "
+        "from storage.filesystem.neral_vault.coordinator import append_decision_event; "
+        "from storage.filesystem.neral_vault.vault import Vault; "
+        "faults.install(lambda n: os._exit(137) if n == 'mutation:blob_temp_half' else None); "
+        "append_decision_event(Vault.open(Path(%r)), 'd', 'analysis_completed', "
+        "{'kind': 'analysis_request', 'request': {}}, idempotency_key='real-k', "
+        "provider_call=lambda req: {'provider_call_id': 'call-real', 'result': {'analysis': 'z'}})"
+        % (str(repo_root), str(vault.root))
+    )
+    proc = subprocess.run([_sys.executable, "-c", script], capture_output=True, text=True,
+                          cwd=str(repo_root))
+    assert proc.returncode == 137, f"child did not die at the seam: {proc.returncode} {proc.stderr[-300:]}"
+
+    view_before = vault.read_log("d")
+    assert len(view_before.events) == 1  # event count remains at seeded baseline
+    report = resume(vault, "d")
+    view_after = vault.read_log("d")
+    assert len(view_after.events) == 1, "resume must not commit an event from a call without receipt"
+    assert report["disclosures"] and report["disclosures"][0]["code"] == (
+        "provider.possibly_charged_result_not_saved")
+    assert vault.read_log("d").state == "healthy"
+
+
+def _find_repo_root() -> Path:
+    return Path(__file__).resolve().parents[3]
+
+
 def test_provider_receipt_recovery_commits_one_event(vault: Vault) -> None:
     result = {"analysis": "ok"}
     result_bytes = canonical_bytes(result)
