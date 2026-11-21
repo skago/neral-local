@@ -295,6 +295,9 @@ class EMatrix:
                   "repair to 0600",
                   oct(stat.S_IMODE(os.stat(rid.descriptor_path(repair_dir)).st_mode)),
                   stat.S_IMODE(os.stat(rid.descriptor_path(repair_dir)).st_mode) == 0o600)
+        self._rep("E-01", rep, "runtime permissions correct",
+                  f"runtime={oct(rmode)} descriptor={oct(dmode)}",
+                  rmode == 0o700 and dmode == 0o600)
 
         # E-24 socket + protocol robustness
         smode = stat.S_IMODE(os.stat(sock).st_mode)
@@ -352,6 +355,9 @@ class EMatrix:
                   "stalled client timed out; core alive",
                   f"ok={bool(probe2 and probe2.get('ok'))}",
                   bool(probe2 and probe2.get("ok")))
+        self._rep("E-24", rep, "socket permissions + protocol robustness",
+                  f"smode={oct(smode)} denied={denied_sock}",
+                  smode == 0o600 and denied_sock)
 
         # E-22 uvicorn behavior on this core
         self._sub("E-22", "os-selected-free-port-recorded",
@@ -366,6 +372,8 @@ class EMatrix:
                   f"loopback_only={lo}", lo)
         self._sub("E-22", "no-0-0-0-0-or-ipv6-wildcard-listener",
                   "no wildcard", f"loopback_only={lo}", lo)
+        self._rep("E-22", rep, "uvicorn loopback behavior",
+                  f"healthz={health} loopback={lo}", health == 200 and lo)
 
         # E-07 second start same Vault
         result = self._cli("start", runtime, vault)
@@ -437,6 +445,9 @@ class EMatrix:
                   "opener failure does not spawn a second Core",
                   f"cores={settled_of} exit={env_result['exit_code']}",
                   settled_of == 1)
+        self._rep("E-07", rep, "same-Vault double start",
+                  f"exit={result['exit_code']} port_ok={port_match} cores={settled}",
+                  result["exit_code"] == 0 and port_match and settled == 1)
 
         # E-08 different vault
         case8 = self._case("diff-vault")
@@ -458,6 +469,8 @@ class EMatrix:
                   "no writes to either vault",
                   f"v={v_state['count']} v8={v8_state['count']}",
                   v_state["count"] == 2 and v8_state["count"] == 2)
+        self._rep("E-08", rep, "different-Vault start exits 4",
+                  f"exit={r8['exit_code']}", r8["exit_code"] == 4)
 
         # E-09 uninitialized + occupied
         r9 = self._cli("start", runtime, case8 / "empty")
@@ -496,6 +509,9 @@ class EMatrix:
         self._sub("E-09", "occupied-vault-no-write",
                   "no writes to occupied vault",
                   f"count={occ_state['count']}", occ_state["count"] == 2)
+        self._rep("E-09", rep, "uninitialized/occupied Vault handling",
+                  f"uninit_exit={r9['exit_code']} occupied_count={occ_state['count']}",
+                  r9["exit_code"] == 3 and occ_state["count"] == 2)
 
         # E-19 reset-session on the live core
         data = control_client.request(sock, "bootstrap.create")
@@ -518,6 +534,9 @@ class EMatrix:
         rstop = self._cli("reset-session", runtime)
         self._sub("E-19", "reset-session-while-stopped-exit-0",
                   "exit 0 while stopped", f"exit={rstop['exit_code']}",
+                  rstop["exit_code"] == 0)
+        self._rep("E-19", rep, "reset-session lifecycle",
+                  f"invalidated={reset.get('invalidated')} stopped={rstop['exit_code']}",
                   rstop["exit_code"] == 0)
 
         # E-23 short commands (core still running)
@@ -545,6 +564,8 @@ class EMatrix:
         self._sub("E-23", "all-short-command-process-groups-cleaned",
                   "no leaked process groups beyond the 2 task cores",
                   f"cores={cores_now}", cores_now <= 2)
+        self._rep("E-23", rep, "no second daemon",
+                  f"cores={cores_now}", cores_now <= 2)
 
         # E-10..E-14 signals (fresh cores each)
         self._signal_cases(rep)
@@ -570,6 +591,9 @@ class EMatrix:
         self._sub("E-18", "second-start-reopens-same-instance",
                   "reopen exit 0", f"exit={r18b['exit_code']}",
                   r18b["exit_code"] == 0)
+        self._rep("E-18", rep, "browser/opener lifecycle",
+                  f"alive={alive} reopen={r18b['exit_code']}",
+                  alive and r18b["exit_code"] == 0)
         self._stop(core18, signal.SIGINT)
 
         # E-20 restart invalidation
@@ -592,6 +616,9 @@ class EMatrix:
         self._sub("E-20", "new-bootstrap-after-restart-succeeds",
                   "new bootstrap works", f"ok={bool(s2.get('bootstrap'))}",
                   bool(s2.get("bootstrap")))
+        self._rep("E-20", rep, "restart session invalidation",
+                  f"differ={s1.get('bootstrap') != s2.get('bootstrap')}",
+                  s1.get("bootstrap") != s2.get("bootstrap"))
         self._stop(core20b, signal.SIGINT)
 
         # E-02 dead/stale

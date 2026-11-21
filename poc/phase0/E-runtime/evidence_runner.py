@@ -98,9 +98,8 @@ def collect_run(run_id: str, repetitions: int) -> Path:
 
     candidate = git("rev-parse", "HEAD")
     runner = matrix.EMatrix(workspace)
-    runner._simple_subcases()
     for rep in range(1, max(3, repetitions) + 1):
-        runner._run_repulsion(rep)
+        runner.run_rep(rep)
     runner._aggregate()
     results = runner.results
 
