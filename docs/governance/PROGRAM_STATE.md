@@ -74,6 +74,28 @@ single `LOCAL-P0-E:` line inside the Status block above.
   A/C/B/CAP/X remain NOT_STARTED. Nothing here is implementation acceptance or
   release authorization.
 
+## LOCAL-P0-E remediation-02 record
+
+- Candidate `f967ac43a41c9bbdfd8a52b9a97f71e6e0bc5fde` with evidence run
+  `docs/evidence/phase0/E-runtime/2026-11-21T141339Z/` (manifest SHA-256
+  `b614f17e29f8c2920e050dd2c406901a5c6579231208a5d78b1ad40df709e415`,
+  index SHA-256
+  `c1d2c11021ca510ebabdea656ada04905c8990614edd30cf0becf03ff07dae88`).
+  24 checks ×3 PASS, 119 mandatory subcases PASS, E-09 exit=4×3.
+- Five planned commits used (of 6 max): 940ca0b (governance/contract),
+  eb7ab57 (Vault reentrant lease + D regression), e735392 (foreground
+  CLI/Core), 00c796a (E-09 + validator), ee53b87→f967ac4 (foreground-safe
+  matrix probes). No commit after evidence.
+- Dirty file disposition: backup.py=superseded (reentrant barrier replaced
+  already_drained bypass); main.py=modified (adopted Vault-root lock +
+  barrier mutex, replaced already_drained); commands.py=superseded (direct
+  core_main() foreground, no signal-IGN shim); matrix_runner.py=modified
+  (adopted helpers, foreground-safe probes, real two-runtime E-09);
+  evidence_runner.py=adopted (semantic exit cross-check).
+- Failed/interrupted runs retained: 140953Z (E-09 foreground timeout),
+  141105Z (E-02 foreground timeout). 104800Z disclosure unchanged.
+- G-E: NOT_PASSED. Phase 0: NOT_PASSED. A/C/B/CAP/X: NOT_STARTED.
+
 ## LOCAL-P0-E corrective record (CORRECTIVE-01)
 
 - DeepSeek result review of candidate `4eec637771adbe2966813c70e26b6e9f2060ce99`:
