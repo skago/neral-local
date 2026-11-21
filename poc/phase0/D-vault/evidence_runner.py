@@ -156,6 +156,7 @@ def collect_run(run_id: str, repetitions: int) -> Path:
     # matrix runner invocation logged as a first-class command (per-rep
     # command_id references point here)
     matrix_cmd_dir = run_dir / "commands"
+    matrix_cmd_dir.mkdir(parents=True, exist_ok=True)
     matrix_summary_lines = [
         f"{cid}: {results[cid].get('status', 'FAIL')} "
         f"({len(results[cid].get('repetitions', []))} reps)"
