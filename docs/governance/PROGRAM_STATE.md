@@ -68,10 +68,14 @@ GitHub CI: NOT_RUN — NO REMOTE
 - E task packet: `docs/roadmap/NERAL_LOCAL_P0_E_ZCODE_TASK_PACKET.md`
   SHA-256 `13435a33662bc832381b235368f8aa3c9e0baab146ea3946d4d2b645a4ef7597`;
   DeepSeek preflight `LOCAL-P0-E TASK PACKET PREFLIGHT PASS`.
-- `LOCAL-P0-E: IMPLEMENTED_PENDING_RESULT_REVIEW` — candidate
-  `fa755167eb00b7b209b9a4e3a0831be4a18f5b56` with fresh evidence run
-  `docs/evidence/phase0/E-runtime/2026-11-21T105053Z/` (manifest SHA-256
-  `075e27dc0f2aa6e4b6b18cc4b8cfad408b0189b465b1bb9bc2693c6f6d1086c3`).
+- `LOCAL-P0-E: IMPLEMENTED_PENDING_RESULT_REVIEW` — definitive candidate
+  `4eec637771adbe2966813c70e26b6e9f2060ce99` with fresh evidence run
+  `docs/evidence/phase0/E-runtime/2026-11-21T105154Z/` (manifest SHA-256
+  `420088b5864d75a46463a9e4282dfc7459ab258bcd85b034e35f2c39020e91ff`,
+  evidence-index SHA-256
+  `cd9f8b60f027fa542cbde839d89dc544067ab78e094ed63530b3d18ebefdd3b5`).
+  Run `2026-11-21T105053Z` (candidate `fa75516…`) is a superseded
+  pre-finalize run, retained unchanged.
   This records implementation completion ONLY. G-E: NOT_PASSED. Phase 0:
   NOT_PASSED. Not Owner acceptance, not ZCode authorization, not a
   release authorization. Retained earlier runs: `2026-11-21T104904Z`,
