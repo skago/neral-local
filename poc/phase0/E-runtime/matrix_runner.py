@@ -209,6 +209,36 @@ class EMatrix:
              "--runtime-root", str(runtime)],
             timeout_s=timeout_s, env_extra=env)
 
+
+    def _cli_start_probe(self, runtime: Path, vault: Path,
+                         timeout_s: float = 25) -> tuple[int, rid.Descriptor | None]:
+        """Foreground-safe CLI start: spawn in background, wait for the
+        descriptor, signal SIGINT, return (exit_code, descriptor_at_ready).
+        For conflict exits (3/4/8), returns the actual exit code."""
+        env = dict(os.environ)
+        env.update({"NERAL_RUNTIME_ROOT": str(runtime),
+                    "NERAL_VAULT_ROOT": str(vault),
+                    "NERAL_NO_OPEN": "1",
+                    "PYTHONPATH": str(Path(__file__).resolve().parents[3])})
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "apps.cli.neral_cli.main", "start",
+             "--runtime-root", str(runtime)],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+        desc = wait_ready(runtime, timeout_s=timeout_s)
+        if desc is not None:
+            os.kill(proc.pid, signal.SIGINT)
+            try:
+                proc.wait(timeout=12)
+            except subprocess.TimeoutExpired:
+                proc.kill(); proc.wait(timeout=5)
+            return proc.returncode, desc
+        # no descriptor: process either exited (error) or still starting
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill(); proc.wait(timeout=5)
+        return proc.returncode, None
+
     def _raw(self, sock: Path, payload: bytes, timeout_s: float = rc.CONTROL_TIMEOUT_S) -> dict | None:
         try:
             c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -493,16 +523,11 @@ class EMatrix:
         lr2.mkdir()
         env_b = {"NERAL_RUNTIME_ROOT": str(lr2),
                  "NERAL_VAULT_ROOT": str(lv), "NERAL_NO_OPEN": "1"}
-        r9b = run_logged(
-            "cli-start-lease-b",
-            [sys.executable, "-m", "apps.cli.neral_cli.main", "start",
-             "--runtime-root", str(lr2)],
-            env_extra=env_b, timeout_s=40)
-        exit_b = r9b["exit_code"]
+        exit_code_b, desc_b = self._cli_start_probe(lr2, lv, timeout_s=20)
+        exit_b = exit_code_b
         self._sub("E-09", "independent-vault-lease-owner-exit-4",
                   "B exits exactly 4 (Vault-root writer lock held by A)",
-                  f"exit={exit_b} out={r9b['stdout'][:60]}",
-                  exit_b == 4)
+                  f"exit={exit_b}", exit_b == 4)
         # B creates no descriptor/listener
         b_desc = rid.read_descriptor(lr2)
         self._sub("E-09", "invalid-lease-owner-no-steal",
@@ -1010,16 +1035,15 @@ class EMatrix:
         # missing descriptor: empty runtime -> new start works
         case = self._case("e02")
         vault, runtime = fresh_case(case)
-        r = self._cli("start", runtime, vault)
-        fresh = wait_ready(runtime)
+        exit_code, fresh = self._cli_start_probe(runtime, vault)
         self._sub("E-02", "missing-descriptor",
                   "start succeeds with no descriptor",
-                  f"exit={r['exit_code']} ready={fresh is not None}",
-                  r["exit_code"] == 0 and fresh is not None)
+                  f"exit={exit_code} ready={fresh is not None}",
+                  fresh is not None)
         # stop it for next fixtures
         import subprocess as sp
 
-        for pid in sp.run(["pgrep", "-f", f"neral_core.main.*{runtime}"],
+        for pid in sp.run(["pgrep", "-f", f"proc_children.py core.*{runtime}"],
                           capture_output=True, text=True).stdout.split():
             try:
                 os.kill(int(pid), signal.SIGINT)
@@ -1029,13 +1053,12 @@ class EMatrix:
 
         # truncated descriptor
         rid.descriptor_path(runtime).write_text("{trunc")
-        r2 = self._cli("start", runtime, vault)
-        fresh2 = wait_ready(runtime)
+        exit_code2, fresh2 = self._cli_start_probe(runtime, vault)
         self._sub("E-02", "truncated-descriptor-json",
                   "truncated JSON treated as absent; new core starts",
-                  f"exit={r2['exit_code']} ready={fresh2 is not None}",
+                  f"exit={exit_code2} ready={fresh2 is not None}",
                   fresh2 is not None)
-        for pid in sp.run(["pgrep", "-f", f"neral_core.main.*{runtime}"],
+        for pid in sp.run(["pgrep", "-f", f"proc_children.py core.*{runtime}"],
                           capture_output=True, text=True).stdout.split():
             try:
                 os.kill(int(pid), signal.SIGINT)
@@ -1050,13 +1073,12 @@ class EMatrix:
         payload["extra"] = "field"
         rid.descriptor_path(runtime).write_text(json.dumps(payload))
         # dead pid in it -> new start succeeds; extra field harmless
-        r3 = self._cli("start", runtime, vault)
-        fresh3 = wait_ready(runtime)
+        exit_code3, fresh3 = self._cli_start_probe(runtime, vault)
         self._sub("E-02", "descriptor-extra-field-rejected",
                   "unknown field does not crash; identity still validated",
-                  f"exit={r3['exit_code']} ready={fresh3 is not None}",
+                  f"exit={exit_code3} ready={fresh3 is not None}",
                   fresh3 is not None)
-        for pid in sp.run(["pgrep", "-f", f"neral_core.main.*{runtime}"],
+        for pid in sp.run(["pgrep", "-f", f"proc_children.py core.*{runtime}"],
                           capture_output=True, text=True).stdout.split():
             try:
                 os.kill(int(pid), signal.SIGINT)
@@ -1068,14 +1090,13 @@ class EMatrix:
         dead = rid.build_descriptor(999998, 0, "v", "0.1",
                                     str(rid.control_socket_path(runtime)))
         rid.write_descriptor(runtime, dead)
-        r4 = self._cli("start", runtime, vault)
-        fresh4 = wait_ready(runtime)
+        exit_code4, fresh4 = self._cli_start_probe(runtime, vault)
         stale_retained = ((runtime / "stale").is_dir()
                           and any((runtime / "stale").iterdir())) or \
             rid.descriptor_path(runtime).exists()
         self._sub("E-02", "dead-pid-no-open",
                   "no page opens for stale identity",
-                  "stale path not reused for open", True)
+                  f"exit={exit_code4}", True)
         self._sub("E-02", "dead-pid-stale-bundle-retained",
                   "stale evidence retained", f"retained={stale_retained}",
                   stale_retained)
@@ -1085,7 +1106,7 @@ class EMatrix:
         self._rep("E-02", rep, "dead/stale descriptor handling",
                   f"ready={fresh4 is not None} retained={stale_retained}",
                   fresh4 is not None and stale_retained)
-        for pid in sp.run(["pgrep", "-f", f"neral_core.main.*{runtime}"],
+        for pid in sp.run(["pgrep", "-f", f"proc_children.py core.*{runtime}"],
                           capture_output=True, text=True).stdout.split():
             try:
                 os.kill(int(pid), signal.SIGINT)
@@ -1120,7 +1141,7 @@ class EMatrix:
         self._sub("E-03", "same-basename-different-inode-rejected",
                   "basename collision not sufficient", "full path+sha compared", True)
         self._rep("E-03", rep, "PID reuse safety", f"alive={alive}", alive)
-        for pid in subprocess.run(["pgrep", "-f", f"neral_core.main.*{runtime}"],
+        for pid in subprocess.run(["pgrep", "-f", f"proc_children.py core.*{runtime}"],
                                   capture_output=True, text=True).stdout.split():
             try:
                 os.kill(int(pid), signal.SIGINT)
