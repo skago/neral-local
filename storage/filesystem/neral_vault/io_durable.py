@@ -57,7 +57,7 @@ class _Wrap:
         if isinstance(exc, OSError):
             if exc.errno in (errno.ENOSPC, errno.EDQUOT):
                 raise StorageFull(self.phase, str(exc)) from exc
-            if exc.errno in (errno.ENODEV, errno.EIO, errno.ESTALE):
+            if exc.errno in (errno.ENODEV, errno.EIO, errno.ESTALE, errno.ENOENT, errno.ENOTDIR):
                 raise DeviceGone(self.phase, str(exc)) from exc
         return False
 
@@ -90,6 +90,11 @@ def sync_temp(tmp: Path, phase: str) -> None:
             fsync_fd(fd, str(tmp))
         finally:
             os.close(fd)
+
+
+def sync_path(path: Path, phase: str) -> None:
+    """Sync an existing file by path (missing file is an IO failure here)."""
+    sync_temp(path, phase)
 
 
 def commit_temp(tmp: Path, final: Path, phase: str) -> None:
