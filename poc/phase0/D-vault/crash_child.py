@@ -53,6 +53,7 @@ def main() -> int:
     parser.add_argument("--provider-ledger", default=None)
     parser.add_argument("--provider-fail", action="store_true")
     parser.add_argument("--provider-delay-ms", type=int, default=0)
+    parser.add_argument("--enospc-at", default=None, help="POC-only deterministic StorageFull injection at this durable boundary")
     args = parser.parse_args()
 
     def hook(name: str) -> None:
@@ -70,6 +71,9 @@ def main() -> int:
             args.payload = '{"note": "matrix"}'
 
     faults.install(hook)
+
+    if args.enospc_at:
+        load("enospc_inject").install(args.enospc_at)
 
     vault = Vault.open(Path(args.vault))
     try:

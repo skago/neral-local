@@ -469,3 +469,52 @@ def test_fault_seams_are_noop_by_default(vault: Vault) -> None:
     faults.fire("mutation:before_prepare")  # must not raise
     append_decision_event(vault, "d", "t", {}, idempotency_key="a")
     assert vault.read_log("d").last_sequence == 1
+
+
+# --- CD-P0-D-REMEDIATION-02: backup symlink containment (non-masking) ------
+
+def _symlinked_vault(tmp_path: Path) -> tuple[Vault, Path]:
+    """Create a real Vault, then expose it through a symlinked parent.
+
+    The returned Vault object KEEPS the symlinked path (production callers
+    hold whatever path they opened); tests must NOT resolve it before
+    calling backup()."""
+    real_parent = tmp_path / "real-root"
+    real_parent.mkdir()
+    vault = Vault.create(real_parent)
+    append_decision_event(vault, "d", "t", {"n": 1}, idempotency_key="a")
+    link_parent = tmp_path / "link-root"
+    link_parent.symlink_to(real_parent, target_is_directory=True)
+    return Vault.open(link_parent / "Neral"), real_parent
+
+
+def test_backup_rejects_target_inside_vault_through_symlinked_root(tmp_path: Path) -> None:
+    """Vault root itself is a symlink path; target resolves into the real
+    Vault. The production guard must refuse — the caller does NOT resolve."""
+    vault, _ = _symlinked_vault(tmp_path)
+    assert vault.root != vault.root.resolve()
+    with pytest.raises(Exception) as excinfo:
+        backup(vault, target_root=vault.root / "inside")
+    assert "target_inside_vault" in str(excinfo.value) or excinfo.value.code == "backup.target_inside_vault"
+    assert not (vault.root / "inside").exists()
+
+
+def test_backup_rejects_target_symlink_pointing_inside_vault(tmp_path: Path) -> None:
+    """Target (or a parent) is itself a symlink that resolves into the
+    Vault — still refused."""
+    vault, real_parent = _symlinked_vault(tmp_path)
+    inside_real = real_parent / "Neral" / "snap-link"
+    target_link = tmp_path / "outside-link"
+    target_link.symlink_to(inside_real, target_is_directory=False)
+    with pytest.raises(Exception):
+        backup(vault, target_root=target_link)
+
+
+def test_backup_symlinked_root_allows_legal_sibling(tmp_path: Path) -> None:
+    """A legal sibling snapshot target still passes with a symlinked Vault
+    root (and cross-volume behavior is unchanged by this guard)."""
+    vault, _ = _symlinked_vault(tmp_path)
+    sibling = tmp_path / "snapshots-here"
+    manifest = backup(vault, target_root=sibling)
+    assert manifest["consistency"] == "barrier"
+    assert Path(manifest["snapshot_path"]).is_dir()

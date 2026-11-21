@@ -47,10 +47,16 @@ def _iter_vault_files(root: Path) -> list[Path]:
 def backup(vault: Vault, target_root: Path | None = None, drain_timeout_s: float = 10.0) -> dict:
     identity = vault.require_identity()
     vault_root = vault.root
+    resolved_vault_root = vault_root.resolve()
     target_root = target_root or _default_snapshots_root(vault_root)
     target_root = Path(target_root).resolve()
-    # never accept a target inside the Vault itself
-    if target_root == vault_root or vault_root in target_root.parents:
+    # Never accept a target inside the Vault itself. BOTH sides are resolved:
+    # the Vault object may legitimately hold a symlinked path (macOS temp
+    # roots, user-chosen symlinked Vault directories), and the guard must
+    # still reject a target that resolves into the real Vault — including
+    # when only the target (or one of its parents) is such a symlink. This
+    # runs before any mkdir/copy/barrier or other target write.
+    if target_root == resolved_vault_root or resolved_vault_root in target_root.parents:
         raise BackupError("backup.target_inside_vault")
     target_root.mkdir(parents=True, exist_ok=True)
     if os.stat(target_root).st_dev != os.stat(vault_root).st_dev:

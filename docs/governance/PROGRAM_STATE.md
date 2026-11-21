@@ -3,7 +3,7 @@
 | Item | Value |
 |---|---|
 | Program | Neral Local |
-| Current task | LOCAL-P0-D (RCA corrective 04) |
+| Current task | LOCAL-P0-D (REMEDIATION-02) |
 | Cloud base | a710122a2ca8e75c4d1f22e8e9176b7f182785cd |
 | Public remote | NOT_CREATED |
 | Public release | NOT_CREATED |
@@ -13,13 +13,16 @@
 
 ```text
 LOCAL-GOV-00: APPROVED — OWNER 2026-11-20
-LOCAL-P0-D: IMPLEMENTING
+LOCAL-P0-D: REMEDIATION_IMPLEMENTED_PENDING_REVIEW
+G-D: NOT_PASSED
+Phase 0: NOT_PASSED
+LOCAL-P0-E: NOT_STARTED
 LOCAL-BOOT-01: GATE_PASS — CODEX ENGINEERING GATE
 LOCAL-BOOT-01: CORRECTIVE_R2_IMPLEMENTED_PENDING_REVIEW — superseded by engineering gate
 LOCAL-BOOT-01-R2-GOV-SEAL: REVIEWED — PASS
 LOCAL-BOOT-01: CORRECTIVE_IMPLEMENTED_PENDING_REVIEW — superseded by R1 review FAIL
 LOCAL-BOOT-01: IMPLEMENTED_PENDING_REVIEW — superseded by the corrective above
-LOCAL-P0-E/A/C/B/CAP/X: NOT_STARTED
+LOCAL-P0-A/C/B/CAP/X: NOT_STARTED
 LOCAL-P1-MVP: NOT_STARTED
 LOCAL-RC-01: NOT_STARTED
 OD-1/2/4/5/6: APPROVED
@@ -42,6 +45,30 @@ GitHub CI: NOT_RUN — NO REMOTE
 - `LOCAL-BOOT-01: GATE_PASS — CODEX ENGINEERING GATE` records the Codex
   engineering-gate statement in the reviewed packet §2. It is NOT Owner
   acceptance, NOT Phase 0 PASS, NOT `G-D`, and NOT a release authorization.
+
+## LOCAL-P0-D remediation record (CD-P0-D-REMEDIATION-02)
+
+- CD-P0-D-REMEDIATION-02: Codex authorization — complete D contract
+  remediation in at most three planned implementation commits after
+  `6735c162036042d41eb8b022ce9952fb43e9e403`. NOT an Owner decision, NOT
+  Owner acceptance, NOT G-D/Phase 0 PASS, NOT a release authorization.
+- DeepSeek result review of candidate `6735c162...`: RESULT REVIEW FAIL with
+  six blockers: (1) D-F16 weak ENOSPC judgment (no boundary inventory, no
+  set equality); (2) backup target-inside-Vault guard bypass under symlinked
+  Vault roots; (3) evidence integrity contract lacked a detailed fail-closed
+  per-file index; (4) provider ledger aggregation overwrote the before-window;
+  (5) D-R11..D-R14 expected/assertion/observed misalignment; (6) PROGRAM_STATE
+  current-status ambiguity.
+- Immutable evidence (never modified, overwritten, or deleted):
+  `docs/evidence/phase0/D-vault/2026-11-21T024948Z/` (manifest SHA-256
+  `dcfeeb088308c76b0a105c6c5068b38e175697dab0b02cc53fc110c7e3c67080`) and
+  `docs/evidence/phase0/D-vault/2026-11-21T063257Z/` (manifest SHA-256
+  `5ed7428cb699d82ee3075adddef4b80125c9c2972b1f87b247b11049837a233d`).
+- New remediation evidence run: generated after the new candidate commit and
+  bound to it; PENDING DeepSeek result review.
+- Historical Bootstrap snapshot: the earlier
+  `LOCAL-P0-D/E/A/C/B/CAP/X: NOT_STARTED` line belonged to the Bootstrap-era
+  state and is superseded by the authoritative values above.
 
 ## LOCAL-P0-D RCA corrective record (CD-P0-D-RCA-01)
 

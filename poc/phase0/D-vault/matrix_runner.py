@@ -22,7 +22,7 @@ sys.path.insert(0, str(REPO_ROOT))
 from storage.filesystem.neral_vault import faults  # noqa: E402
 from storage.filesystem.neral_vault.coordinator import append_decision_event, resume  # noqa: E402
 from storage.filesystem.neral_vault.errors import BackupDrainTimeout, CorruptionError, VaultError  # noqa: E402
-from storage.filesystem.neral_vault.events import HEALTHY, TORN_TAIL  # noqa: E402
+from storage.filesystem.neral_vault.events import HEALTHY, TORN_TAIL, parse_log  # noqa: E402
 from storage.filesystem.neral_vault.recovery import classify_or_recover  # noqa: E402
 from storage.filesystem.neral_vault.vault import Vault  # noqa: E402
 from storage.filesystem.neral_vault import backup as backup_mod  # noqa: E402
@@ -39,6 +39,21 @@ load = _poc.load
 
 CHILD = Path(__file__).resolve().parent / "crash_child.py"
 TORN = b'{"schema_version":1,"torn": tru'
+
+# CD-P0-D-REMEDIATION-02: authoritative durable-boundary inventory for the
+# production mutation path (coordinator + io_durable phase labels). D-F16
+# must hit EXACTLY this set — set equality, not a >=1 sample.
+DURABLE_BOUNDARY_INVENTORY = [
+    "mutation:journal_prepare",   # PREPARE journal staging (temp/sync/rename)
+    "mutation:journal",           # journal state updates (BLOB_READY/COMMITTED/DONE)
+    "mutation:blob_temp",         # immutable blob temp write
+    "mutation:blob_sync",         # blob temp fsync
+    "mutation:blob_commit",       # blob rename + parent-dir persistence
+    "mutation:event_append",      # canonical event append write + sync
+    "mutation:projection_temp",   # projection temp write
+    "mutation:projection_sync",   # projection temp sync
+    "mutation:projection_commit", # projection rename + parent sync
+]
 
 MUTATION_CASES: dict[str, str] = {
     "D-F01": "mutation:before_prepare",
@@ -84,6 +99,10 @@ RECOVERY_CASES: dict[str, str] = {
 
 def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def sha256_bytes_of(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
 def vault_state(vault_root: Path, decision: str = "d-main") -> dict:
@@ -235,67 +254,111 @@ class MatrixRunner:
     # -- D-F16 ENOSPC ---------------------------------------------------------
 
     def run_enospc_case(self, rep: int) -> None:
-        _apfs = load('apfs'); ApfsImage = _apfs.ApfsImage
+        """D-F16 (CD-P0-D-REMEDIATION-02): deterministic per-boundary ENOSPC
+        injection across the FULL durable-boundary inventory on a task-owned
+        APFS image, plus one REAL exhaustion smoke proving errno.ENOSPC maps
+        to StorageFull. PASS requires actual == required boundary set."""
+        ApfsImage = load('apfs').ApfsImage
 
         case_root = self.task_root / f"D-F16-r{rep}"
         case_root.mkdir(parents=True, exist_ok=True)
         image = ApfsImage(case_root, name="enospc", size_mb=40)
         decision = "d-main"
-        phases_hit: set[str] = set()
         violations: list[str] = []
+        hit: dict[str, int] = {phase: 0 for phase in DURABLE_BOUNDARY_INVENTORY}
         try:
             mount = image.create_and_attach()
-            vault = seed_vault(mount, decision)
-            base_events = vault_state(vault.root, decision)["event_count"]
-            attempts = 0
-            rounds = ((512, 4096), (128, 1024), (32, 256), (8, 64), (2, 16), (8, 4), (16, 1))
-            for headroom_kb, payload_kb in rounds:
-                image.fill(leave_free_kb=headroom_kb)
+            # --- deterministic injection: every boundary, 3x each --------
+            for boundary in DURABLE_BOUNDARY_INVENTORY:
                 for attempt in range(3):
-                    attempts += 1
-                    payload_file = case_root / f"payload-{attempts}.json"
-                    payload_file.write_text('{"fill": "%s"}' % ("x" * (payload_kb * 1024)))
+                    vault_dir = mount / f"det-{boundary.replace(':', '-').replace('_', '-')}-{attempt}"
+                    vault_dir.mkdir()
+                    vault = seed_vault(vault_dir, decision)
+                    base = vault_state(vault.root, decision)["event_count"]
+                    payload_file = case_root / f"payload-{boundary.replace(':', '-')}-{attempt}.json"
+                    payload_file.write_text('{"fill": "%s"}' % ("x" * 4096))
                     child = run_child([
                         "--op", "append", "--vault", str(vault.root), "--decision", decision,
                         "--payload-file", str(payload_file),
-                        "--key", f"enospc-{attempts}",
+                        "--key", f"det-{boundary}-{attempt}",
+                        "--enospc-at", boundary,
                     ], timeout_s=60)
                     out = {}
                     try:
                         out = json.loads(child["stdout"] or "{}")
                     except ValueError:
                         pass
-                    if child["exit_code"] == 3 and out.get("code") in ("vault.storage_full", "vault.error"):
-                        detail = out.get("fields", {}) or {}
-                        phase = detail.get("phase") or ""
-                        if "no space" in str(out.get("detail", "")).lower() or phase:
-                            phases_hit.add(str(phase))
-                        # invariant: readable error + no partial committed event
-                        state = vault_state(vault.root, decision)
-                        if state["state"] not in (HEALTHY,):
-                            violations.append(f"unreadable after ENOSPC: {state['state']}")
-                        recovery = classify_or_recover(vault, decision)
-                        resume(vault, decision)
-                        state2 = vault_state(vault.root, decision)
-                        # a committed event is allowed (full write+sync before failure);
-                        # a HALF event would break the chain check below
-                        if state2["state"] != HEALTHY:
-                            violations.append(f"chain broken after ENOSPC recovery: {state2['state']}")
-                    elif child["exit_code"] == 0:
-                        continue  # headroom still sufficient
+                    explicit = (child["exit_code"] == 3
+                                and out.get("code") == "vault.storage_full"
+                                and out.get("fields", {}).get("phase") == boundary)
+                    if explicit:
+                        hit[boundary] += 1
                     else:
-                        violations.append(f"unexpected exit {child['exit_code']}: {out}")
-            final = vault_state(vault.root, decision)
-            passed = (not violations and attempts >= 6 and len(phases_hit) >= 1
+                        violations.append(
+                            f"injection {boundary}#{attempt}: exit={child['exit_code']} out={out}")
+                        continue
+                    # recovery invariants: clean, chain continuous, no
+                    # partial committed event (all-or-nothing)
+                    recovery = classify_or_recover(vault, decision)
+                    resume(vault, decision)
+                    state = vault_state(vault.root, decision)
+                    if state["state"] != HEALTHY or not state["chain_ok"]:
+                        violations.append(f"injection {boundary}#{attempt}: chain broken {state['state']}")
+                    if state["event_count"] not in (base, base + 1):
+                        violations.append(f"injection {boundary}#{attempt}: event count {state['event_count']} not in ({base}, {base + 1})")
+                    if state["event_count"] == base + 1:
+                        view = vault.read_log(decision)
+                        if view.last_sequence != base + 1 or view.state != HEALTHY:
+                            violations.append(f"injection {boundary}#{attempt}: committed event not fully valid")
+
+            # --- real APFS exhaustion smoke ------------------------------
+            smoke_vault_dir = mount / "smoke"
+            smoke_vault_dir.mkdir()
+            smoke_vault = seed_vault(smoke_vault_dir, decision)
+            smoke_base = vault_state(smoke_vault.root, decision)["event_count"]
+            image.fill(leave_free_kb=2)
+            real_mapped = False
+            for attempt in range(4):
+                payload_file = case_root / f"smoke-payload-{attempt}.json"
+                payload_file.write_text('{"fill": "%s"}' % ("x" * (1024 * 1024)))
+                child = run_child([
+                    "--op", "append", "--vault", str(smoke_vault.root), "--decision", decision,
+                    "--payload-file", str(payload_file),
+                    "--key", f"smoke-{attempt}",
+                ], timeout_s=60)
+                out = {}
+                try:
+                    out = json.loads(child["stdout"] or "{}")
+                except ValueError:
+                    pass
+                if child["exit_code"] == 3 and out.get("code") == "vault.storage_full":
+                    real_mapped = True
+                    recovery = classify_or_recover(smoke_vault, decision)
+                    resume(smoke_vault, decision)
+                    state = vault_state(smoke_vault.root, decision)
+                    if state["state"] != HEALTHY or not state["chain_ok"]:
+                        violations.append(f"real-smoke #{attempt}: chain broken")
+                elif child["exit_code"] == 0:
+                    continue
+                else:
+                    violations.append(f"real-smoke #{attempt}: exit={child['exit_code']} out={out}")
+            missing = [phase for phase, count in hit.items() if count < 3]
+            final = vault_state(smoke_vault.root, decision)
+            passed = (not violations and not missing and real_mapped
                       and final["state"] == HEALTHY)
-            observed = (f"attempts={attempts} phases_hit={sorted(phases_hit)} "
-                        f"final_state={final['state']} events={final['event_count']} "
-                        f"(base {base_events}) violations={violations}")
+            observed = (f"boundaries_hit={ {k: v for k, v in hit.items()} } "
+                        f"missing={missing} real_enospc_mapped={real_mapped} "
+                        f"final_state={final['state']} violations={violations[:4]}")
             self._record("D-F16", rep, "enospc",
-                         "every ENOSPC boundary: readable StorageFull, no partial committed "
-                         "event, clean recovery, chain intact",
+                         "every durable boundary in the inventory injected 3x with explicit "
+                         "StorageFull, all-or-nothing events, clean recovery, chain intact; "
+                         "boundary set equality required; real APFS exhaustion maps to StorageFull",
                          observed, None, passed,
-                         {"phases_hit": sorted(phases_hit), "violations": violations})
+                         {"required_boundaries": DURABLE_BOUNDARY_INVENTORY,
+                          "actual_boundaries": sorted(k for k, v in hit.items() if v >= 3),
+                          "boundary_hit_counts": hit,
+                          "real_enospc_mapped": real_mapped,
+                          "violations": violations})
         finally:
             image.cleanup()
 
@@ -501,6 +564,9 @@ class MatrixRunner:
     # -- D-R01..D-R14 ------------------------------------------------------------
 
     def run_recovery_case(self, check_id: str, seam: str, rep: int) -> None:
+        """D-R01..D-R14 with per-id REAL state contracts (REMEDIATION-02):
+        expected, assertion, and observed agree; crash-time canonical is
+        classified and hashed, never assumed."""
         case_root = self.task_root / f"{check_id}-r{rep}"
         case_root.mkdir(parents=True, exist_ok=True)
         decision = "d-main"
@@ -509,22 +575,31 @@ class MatrixRunner:
             handle.write(TORN)
         original_bytes = vault.events_path(decision).read_bytes()
         original_hash = sha256_file(vault.events_path(decision))
+        original_size = len(original_bytes)
+        pre_view = vault.read_log(decision)
+        prefix_bytes = pre_view.raw_complete_bytes
+        prefix_hash = sha256_bytes_of(prefix_bytes)
+        prefix_size = len(prefix_bytes)
 
         child = run_child([
             "--op", "recover", "--vault", str(vault.root), "--decision", decision,
             "--fault", seam,
         ])
         crashed = child["exit_code"] == 137
-        # state at crash: canonical still contains the original torn bytes for
-        # every seam up to and including the canonical replacement
-        at_crash_hash = sha256_file(vault.events_path(decision))
-        canonical_unchanged_at_crash = at_crash_hash == original_hash
+        # crash-time canonical classification + hashes
+        canonical_at_crash = vault.events_path(decision).read_bytes()
+        crash_sha = sha256_bytes_of(canonical_at_crash)
+        crash_size = len(canonical_at_crash)
+        crash_view = parse_log(canonical_at_crash)
+        crash_class = crash_view.state  # healthy | torn_tail | read_only
+        canonical_is_original = crash_sha == original_hash
+        canonical_is_prefix = crash_sha == prefix_hash
+        canonical_not_mixed = canonical_is_original or canonical_is_prefix
 
         final_report = classify_or_recover(vault, decision)
         resume(vault, decision)
         after = vault_state(vault.root, decision)
 
-        # original copy byte-comparison proof (post-run)
         recovery_root = vault.decision_dir(decision) / "recovery"
         original_copy_ok = True
         original_copy_path = None
@@ -532,36 +607,76 @@ class MatrixRunner:
             original_copy_path = candidate
             if candidate.read_bytes() != original_bytes:
                 original_copy_ok = False
+        projection_state = "absent"
+        current_json = vault.decision_dir(decision) / "current.json"
+        if current_json.exists():
+            projection_state = "present"
+        from storage.filesystem.neral_vault import projections as proj
+        projection_verified = proj.verify_projections(
+            vault.decision_dir(decision), vault.read_log(decision))
 
-        expected_canonical_unchanged = check_id in {
-            "D-R01", "D-R02", "D-R03", "D-R04", "D-R05", "D-R06", "D-R07",
-            "D-R08", "D-R09", "D-R10",
-        }
+        # per-id REAL state contracts at crash time
+        if check_id in {"D-R01", "D-R02", "D-R03", "D-R04", "D-R05",
+                        "D-R06", "D-R07", "D-R08", "D-R09", "D-R10"}:
+            crash_ok = canonical_is_original
+            crash_note = "canonical == full original (with torn tail)"
+        elif check_id == "D-R11":
+            crash_ok = canonical_not_mixed  # full original OR full prefix, never mixed
+            crash_note = "canonical == full original or full validated prefix, never mixed"
+        elif check_id == "D-R12":
+            crash_ok = canonical_is_prefix  # parent already synced, prefix live
+            crash_note = "canonical == full validated prefix (parent synced)"
+        elif check_id == "D-R13":
+            crash_ok = canonical_is_prefix  # ACTIVATED: prefix live, projection may lag
+            crash_note = "canonical == full validated prefix (ACTIVATED, projection may lag)"
+        else:  # D-R14
+            crash_ok = canonical_is_prefix
+            crash_note = "canonical == full validated prefix (projection retry window)"
+
         passed = (
             crashed
-            and (canonical_unchanged_at_crash if expected_canonical_unchanged else True)
+            and crash_ok
             and after["state"] == HEALTHY
             and after["event_count"] == 2
             and after["last_sequence"] == 2
             and after["chain_ok"]
             and not after["journals"]
             and original_copy_ok
+            and projection_verified
+            and after["event_count"] == pre_view.last_sequence  # no duplicate event
         )
-        observed = (f"exit={child['exit_code']} canonical_unchanged_at_crash={canonical_unchanged_at_crash} "
-                    f"final={after['state']}/{after['event_count']} events markers={after['markers']} "
-                    f"original_copy_identical={original_copy_ok}")
+        observed = (
+            f"exit={child['exit_code']} crash_class={crash_class} "
+            f"crash_sha={'original' if canonical_is_original else 'prefix' if canonical_is_prefix else 'MIXED/other'} "
+            f"({crash_ok and 'ok' or 'VIOLATION'}: {crash_note}) "
+            f"markers={after['markers']} projection={projection_state}/verified={projection_verified} "
+            f"final={after['state']}/{after['event_count']}ev original_copy_identical={original_copy_ok}"
+        )
         self._record(check_id, rep, "recovery-switch",
-                     f"crash at {seam}; canonical original at crash"
-                     f"{'' if expected_canonical_unchanged else ' (replacement window)'}; "
-                     f"recovery converges to validated prefix; original bytes retained",
+                     f"crash at {seam}; {crash_note}; recovery converges to validated "
+                     f"prefix; original bytes retained; projection correct; no duplicate event",
                      observed, child, passed, {
+                         "crash_time": {
+                             "classification": crash_class,
+                             "canonical_sha256": crash_sha,
+                             "canonical_size": crash_size,
+                             "canonical_is_original": canonical_is_original,
+                             "canonical_is_prefix": canonical_is_prefix,
+                             "canonical_not_mixed": canonical_not_mixed,
+                         },
                          "original_sha256": original_hash,
-                         "original_size": len(original_bytes),
+                         "original_size": original_size,
+                         "prefix_sha256": prefix_hash,
+                         "prefix_size": prefix_size,
+                         "canonical_final_sha256": after["events_sha256"],
+                         "canonical_final_size": after["events_size"],
                          "prefix_last_sequence": after["last_sequence"],
                          "prefix_last_event_sha256": after["events_sha256"],
                          "torn_offset": len(original_bytes) - len(TORN),
                          "torn_bytes": len(TORN),
                          "markers": after["markers"],
+                         "projection_state": projection_state,
+                         "projection_verified": projection_verified,
                          "original_copy": str(original_copy_path) if original_copy_path else None,
                          "original_copy_identical": original_copy_ok,
                          "final_recovery_state": final_report.get("state"),

@@ -60,6 +60,7 @@ EXPECTED_FILES = [
     "packages/contracts/schemas/evidence-envelope.schema.json",
     "packages/contracts/schemas/phase0-manifest.schema.json",
     "packages/contracts/schemas/phase0-gate.schema.json",
+    "packages/contracts/schemas/phase0-d-evidence-index.schema.json",
     "poc/phase0/D-vault/test-plan.md",
 ]
 
@@ -106,8 +107,12 @@ def main() -> int:
             errors.append(f"unexpected branch: {branch}")
         program_state = (ROOT / "docs/governance/PROGRAM_STATE.md").read_text(encoding="utf-8")
         if branch == "poc/d-vault":
-            if "LOCAL-P0-D: IMPLEMENTING" not in program_state:
-                errors.append("PROGRAM_STATE lacks LOCAL-P0-D: IMPLEMENTING on poc/d-vault")
+            d_states = (
+                "LOCAL-P0-D: IMPLEMENTING",
+                "LOCAL-P0-D: REMEDIATION_IMPLEMENTED_PENDING_REVIEW",
+            )
+            if not any(s in program_state for s in d_states):
+                errors.append("PROGRAM_STATE lacks an authorized LOCAL-P0-D state on poc/d-vault")
             if "LOCAL-BOOT-01: GATE_PASS — CODEX ENGINEERING GATE" not in program_state:
                 errors.append("PROGRAM_STATE lacks the Codex engineering-gate record on poc/d-vault")
             if "LOCAL-BOOT-01: IMPLEMENTED_PENDING_REVIEW" not in program_state:
