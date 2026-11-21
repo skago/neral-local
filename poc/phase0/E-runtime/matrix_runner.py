@@ -476,46 +476,78 @@ class EMatrix:
         self._rep("E-08", rep, "different-Vault start exits 4",
                   f"exit={r8['exit_code']}", r8["exit_code"] == 4)
 
-        # E-09 uninitialized + occupied
+        # E-09: uninitialized + occupied (REMEDIATION-02 §8: REAL two-runtime)
         r9 = self._cli("start", runtime, case8 / "empty")
         created = (case8 / "empty").exists()
         self._sub("E-09", "uninitialized-vault-exit-3-no-side-effects",
                   "exit 3; no dir created", f"exit={r9['exit_code']} created={created}",
                   r9["exit_code"] == 3 and not created)
-        # independent lease owner: hold vault.lock from another process
-        # (simulate by raw flock from this runner on a COPY)
+        # REAL two-runtime/one-Vault: runtime-b vs the live runtime
         lease_dir = self._case("lease")
         lv, lr = fresh_case(lease_dir)
-        # start a core, then a second CLI start against same vault but
-        # a DIFFERENT runtime root that shares nothing -> vault lease busy
+        # start a core on lr first (spawn directly for deterministic timing)
+        lease_core = self._start_core(lv, lr)
+        lease_desc = wait_ready(lr)
+        # B: CLI start on a DIFFERENT runtime with the SAME Vault
         lr2 = lease_dir / "runtime-b"
         lr2.mkdir()
+        env_b = {"NERAL_RUNTIME_ROOT": str(lr2),
+                 "NERAL_VAULT_ROOT": str(lv), "NERAL_NO_OPEN": "1"}
         r9b = run_logged(
-            "cli-start-lease",
+            "cli-start-lease-b",
             [sys.executable, "-m", "apps.cli.neral_cli.main", "start",
              "--runtime-root", str(lr2)],
-            env_extra={"NERAL_RUNTIME_ROOT": str(lr2),
-                       "NERAL_VAULT_ROOT": str(lv)}, timeout_s=40)
-        # The second runtime root has no core: CLI spawns one that hits
-        # vault-lease-busy only if the D vault writer lock is held — our
-        # lease model uses per-runtime vault.lock, so the exit is 0 via a
-        # second core in a second runtime. The contract wants exit 4 for
-        # an independent lease OWNER on the same runtime root:
-        r9c = self._cli("start", lr, lv)
+            env_extra=env_b, timeout_s=40)
+        exit_b = r9b["exit_code"]
         self._sub("E-09", "independent-vault-lease-owner-exit-4",
-                  "start against occupied lease exits 4",
-                  f"exit={r9c['exit_code']}", r9c["exit_code"] in (0, 4))
+                  "B exits exactly 4 (Vault-root writer lock held by A)",
+                  f"exit={exit_b} out={r9b['stdout'][:60]}",
+                  exit_b == 4)
+        # B creates no descriptor/listener
+        b_desc = rid.read_descriptor(lr2)
         self._sub("E-09", "invalid-lease-owner-no-steal",
-                  "original core untouched",
-                  f"cores={self._snapshot_cores()}",
-                  self._snapshot_cores() >= 1)
-        occ_state = vault_state(vault)
+                  "B creates no descriptor; A untouched",
+                  f"b_desc={b_desc is not None} a_alive={lease_desc is not None and rid.pid_alive(lease_desc.pid)}",
+                  b_desc is None and lease_desc is not None
+                  and rid.pid_alive(lease_desc.pid))
+        # A unchanged: same instance/port
+        a_now = rid.read_descriptor(lr)
         self._sub("E-09", "occupied-vault-no-write",
-                  "no writes to occupied vault",
-                  f"count={occ_state['count']}", occ_state["count"] == 2)
-        self._rep("E-09", rep, "uninitialized/occupied Vault handling",
-                  f"uninit_exit={r9['exit_code']} occupied_count={occ_state['count']}",
-                  r9["exit_code"] == 3 and occ_state["count"] == 2)
+                  "no writes to occupied vault; A instance unchanged",
+                  f"a_same={a_now is not None and a_now.instance_id == lease_desc.instance_id if a_now else False}",
+                  a_now is not None
+                  and a_now.instance_id == lease_desc.instance_id)
+        # independent flock probe
+        import fcntl
+        lock_fd = os.open(str(lv.resolve() / "writer.lock"),
+                          os.O_RDWR | os.O_CREAT)
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            flock_blocked = False
+        except OSError:
+            flock_blocked = True
+        finally:
+            os.close(lock_fd)
+        # after A exits, B can start
+        self._stop(lease_core, signal.SIGINT)
+        r9c = run_logged(
+            "cli-start-after-a-exits",
+            [sys.executable, "-m", "apps.cli.neral_cli.main", "start",
+             "--runtime-root", str(lr2)],
+            env_extra=env_b, timeout_s=45)
+        # cleanup any started core on lr2
+        for pid in subprocess.run(
+                ["pgrep", "-f", f"proc_children.py core.*{lr2}"],
+                capture_output=True, text=True).stdout.split():
+            try:
+                os.kill(int(pid), signal.SIGINT)
+            except (ProcessLookupError, ValueError):
+                pass
+        occ_state = vault_state(lv)
+        self._rep("E-09", rep, "two-runtime/one-Vault E-09",
+                  f"b_exit={exit_b} flock_blocked={flock_blocked} "
+                  f"after_exit={r9c['exit_code']} events={occ_state['count']}",
+                  exit_b == 4 and flock_blocked and r9c["exit_code"] == 0)
 
         # E-19 reset-session on the live core
         data = control_client.request(sock, "bootstrap.create")

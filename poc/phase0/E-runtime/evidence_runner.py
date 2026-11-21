@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import socket
 import subprocess
 import sys
@@ -405,6 +406,18 @@ def validate_run(run_root: Path | str) -> int:
         for sub in check.get("mandatory_subcases", []):
             if sub.get("status") != "PASS":
                 errors.append(f"EINDEX_SUBCASE_FAILED: {cid}/{sub.get('name')}")
+            # Semantic exit cross-check: prose expected containing an exact
+            # exit code must match the raw observed exit (R02 §8)
+            m_exp = re.search(r"exit(?:s|ed)?\s*(?:=|:|is|to)?\s*(\d+)",
+                              sub.get("expected", ""), re.IGNORECASE)
+            m_obs = re.search(r"exit\s*=\s*(-?\d+)",
+                               sub.get("observed", ""), re.IGNORECASE)
+            if (m_exp and m_obs
+                    and int(m_exp.group(1)) != int(m_obs.group(1))):
+                errors.append(
+                    f"EINDEX_STATUS_MISMATCH: {cid}/{sub.get('name')} "
+                    f"expected exit {m_exp.group(1)} "
+                    f"observed {m_obs.group(1)}")
         required_set = set(MANDATORY.get(cid, ()))
         present_names = [s.get("name") for s in check.get("mandatory_subcases", [])]
         present_set = set(present_names)
