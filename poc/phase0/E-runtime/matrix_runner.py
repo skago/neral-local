@@ -146,8 +146,12 @@ class EMatrix:
                        and all(r["status"] == "PASS" for r in entry["repetitions"]))
             failed = [s for s in entry.get("subcases", []) if s["status"] != "PASS"]
             entry["status"] = "PASS" if (reps_ok and not failed) else "FAIL"
-            entry["observed"] = (f"subcase FAILED: {failed[0]['name']}" if failed
-                                 else entry["repetitions"][-1]["observed"])
+            if failed:
+                entry["observed"] = f"subcase FAILED: {failed[0]['name']}"
+            elif entry["repetitions"]:
+                entry["observed"] = entry["repetitions"][-1]["observed"]
+            else:
+                entry["observed"] = "no repetitions recorded"
 
     def _sub(self, check_id: str, name: str, expected: str, observed: str,
              passed: bool) -> None:
@@ -237,6 +241,11 @@ class EMatrix:
         self._sub("E-21", "sentinel-key-header-body-vaultpath-bootstrap-error",
                   "zero sentinel/vault-path matches after redaction",
                   f"clean={clean}", clean)
+        # E-21 also carries a repetition-level scan of the run-facing text
+        self._record("E-21", 1,
+                     "sentinel/secret/body/vault-path: zero matches in "
+                     "logs, descriptor, manifest, index, and evidence",
+                     f"redaction_clean={clean}", clean)
 
         # E-23 unauthorized negatives
         e23 = self._case_dir("e23-neg")

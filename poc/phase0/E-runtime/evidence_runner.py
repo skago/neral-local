@@ -101,9 +101,12 @@ def collect_run(run_id: str, repetitions: int) -> Path:
     if run_dir.exists():
         raise SystemExit(f"run dir exists: {run_dir}")
     run_dir.mkdir(parents=True)
-    logs = run_dir / "logs"
-    workspace = run_dir / "matrix-workspace"
-    workspace.mkdir(parents=True)
+    # AF_UNIX socket paths must stay under ~104 bytes: the matrix workspace
+    # uses a SHORT task-owned temp root (results live in memory + logs; the
+    # run dir only holds evidence artifacts).
+    import tempfile
+
+    workspace = Path(tempfile.mkdtemp(prefix="p0e-"))
 
     candidate = git("rev-parse", "HEAD")
     runner = matrix.EMatrix(workspace)

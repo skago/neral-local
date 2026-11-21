@@ -38,6 +38,25 @@ public_release: NOT_CREATED
 GitHub CI: NOT_RUN — NO REMOTE
 ```
 
+## LOCAL-P0-E failed-run disclosure
+
+- Run `2026-11-21T104800Z` (candidate `85c827a…`): generation aborted when
+  AF_UNIX control-socket paths under the long evidence workspace exceeded
+  the macOS sun_path limit; no manifest/index was created
+  (`manifest/index: NOT_CREATED`). The partially created directory was
+  removed once the cause was diagnosed (it contained only workspace
+  scratch, no evidence content); this disclosure records it. It is NOT
+  evidence of any PASS.
+
+- Run `2026-11-21T104904Z` (candidate `85c827a…`): generation aborted on an
+  evidence-aggregator IndexError for subcase-only entries (no
+  manifest/index: `manifest/index: NOT_CREATED`). Directory retained.
+
+- Run `2026-11-21T104936Z` (candidate `85c827a…`): validator correctly
+  failed the run because E-21 lacked a repetition record (no manifest
+  accepted; `manifest/index: NOT_CREATED` in the accepted sense). Directory
+  retained as a validator-caught failed run.
+
 ## LOCAL-P0-E transition record
 
 - Branch `poc/e-runtime` from D engineering candidate
