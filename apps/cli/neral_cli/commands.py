@@ -79,7 +79,8 @@ def _start(args, root: Path, sock: Path) -> int:
             # protocol/handshake mismatch (E-05)
             print(json.dumps({"ok": False, "error": "control.protocol_mismatch"}))
             return rc.EXIT_PROTOCOL_MISMATCH
-        if identity.get("vault_id") != _vault_id(vault_root):
+        identity_fields = identity.get("identity") or identity
+        if identity_fields.get("vault_id") != _vault_id(vault_root):
             print(json.dumps({"ok": False, "error": "runtime.conflict"}))
             return rc.EXIT_VAULT_CONFLICT
         # second start: bootstrap.create + open same instance

@@ -16,7 +16,6 @@ class LaunchServicesOpener:
         proc = subprocess.run(
             ["open", url],
             capture_output=True, text=True, timeout=10,
-            stdin=subprocess.PIPE,
             input=bootstrap_value,  # memory/stdin only, never argv
         )
         return {"opened": proc.returncode == 0, "exit": proc.returncode,

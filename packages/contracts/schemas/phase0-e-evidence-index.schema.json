@@ -1,0 +1,191 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://neral.local/schemas/phase0-e-evidence-index.schema.json",
+  "title": "Neral Local Phase 0 E detailed evidence index",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "index_schema_version", "run_id", "candidate_sha", "source_sha",
+    "d_manifest_sha256", "commands", "checks",
+    "summaries"
+  ],
+  "properties": {
+    "index_schema_version": { "const": 1 },
+    "run_id": { "type": "string", "minLength": 1 },
+    "candidate_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "source_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "d_manifest_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "uvicorn_version": { "type": "string", "minLength": 1 },
+    "uv_lock_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "commands": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["command_id", "command", "exit_code", "duration_ms", "stdout", "stderr"],
+        "properties": {
+          "command_id": { "type": "string", "minLength": 1 },
+          "command": { "type": "string", "minLength": 1 },
+          "exit_code": { "type": "integer" },
+          "duration_ms": { "type": "integer", "minimum": 0 },
+          "stdout": { "$ref": "#/$defs/fileRef" },
+          "stderr": { "$ref": "#/$defs/fileRef" }
+        }
+      }
+    },
+    "checks": {
+      "type": "array", "minItems": 24,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "class", "status", "expected", "observed",
+                     "duration_ms", "repetitions", "command_ids", "artifacts",
+                     "mandatory_subcases", "aggregate_result"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^E-\\d{2}$" },
+          "class": { "const": "REQUIRED" },
+          "status": { "type": "string", "minLength": 1 },
+          "expected": { "type": "string", "minLength": 1 },
+          "observed": { "type": "string" },
+          "duration_ms": { "type": "integer", "minimum": 0 },
+          "repetitions": {
+            "type": "array", "minItems": 1,
+            "items": {
+              "type": "object", "additionalProperties": false,
+              "required": ["rep", "status", "command_id", "expected",
+                           "observed", "duration_ms"],
+              "properties": {
+                "rep": { "type": "integer", "minimum": 1 },
+                "status": { "enum": ["PASS", "FAIL", "BLOCKED", "NOT_RUN"] },
+                "command_id": { "type": "string" },
+                "expected": { "type": "string", "minLength": 1 },
+                "observed": { "type": "string" },
+                "duration_ms": { "type": "integer", "minimum": 0 },
+                "exit_code": { "type": ["integer", "null"] },
+                "signal": { "type": ["string", "null"] }
+              }
+            }
+          },
+          "command_ids": { "type": "array", "items": { "type": "string" } },
+          "artifacts": { "type": "array", "items": { "$ref": "#/$defs/fileRef" } },
+          "mandatory_subcases": {
+            "type": "array",
+            "items": {
+              "type": "object", "additionalProperties": false,
+              "required": ["name", "status", "expected", "observed"],
+              "properties": {
+                "name": { "type": "string", "minLength": 1 },
+                "status": { "enum": ["PASS", "FAIL", "BLOCKED", "NOT_RUN"] },
+                "expected": { "type": "string", "minLength": 1 },
+                "observed": { "type": "string" }
+              }
+            }
+          },
+          "aggregate_result": { "enum": ["PASS", "FAIL", "BLOCKED", "NOT_RUN"] }
+        }
+      }
+    },
+    "summaries": {
+      "type": "object", "additionalProperties": false,
+      "required": ["lifecycle", "process", "signals", "barriers", "sessions",
+                   "redaction", "listener", "process_count"],
+      "properties": {
+        "lifecycle": {
+          "type": "object", "additionalProperties": false,
+          "required": ["transitions"],
+          "properties": {
+            "transitions": { "type": "array", "items": { "type": "string" } },
+            "illegal_rejected": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "process": {
+          "type": "object", "additionalProperties": false,
+          "required": ["single_core", "no_leaked_children"],
+          "properties": {
+            "single_core": { "type": "boolean" },
+            "no_leaked_children": { "type": "boolean" },
+            "core_pids": { "type": "array", "items": { "type": "integer" } }
+          }
+        },
+        "signals": {
+          "type": "object", "additionalProperties": false,
+          "required": ["records"],
+          "properties": {
+            "records": {
+              "type": "array",
+              "items": {
+                "type": "object", "additionalProperties": false,
+                "required": ["check", "signal", "expected_exit", "observed_exit"],
+                "properties": {
+                  "check": { "type": "string" },
+                  "signal": { "type": "string" },
+                  "expected_exit": { "type": "integer" },
+                  "observed_exit": { "type": "integer" },
+                  "duration_s": { "type": "number" }
+                }
+              }
+            }
+          }
+        },
+        "barriers": {
+          "type": "object", "additionalProperties": false,
+          "required": ["entries"],
+          "properties": {
+            "entries": {
+              "type": "array",
+              "items": {
+                "type": "object", "additionalProperties": false,
+                "required": ["kind", "drained", "duration_s", "consistent"],
+                "properties": {
+                  "kind": { "enum": ["backup", "export"] },
+                  "drained": { "type": "boolean" },
+                  "duration_s": { "type": "number" },
+                  "consistent": { "type": "boolean" }
+                }
+              }
+            }
+          }
+        },
+        "sessions": {
+          "type": "object", "additionalProperties": false,
+          "required": ["reset_worked", "restart_invalidated"],
+          "properties": {
+            "reset_worked": { "type": "boolean" },
+            "restart_invalidated": { "type": "boolean" }
+          }
+        },
+        "redaction": {
+          "type": "object", "additionalProperties": false,
+          "required": ["sentinel_matches"],
+          "properties": {
+            "sentinel_matches": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "listener": {
+          "type": "object", "additionalProperties": false,
+          "required": ["loopback_only"],
+          "properties": {
+            "loopback_only": { "type": "boolean" },
+            "ports": { "type": "array", "items": { "type": "integer" } }
+          }
+        },
+        "process_count": {
+          "type": "object", "additionalProperties": false,
+          "required": ["persistent_cores"],
+          "properties": {
+            "persistent_cores": { "type": "integer", "minimum": 0, "maximum": 1 }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "fileRef": {
+      "type": "object", "additionalProperties": false,
+      "required": ["path", "sha256", "size_bytes"],
+      "properties": {
+        "path": { "type": "string", "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$)).+$" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "size_bytes": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

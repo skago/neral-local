@@ -282,6 +282,7 @@ class Core:
     def _run_barrier(self, kind: str, args: dict) -> dict:
         assert self.lifecycle is not None
         barrier_state = "BARRIER_BACKUP" if kind == "backup" else "BARRIER_EXPORT"
+        origin = self.lifecycle.state
         self.lifecycle.transition(barrier_state, f"{kind} requested")
         self.gate.close_admission(f"{kind}_in_progress")
         started = time.monotonic()
@@ -302,7 +303,8 @@ class Core:
                 outcome = {"kind": "export", "entries": self._export_readonly()}
         finally:
             self.gate.open_admission()
-            self.lifecycle.transition("RUNNING", f"{kind} complete; admission reopened")
+            if self.lifecycle.state == barrier_state:
+                self.lifecycle.transition(origin, f"{kind} complete; admission reopened")
         ledger = {
             "kind": kind, "drained": drained,
             "in_flight_at_end": self.gate.in_flight,

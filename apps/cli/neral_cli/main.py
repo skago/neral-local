@@ -25,6 +25,9 @@ def build_parser() -> argparse.ArgumentParser:
         child = sub.add_parser(name)
         child.add_argument("--runtime-root", default=None)
         child.add_argument("--vault", default=None)
+        if name == "start":
+            child.add_argument("--daemon", action="store_true",
+                               help=argparse.SUPPRESS)
     for name in ("init", "stop", "open", "restore", "upgrade"):
         sub.add_parser(name)
     return parser
@@ -33,7 +36,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args, extra = parser.parse_known_args(argv)
-    if "--daemon" in (argv or []):
+    if getattr(args, "daemon", False) or "--daemon" in (argv or []):
         print(json.dumps({"ok": False, "error": "runtime.unauthorized_command",
                           "command": "--daemon"}))
         return rc.EXIT_UNAUTHORIZED_COMMAND

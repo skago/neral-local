@@ -21,6 +21,7 @@ EXPECTED_DIRS = [
     "tests/fixtures/evidence",
     "tests/governance",
     "tests/storage/filesystem",
+    "tests/runtime",
     "tools/governance",
     "poc/phase0/D-vault",
     "poc/phase0/E-runtime",
