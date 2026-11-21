@@ -71,6 +71,7 @@ def backup(vault: Vault, target_root: Path | None = None, drain_timeout_s: float
         except (subprocess.CalledProcessError, FileNotFoundError):
             method = "copy_fallback"
             shutil.copytree(vault_root, snapshot)
+        (snapshot / "writer.lock").unlink(missing_ok=True)
 
         decisions: dict[str, dict] = {}
         files: list[dict] = []

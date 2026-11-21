@@ -16,6 +16,16 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT))
 
+
+import importlib.util as _ilu
+from pathlib import Path as _P
+
+_spec = _ilu.spec_from_file_location(
+    "poc_d_vault_poc_imports", _P(__file__).resolve().parent / "poc_imports.py")
+_poc = _ilu.module_from_spec(_spec)
+_spec.loader.exec_module(_poc)
+load = _poc.load
+
 from storage.filesystem.neral_vault import faults  # noqa: E402
 from storage.filesystem.neral_vault.coordinator import append_decision_event  # noqa: E402
 from storage.filesystem.neral_vault.errors import VaultError  # noqa: E402

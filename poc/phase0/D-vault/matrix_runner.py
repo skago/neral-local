@@ -585,9 +585,9 @@ class MatrixRunner:
         # final line WITH newline but bad checksum -> read-only
         vault, _ = fresh()
         lines = vault.events_path("d-main").read_bytes().splitlines()
-        event = json.loads(lines[0])
+        event = json.loads(lines[-1])
         event["event_sha256"] = "0" * 64
-        lines[0] = json.dumps(event, sort_keys=True, separators=(",", ":")).encode()
+        lines[-1] = json.dumps(event, sort_keys=True, separators=(",", ":")).encode()
         vault.events_path("d-main").write_bytes(b"\n".join(lines) + b"\n")
         report = classify_or_recover(vault, "d-main")
         self._sub("D-R06", "final-line-newline-bad-checksum",
@@ -707,6 +707,8 @@ class MatrixRunner:
                   no_snapshots and no_lock and no_lock_listed)
 
         # drain timeout
+        snapshots_root = vault.root.parent / "Neral Snapshots"
+        before_snapshots = set(snapshots_root.glob("*")) if snapshots_root.exists() else set()
         vault.acquire_writer(blocking=False)
         try:
             timed_out = False
@@ -716,12 +718,12 @@ class MatrixRunner:
                 timed_out = True
         finally:
             vault.release_writer()
-        snapshots_root = vault.root.parent / "Neral Snapshots"
-        consistent_leftovers = [p for p in snapshots_root.glob("*/backup-manifest.json")] if snapshots_root.exists() else []
+        after_snapshots = set(snapshots_root.glob("*")) if snapshots_root.exists() else set()
+        new_snapshots = after_snapshots - before_snapshots
         self._sub("D-F16", "backup-drain-timeout",
-                  "backup.drain_timeout; no snapshot labeled consistent",
-                  f"timed_out={timed_out} consistent_snapshots={len(consistent_leftovers)}",
-                  timed_out and len(consistent_leftovers) == 0)
+                  "backup.drain_timeout; no NEW snapshot labeled consistent",
+                  f"timed_out={timed_out} new_snapshots={len(new_snapshots)}",
+                  timed_out and len(new_snapshots) == 0)
 
         # target inside vault
         try:
