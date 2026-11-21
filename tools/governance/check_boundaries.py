@@ -132,6 +132,9 @@ def main() -> int:
             "fix: stabilize LOCAL-P0-E pre-review",
             "chore: finalize LOCAL-P0-E candidate",
             "fix: correct LOCAL-P0-E runtime PoC",
+            # LOCAL-P0-E-REMEDIATION-02 planned + corrective subjects
+            "fix: complete LOCAL-P0-E remediation",
+            "fix: correct LOCAL-P0-E remediation",
         }
         for subject in history:
             if subject and subject not in allowed:

@@ -20,6 +20,12 @@ from storage.filesystem.neral_vault import events as events_mod
 from storage.filesystem.neral_vault import io_durable
 from storage.filesystem.neral_vault.canonical import canonical_bytes
 from storage.filesystem.neral_vault.errors import BackupDrainTimeout, CorruptionError, LockError
+
+# REMEDIATION-02 §6: process-wide writer-lock registry. flock() is per-FD,
+# so two Vault objects in one process opening the same resolved writer.lock
+# would each get their own FD and not contend. This registry makes the
+# resolved path the single authority within this process.
+_process_writer_holders: dict[str, int] = {}  # resolved path -> owner PID
 from storage.filesystem.neral_vault.events import LogView, parse_log
 
 VAULT_SCHEMA_VERSION = 1
@@ -32,6 +38,9 @@ class Vault:
         self.root = Path(root)
         self.identity: dict | None = None
         self._lock_fd: int | None = None
+        self._writer_pid: int | None = None
+        self._writer_root: str | None = None
+        self._writer_depth: int = 0
 
     # -- lifecycle --------------------------------------------------------
 
@@ -102,15 +111,47 @@ class Vault:
 
     def acquire_writer(self, blocking: bool = False, timeout_s: float = 10.0) -> None:
         """Hold the single Vault writer lock. Non-blocking by default: a busy
-        lock raises LockError and nothing is written (D-F19)."""
-        self.root.mkdir(parents=True, exist_ok=True)
-        path = self.root / "writer.lock"
+        lock raises LockError and nothing is written (D-F19).
+
+        REMEDIATION-02 §6.2: reentrant on the same PID+object. The lock path
+        is always the RESOLVED Vault root's writer.lock — a symlinked
+        spelling of the same Vault contends on the same resolved lock. Only
+        depth 1→0 releases the OS FD; depth 0→1 is the outermost
+        acquisition; foreign PID / wrong root / underflow fail closed.
+        """
+        resolved_root = self.root.resolve()
+        resolved_key = str(resolved_root)
+        if self._writer_pid == os.getpid() and self._lock_fd is not None \
+                and self._writer_root == resolved_key:
+            # reentrant acquire: same PID, same resolved Vault, lock FD open
+            self._writer_depth += 1
+            return
+        if self._lock_fd is not None:
+            raise LockError(
+                "writer lock state inconsistent: FD open but not owned by "
+                f"this PID/root (pid={self._writer_pid} root={self._writer_root})")
+        # cross-object contention in this process: check the registry
+        holder_pid = _process_writer_holders.get(resolved_key)
+        if holder_pid is not None and holder_pid != os.getpid():
+            raise LockError(
+                f"writer lock for {resolved_key} held by PID {holder_pid}")
+        if holder_pid == os.getpid() and self._lock_fd is None:
+            # a different Vault object in this process holds it
+            raise LockError(
+                f"writer lock for {resolved_key} held by another Vault "
+                "object in this process; use the owning object")
+        resolved_root.mkdir(parents=True, exist_ok=True)
+        path = resolved_root / "writer.lock"
         fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
         deadline = time.monotonic() + timeout_s
         while True:
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 self._lock_fd = fd
+                self._writer_pid = os.getpid()
+                self._writer_root = resolved_key
+                self._writer_depth = 1
+                _process_writer_holders[resolved_key] = os.getpid()
                 return
             except OSError:
                 if not blocking or time.monotonic() >= deadline:
@@ -119,14 +160,44 @@ class Vault:
                 time.sleep(0.05)
 
     def release_writer(self) -> None:
-        if self._lock_fd is not None:
-            fcntl.flock(self._lock_fd, fcntl.LOCK_UN)
-            os.close(self._lock_fd)
-            self._lock_fd = None
+        if self._lock_fd is None:
+            return
+        if self._writer_pid != os.getpid():
+            raise LockError(
+                f"writer lock FD owned by PID {self._writer_pid}, "
+                f"cannot release from PID {os.getpid()}")
+        if self._writer_depth <= 0:
+            raise LockError("writer lock depth underflow")
+        self._writer_depth -= 1
+        if self._writer_depth > 0:
+            return  # inner release: lifetime depth still held
+        # depth 1→0: the outermost release closes the OS lock
+        fcntl.flock(self._lock_fd, fcntl.LOCK_UN)
+        os.close(self._lock_fd)
+        self._lock_fd = None
+        self._writer_pid = None
+        _process_writer_holders.pop(self._writer_root or "", None)
+        self._writer_root = None
+
+    @property
+    def writer_depth(self) -> int:
+        return self._writer_depth
+
+    @property
+    def writer_lock_path(self) -> Path:
+        return self.root.resolve() / "writer.lock"
 
     def barrier(self, timeout_s: float = 10.0) -> None:
         """Backup mutation barrier: wait for the active mutation to reach its
-        commit point or fail with ``backup.drain_timeout`` (§5.4)."""
+        commit point or fail with ``backup.drain_timeout`` (§5.4).
+
+        REMEDIATION-02 §9: reentrant-safe — if this Vault object already
+        holds the writer lock (same PID, same resolved root), the barrier is
+        already satisfied at this depth; the caller's Core-level mutation
+        gate handles the actual drain. No ``already_drained`` bypass needed.
+        """
+        if self._writer_pid == os.getpid() and self._lock_fd is not None:
+            return  # already held at this depth by this object
         deadline = time.monotonic() + timeout_s
         while True:
             remaining = deadline - time.monotonic()

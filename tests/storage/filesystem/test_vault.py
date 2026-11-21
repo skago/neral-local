@@ -134,14 +134,23 @@ def test_external_byte_change_refuses_write(vault: Vault) -> None:
 
 
 def test_second_writer_fails_without_writing(vault: Vault) -> None:
+    """REMEDIATION-02 §6.2: the same Vault object reacquires reentrantly
+    (depth n→n+1). A DIFFERENT Vault object for the same root is blocked by
+    the process-wide registry (the same-process stand-in for D-F19's
+    cross-process flock semantics)."""
     append_decision_event(vault, "d", "t", {}, idempotency_key="a")
-    vault.acquire_writer(blocking=False)
+    vault.acquire_writer(blocking=False)  # depth 0→1
+    vault.acquire_writer(blocking=False)  # depth 1→2 (reentrant)
+    assert vault.writer_depth == 2
     try:
+        other = Vault.open(vault.root)
         with pytest.raises(LockError):
-            append_decision_event(vault, "d", "t", {}, idempotency_key="b")
-        assert vault.read_log("d").last_sequence == 1
+            other.acquire_writer(blocking=False)
+        append_decision_event(vault, "d", "t", {}, idempotency_key="b")
+        assert vault.read_log("d").last_sequence == 2
     finally:
-        vault.release_writer()
+        vault.release_writer()  # 2→1
+        vault.release_writer()  # 1→0
 
 
 def test_idempotent_replay_returns_original(vault: Vault) -> None:
@@ -391,11 +400,32 @@ def test_backup_rejects_target_inside_vault(vault: Vault) -> None:
 
 
 def test_backup_drain_timeout(vault: Vault) -> None:
+    """REMEDIATION-02 §9: barrier is reentrant when the same object holds
+    the lock. The timeout path requires a DIFFERENT holder: use a child
+    process to hold the lock while backup times out."""
+    import subprocess
+    import sys as _sys
+    import time as _time
+
     append_decision_event(vault, "d", "t", {}, idempotency_key="a")
-    vault.acquire_writer(blocking=False)
+    lock_path = str(vault.root.resolve() / "writer.lock")
+    script = (
+        "import time, fcntl, os; "
+        f"fd = os.open({lock_path!r}, os.O_RDWR | os.O_CREAT); "
+        "fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB); "
+        "time.sleep(2)"
+    )
+    holder = subprocess.Popen([_sys.executable, "-c", script])
+    _time.sleep(0.3)
     try:
         with pytest.raises(BackupDrainTimeout):
-            backup(vault, drain_timeout_s=0.1)
+            backup(vault, drain_timeout_s=0.3)
+    finally:
+        holder.wait(timeout=5)
+    # same-object reentrant barrier: no timeout
+    vault.acquire_writer()
+    try:
+        vault.barrier(timeout_s=0.1)  # no-op at held depth
     finally:
         vault.release_writer()
 
