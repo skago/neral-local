@@ -853,15 +853,81 @@ class MatrixRunner:
                   f"timed_out={timed_out} new_snapshots={len(new_snapshots)}",
                   timed_out and len(new_snapshots) == 0)
 
-        # target inside vault (resolve first: macOS temp paths are symlinked,
-        # and the production guard compares against the resolved target)
+        # plain inside-vault target (kept; NOT a substitute for the symlink
+        # trio below — the caller does NOT pre-resolve)
         try:
-            backup_mod.backup(vault, target_root=vault.root.resolve() / "inside")
+            backup_mod.backup(vault, target_root=vault.root / "inside")
             inside_refused = False
         except VaultError:
             inside_refused = True
         self._sub("D-F18", "backup-target-inside-vault", "reject",
                   f"refused={inside_refused}", inside_refused)
+
+        # --- mandatory backup symlink trio (REMEDIATION-02-CORRECTIVE-01) ---
+        import shutil as _shutil
+        import os as _os
+
+        sym_root = self.task_root / "sub-backup-symlink"
+        if sym_root.exists():
+            _shutil.rmtree(sym_root)
+        real_parent = sym_root / "real-root"
+        real_parent.mkdir(parents=True)
+        sym_vault = seed_vault(real_parent)
+        link_parent = sym_root / "link-root"
+        _os.symlink(real_parent, link_parent)
+        linked = None
+        from storage.filesystem.neral_vault.vault import Vault as _Vault
+        linked = _Vault.open(link_parent / "Neral")
+        # 1. symlinked Vault root + inside target through that root — the
+        #    caller NEVER resolves vault.root before calling
+        refused_through_link = False
+        leftover = False
+        try:
+            backup_mod.backup(linked, target_root=linked.root / "inside")
+        except VaultError:
+            refused_through_link = True
+        real_inside = real_parent / "Neral" / "inside"
+        leftover = real_inside.exists() or (link_parent / "Neral" / "inside").exists()
+        self._sub("D-F18", "backup-symlinked-vault-root-inside-target",
+                  "production backup refuses a target inside the Vault when the "
+                  "Vault object holds a symlinked root; no snapshot or target "
+                  "directory is created inside the Vault",
+                  f"refused={refused_through_link} leftover_inside={leftover} "
+                  f"vault_root_is_symlink={linked.root != linked.root.resolve()}",
+                  refused_through_link and not leftover
+                  and linked.root != linked.root.resolve())
+
+        # 2. target (or parent) is itself a symlink resolving into the Vault
+        inside_link = sym_root / "target-link"
+        _os.symlink(real_parent / "Neral" / "snap-target", inside_link)
+        refused_target_link = False
+        try:
+            backup_mod.backup(linked, target_root=inside_link)
+        except VaultError:
+            refused_target_link = True
+        self._sub("D-F18", "backup-target-symlink-to-inside",
+                  "production backup refuses a target symlink that resolves "
+                  "into the Vault; no snapshot or artifact is produced",
+                  f"refused={refused_target_link}",
+                  refused_target_link)
+
+        # 3. symlinked Vault root + legal sibling target — must succeed and
+        #    validate
+        sibling_root = sym_root / "snapshots-here"
+        ok_sibling = False
+        manifest3 = None
+        try:
+            manifest3 = backup_mod.backup(linked, target_root=sibling_root)
+            backup_mod.validate_backup(Path(manifest3["snapshot_path"]))
+            ok_sibling = True
+        except VaultError:
+            ok_sibling = False
+        self._sub("D-F18", "backup-symlinked-vault-root-legal-sibling",
+                  "a legal sibling snapshot target succeeds and validates even "
+                  "with a symlinked Vault root",
+                  f"succeeded={ok_sibling} consistency="
+                  f"{manifest3['consistency'] if manifest3 else 'n/a'}",
+                  ok_sibling and manifest3 and manifest3["consistency"] == "barrier")
 
         # checksum failure: corrupt a snapshot file -> validation refuses
         bad = snapshots_root

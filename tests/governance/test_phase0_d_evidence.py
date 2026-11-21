@@ -131,6 +131,12 @@ def _write_fake_run(tmp_path: Path, *, matrix_status: str, manifest_status: str,
         cid = clone["id"]
         subs = [{"name": s["name"], "status": s["status"], "expected": s.get("expected", "e"),
                  "observed": s.get("observed", "o")} for s in clone.get("subcases", [])]
+        if cid == "D-F18":
+            existing = {s["name"] for s in subs}
+            for n in MANDATORY_SYMLINK_SUBCASES:
+                if n not in existing:
+                    subs.append({"name": n, "status": "PASS", "expected": "e",
+                                 "observed": "o"})
         recomputed = "PASS" if all(r["status"] == "PASS" for r in clone["repetitions"]) and all(
             s["status"] == "PASS" for s in subs) else "FAIL"
         index_checks.append({
@@ -228,6 +234,13 @@ def _provider_windows(run_root: Path) -> dict:
     return windows
 
 
+MANDATORY_SYMLINK_SUBCASES = (
+    "backup-symlinked-vault-root-inside-target",
+    "backup-target-symlink-to-inside",
+    "backup-symlinked-vault-root-legal-sibling",
+)
+
+
 def _index_stub(run_root: Path) -> dict:
     import hashlib
 
@@ -244,13 +257,16 @@ def _index_stub(run_root: Path) -> dict:
     })
     checks = []
     for cid in ev_ALL_CHECKS():
-        f16_extra = {}
         reps = [{"rep": i, "status": "PASS", "command_id": "cmd-a"} for i in range(1, 4)]
+        subs = []
+        if cid == "D-F18":
+            subs = [{"name": n, "status": "PASS", "expected": "e", "observed": "o"}
+                    for n in MANDATORY_SYMLINK_SUBCASES]
         checks.append({
             "id": cid, "class": "REQUIRED", "status": "PASS",
             "expected": "e", "observed": "o", "duration_ms": 3,
             "repetitions": reps, "command_ids": ["cmd-a"],
-            "artifacts": [], "subcases": [], "aggregate_result": "PASS",
+            "artifacts": [], "subcases": subs, "aggregate_result": "PASS",
         })
     index = {
         "index_schema_version": 1, "run_id": "r", "candidate_sha": "a" * 40,
@@ -394,3 +410,30 @@ def test_index_accepts_consistent_pass(tmp_path: Path) -> None:
     index = _index_stub(run_root)
     errs = _validate_index(index, run_root, manifest, matrix)
     assert errs == [], errs[:5]
+
+
+# --- REMEDIATION-02-CORRECTIVE-01: mandatory D-F18 symlink subcases ----------
+
+def test_index_rejects_each_missing_mandatory_symlink_subcase(tmp_path: Path) -> None:
+    run_root, manifest, matrix = _base_ctx(tmp_path)
+    index = _index_stub(run_root)
+    df18 = next(c for c in index["checks"] if c["id"] == "D-F18")
+    df18["subcases"] = [
+        {"name": n, "status": "PASS", "expected": "e", "observed": "o"}
+        for n in MANDATORY_SYMLINK_SUBCASES
+    ]
+    # baseline: full trio passes
+    errs = _validate_index(index, run_root, manifest, matrix)
+    assert not any("MANDATORY_SUBCASE_MISSING" in e for e in errs)
+    # removing ANY one of the trio must be rejected
+    for i, drop in enumerate(MANDATORY_SYMLINK_SUBCASES):
+        fresh = tmp_path / f"run-drop-{i}"
+        fresh.mkdir()
+        idx2 = _index_stub(fresh)
+        d2 = next(c for c in idx2["checks"] if c["id"] == "D-F18")
+        d2["subcases"] = [
+            {"name": n, "status": "PASS", "expected": "e", "observed": "o"}
+            for n in MANDATORY_SYMLINK_SUBCASES if n != drop
+        ]
+        errs2 = _validate_index(idx2, fresh, manifest, matrix)
+        assert any(f"MANDATORY_SUBCASE_MISSING: D-F18/{drop}" in e for e in errs2), drop

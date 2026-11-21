@@ -13,7 +13,7 @@
 
 ```text
 LOCAL-GOV-00: APPROVED — OWNER 2026-11-20
-LOCAL-P0-D: REMEDIATION_IMPLEMENTED_PENDING_REVIEW
+LOCAL-P0-D: REMEDIATION_CORRECTIVE_IMPLEMENTED_PENDING_REVIEW
 G-D: NOT_PASSED
 Phase 0: NOT_PASSED
 LOCAL-P0-E: NOT_STARTED
@@ -46,6 +46,35 @@ GitHub CI: NOT_RUN — NO REMOTE
   engineering-gate statement in the reviewed packet §2. It is NOT Owner
   acceptance, NOT Phase 0 PASS, NOT `G-D`, and NOT a release authorization.
 
+## LOCAL-P0-D remediation corrective record (REMEDIATION-02-CORRECTIVE-01)
+
+- DeepSeek REMEDIATION RESULT REVIEW of candidate `ad99faf4aeb8ea7ab55e3ae10c55d6be17ea8446`
+  (run `2026-11-21T070934Z`): **RESULT REVIEW FAIL** with four blockers:
+  (1) PROGRAM_STATE still carried a stale literal status line naming
+  LOCAL-P0-D as not started, readable as a current status; (2) the backup symlink containment fix was
+  not exercised by the matrix/evidence (probe masked via
+  `vault.root.resolve()`); (3) the D evidence validator did not require the
+  mandatory backup-symlink subcases; (4) intermediate failed evidence runs
+  from the remediation implementation were not retained or disclosed.
+- CD-P0-D-REMEDIATION-02-A1 (RATIFIED — FIVE IN-SCOPE PLANNED COMMITS): Codex
+  ratified the five planned implementation commits `d86b82fa…`, `534d8cd0…`,
+  `fee07609…`, `56d62f9…`, `ad99faf4…` as in-scope.
+- CD-P0-D-REMEDIATION-02-A2 (ACCEPTED PROCESS DEVIATION — DISCLOSURE
+  REQUIRED): the original "at most three planned commits" limit was exceeded
+  (five used). This is an accepted process deviation, disclosed here; it sets
+  no precedent for future overruns.
+- Evidence-retention process nonconformance: during REMEDIATION-02
+  implementation one or more intermediate failed evidence runs were not
+  retained. Run IDs: UNKNOWN. Candidates: UNKNOWN. Manifest hashes: UNKNOWN.
+  Count: UNKNOWN (at least one; see implementation report). These missing
+  runs are NOT evidence of any PASS. From run `2026-11-21T070934Z` onward,
+  every evidence-bearing candidate/run must be retained.
+- The three existing evidence runs (`2026-11-21T024948Z`,
+  `2026-11-21T063257Z`, `2026-11-21T070934Z`) are retained unchanged; none
+  may be overwritten.
+- G-D: NOT_PASSED. Phase 0: NOT_PASSED. LOCAL-P0-E: NOT_STARTED. Nothing
+  here is Owner acceptance or a release authorization.
+
 ## LOCAL-P0-D remediation record (CD-P0-D-REMEDIATION-02)
 
 - CD-P0-D-REMEDIATION-02: Codex authorization — complete D contract
@@ -66,9 +95,9 @@ GitHub CI: NOT_RUN — NO REMOTE
   `5ed7428cb699d82ee3075adddef4b80125c9c2972b1f87b247b11049837a233d`).
 - New remediation evidence run: generated after the new candidate commit and
   bound to it; PENDING DeepSeek result review.
-- Historical Bootstrap snapshot: the earlier
-  `LOCAL-P0-D/E/A/C/B/CAP/X: NOT_STARTED` line belonged to the Bootstrap-era
-  state and is superseded by the authoritative values above.
+- Historical Bootstrap snapshot: at Bootstrap time none of the Phase 0 PoCs
+  (D included) had begun; that historical state is superseded by the
+  authoritative current values above and must not be read as a current status.
 
 ## LOCAL-P0-D RCA corrective record (CD-P0-D-RCA-01)
 
@@ -129,7 +158,8 @@ GitHub CI: NOT_RUN — NO REMOTE
   unchanged
 - Git audit chain: `1351503` → `5022666` → `c70f10d` → `0df9e645` → R2
   candidate (no amend/rebase/force-push)
-- LOCAL-P0-D: NOT_STARTED
+- At the Bootstrap snapshot, work on LOCAL-P0-D had not yet begun; that
+  historical snapshot is superseded by the authoritative current status above.
 
 ## Notes
 

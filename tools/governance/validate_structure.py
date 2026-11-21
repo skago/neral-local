@@ -110,6 +110,7 @@ def main() -> int:
             d_states = (
                 "LOCAL-P0-D: IMPLEMENTING",
                 "LOCAL-P0-D: REMEDIATION_IMPLEMENTED_PENDING_REVIEW",
+                "LOCAL-P0-D: REMEDIATION_CORRECTIVE_IMPLEMENTED_PENDING_REVIEW",
             )
             if not any(s in program_state for s in d_states):
                 errors.append("PROGRAM_STATE lacks an authorized LOCAL-P0-D state on poc/d-vault")

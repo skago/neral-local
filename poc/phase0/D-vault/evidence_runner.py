@@ -574,6 +574,19 @@ def _validate_evidence_index(run_root: Path, manifest: dict, matrix: dict,
                 f"INDEX_STATUS_MISMATCH: {check} index={entry.get('aggregate_result')} "
                 f"matrix={m_entry.get('status')}")
 
+    # CD-REMEDIATION-02-CORRECTIVE-01 §3: D-F18 mandatory symlink subcase
+    # inventory — exact names required, missing one is fatal.
+    MANDATORY_DF18_SUBCASES = (
+        "backup-symlinked-vault-root-inside-target",
+        "backup-target-symlink-to-inside",
+        "backup-symlinked-vault-root-legal-sibling",
+    )
+    df18 = index_checks.get("D-F18") or {}
+    present = {s.get("name") for s in df18.get("subcases", [])}
+    for required_name in MANDATORY_DF18_SUBCASES:
+        if required_name not in present:
+            errors.append(f"MANDATORY_SUBCASE_MISSING: D-F18/{required_name}")
+
     # provider windows: BOTH before and after mandatory
     windows = index.get("provider_windows") or {}
     for window_name in ("before", "after"):
