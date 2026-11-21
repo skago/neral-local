@@ -15,6 +15,7 @@
 | PR-5 | Clean arm64 Macs | NOT_PROVIDED / JUST_IN_TIME |
 | OD-BOOT-GIT-01 | Corrective Git contract for LOCAL-BOOT-01-R1 (see below) | APPROVED |
 | OD-BOOT-GIT-02 | R2 corrective Git contract (see below) | APPROVED |
+| OD-BOOT-GIT-03 | Governance seal commit contract for LOCAL-BOOT-01-R2 (see below) | APPROVED |
 
 `LOCAL-GOV-00` is approved by Owner on 2026-11-20 according to the governance
 document status. This file records decisions only; it contains no credentials or
@@ -59,3 +60,22 @@ Owner approved the R2 corrective Git contract for LOCAL-BOOT-01-R2:
   evidence.
 - This approval is not Gate PASS, Owner acceptance, Phase 0 PASS, or a
   release authorization.
+
+## OD-BOOT-GIT-03 — governance seal commit contract (2026-11-21)
+
+Owner approved the governance seal commit contract for
+LOCAL-BOOT-01-R2-GOV-SEAL:
+
+- The five-commit history up to
+  `d07efe8d56afb0c1a5c5bd4154460d8a85e1a7a4` is preserved.
+- Exactly one governance seal commit is added on top of it, and that commit
+  modifies ONLY `docs/governance/PROGRAM_STATE.md`.
+- The seal commit subject is exactly:
+  `fix: align phase0 evidence contracts`.
+- No amend, no rebase, no force-push, no deletion, relocation, or rebuild of
+  the repository.
+- `d07efe8d56afb0c1a5c5bd4154460d8a85e1a7a4` continues to serve as the
+  engineering candidate bound to the R2 evidence.
+- The R2 evidence is not modified and not regenerated.
+- This approval is not LOCAL-BOOT-01 Gate PASS, Owner acceptance,
+  Phase 0 PASS, or a public release authorization.
