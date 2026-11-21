@@ -928,6 +928,10 @@ class MatrixRunner:
                   f"succeeded={ok_sibling} consistency="
                   f"{manifest3['consistency'] if manifest3 else 'n/a'}",
                   ok_sibling and manifest3 and manifest3["consistency"] == "barrier")
+        # remove the probe symlinks immediately: the boundary scan forbids
+        # symlinks anywhere in the tree, and the subcase results are already
+        # recorded. rmtree does not follow the symlinks; it unlinks them.
+        _shutil.rmtree(sym_root, ignore_errors=True)
 
         # checksum failure: corrupt a snapshot file -> validation refuses
         bad = snapshots_root

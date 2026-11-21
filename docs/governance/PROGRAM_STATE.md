@@ -69,6 +69,14 @@ GitHub CI: NOT_RUN — NO REMOTE
   Count: UNKNOWN (at least one; see implementation report). These missing
   runs are NOT evidence of any PASS. From run `2026-11-21T070934Z` onward,
   every evidence-bearing candidate/run must be retained.
+- Known failed diagnostic run (retained, NOT evidence of any PASS):
+  `2026-11-21T080436Z` — its generation aborted when the backup-symlink
+  probe symlinks tripped the repository boundary scan. The two probe
+  symlinks (`matrix-workspace/sub-backup-symlink/target-link` and
+  `link-root`) were removed from that failed run to unblock the scanner; all
+  other contents are retained for diagnosis. It binds candidate
+  `207192246108f62d87ee224d87f5cc59fd83580c` and never produced a
+  manifest/evidence-index.
 - The three existing evidence runs (`2026-11-21T024948Z`,
   `2026-11-21T063257Z`, `2026-11-21T070934Z`) are retained unchanged; none
   may be overwritten.
