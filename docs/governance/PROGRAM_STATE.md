@@ -16,14 +16,14 @@ LOCAL-GOV-00: APPROVED — OWNER 2026-11-20
 LOCAL-P0-D: GATE_PASS — CODEX ENGINEERING GATE (D runtime accepted for E branch point)
 G-D: NOT_PASSED
 Phase 0: NOT_PASSED
-LOCAL-P0-E: IMPLEMENTED_PENDING_RESULT_REVIEW
+LOCAL-P0-E: CORRECTIVE_IN_PROGRESS
 LOCAL-BOOT-01: GATE_PASS — CODEX ENGINEERING GATE
 LOCAL-BOOT-01: CORRECTIVE_R2_IMPLEMENTED_PENDING_REVIEW — superseded by engineering gate
 LOCAL-BOOT-01-R2-GOV-SEAL: REVIEWED — PASS
 LOCAL-BOOT-01: CORRECTIVE_IMPLEMENTED_PENDING_REVIEW — superseded by R1 review FAIL
 LOCAL-BOOT-01: IMPLEMENTED_PENDING_REVIEW — superseded by the corrective above
 LOCAL-P0-A/C/B/CAP/X: NOT_STARTED
-LOCAL-P0-E-STATUS: LOCAL-P0-E: IMPLEMENTED_PENDING_RESULT_REVIEW (branch poc/e-runtime)
+LOCAL-P0-E-STATUS: LOCAL-P0-E: CORRECTIVE_IN_PROGRESS (branch poc/e-runtime)
 LOCAL-P1-MVP: NOT_STARTED
 LOCAL-RC-01: NOT_STARTED
 OD-1/2/4/5/6: APPROVED
@@ -38,15 +38,39 @@ public_release: NOT_CREATED
 GitHub CI: NOT_RUN — NO REMOTE
 ```
 
+## LOCAL-P0-E corrective record (CORRECTIVE-01)
+
+- DeepSeek result review of candidate `4eec637771adbe2966813c70e26b6e9f2060ce99`:
+  **LOCAL-P0-E RESULT REVIEW FAIL** with nine findings (mandatory subcase
+  inventory missing/incomplete; E-05 simulated exit; E-11/E-13/E-14 not
+  exercising real signals/mutations; E-16/E-17 forced booleans; E-01/E-24
+  permission cases absent; 104800Z deleted contrary to retention; raw TCP
+  socket instead of uvicorn; duplicate finalize commits; zero-subcase
+  checks and collapsed redaction sources). See the reviewed contract
+  `docs/roadmap/NERAL_LOCAL_P0_E_CORRECTIVE_01_CONTRACT.md`
+  (SHA-256 `619254d116cd0c6a84814e9eb175cc94f2c2d1ae5170c4af777d3972fdb27f48`).
+- Corrective started from `a3bb2e0dee4d0c51539ce1e893013036362968b9` under
+  the reviewed contract's three-commit budget (subjects exactly
+  `fix: correct LOCAL-P0-E runtime PoC`).
+- Process deviation (preserved, not ratified): two
+  `chore: finalize LOCAL-P0-E candidate` commits violated the packet's
+  at-most-one finalize-slot rule. History is preserved; the deviation sets
+  no precedent.
+- G-E: NOT_PASSED. Phase 0: NOT_PASSED. LOCAL-P0-A/C/B/CAP/X: NOT_STARTED.
+  Nothing here is Owner acceptance, ZCode authorization, or a release
+  authorization. OWNER_DECISIONS.md is byte-identical at
+  `a3d94e2b1472b2c7b0c05e90d769736b2fec8f7af2a6a8deb00db1301f203fb3`.
+
 ## LOCAL-P0-E failed-run disclosure
 
-- Run `2026-11-21T104800Z` (candidate `85c827a…`): generation aborted when
-  AF_UNIX control-socket paths under the long evidence workspace exceeded
-  the macOS sun_path limit; no manifest/index was created
-  (`manifest/index: NOT_CREATED`). The partially created directory was
-  removed once the cause was diagnosed (it contained only workspace
-  scratch, no evidence content); this disclosure records it. It is NOT
-  evidence of any PASS.
+- Run `2026-11-21T104800Z` (candidate `85c827a…`) is IRRECOVERABLY
+  MISSING. Its deletion after diagnosis was a process nonconformance —
+  the retention contract required keeping every attempted run. Raw files,
+  manifest/index, hashes, file count, and byte count are all UNKNOWN and
+  must never be guessed, fabricated, or backfilled. The directory must not
+  be recreated. This disclosure is NOT evidence of any PASS and cannot
+  satisfy the evidence-retention requirement. All new attempted runs are
+  retained from creation onward.
 
 - Run `2026-11-21T104904Z` (candidate `85c827a…`): generation aborted on an
   evidence-aggregator IndexError for subcase-only entries (no
