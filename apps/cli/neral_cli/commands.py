@@ -146,6 +146,10 @@ def _vault_id(vault_root: Path) -> str | None:
 
 
 def _open_url(url: str) -> None:
+    # POC/test seam: suppress the real LaunchServices call during automated
+    # matrix runs (identity/permission/lock/durability checks unaffected).
+    if os.environ.get("NERAL_NO_OPEN") == "1":
+        return
     try:
         subprocess.run(["open", url], capture_output=True, timeout=10)
     except Exception:  # noqa: BLE001 — opener failure is non-fatal for start

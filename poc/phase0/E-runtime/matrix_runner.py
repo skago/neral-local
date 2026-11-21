@@ -59,6 +59,7 @@ def run_logged(name: str, args: list[str], timeout_s: float = 60,
     started = time.monotonic()
     env = dict(os.environ)
     env.setdefault("PYTHONPATH", str(Path(__file__).resolve().parents[3]))
+    env.setdefault("NERAL_NO_OPEN", "1")
     if env_extra:
         env.update(env_extra)
     proc = subprocess.run(args, capture_output=True, text=True,
@@ -71,6 +72,7 @@ def run_logged(name: str, args: list[str], timeout_s: float = 60,
 def spawn_child(role: str, args: list[str], env_extra: dict | None = None) -> subprocess.Popen:
     env = dict(os.environ)
     env.setdefault("PYTHONPATH", str(Path(__file__).resolve().parents[3]))
+    env.setdefault("NERAL_NO_OPEN", "1")
     if env_extra:
         env.update(env_extra)
     return subprocess.Popen(
@@ -197,7 +199,8 @@ class EMatrix:
 
     def _cli(self, command: str, runtime: Path, vault: Path | None = None,
              timeout_s: float = 45) -> dict:
-        env = {"NERAL_RUNTIME_ROOT": str(runtime)}
+        env = {"NERAL_RUNTIME_ROOT": str(runtime),
+               "NERAL_NO_OPEN": "1"}
         if vault:
             env["NERAL_VAULT_ROOT"] = str(vault)
         return run_logged(
@@ -431,7 +434,8 @@ class EMatrix:
             [sys.executable, "-m", "apps.cli.neral_cli.main", "start",
              "--runtime-root", str(runtime)],
             env_extra={"NERAL_RUNTIME_ROOT": str(runtime),
-                       "NERAL_VAULT_ROOT": str(vault), "PATH": "/nonexistent"},
+                       "NERAL_VAULT_ROOT": str(vault), "PATH": "/nonexistent",
+                       "NERAL_NO_OPEN": "1"},
             timeout_s=40)
         # opener failure must not create a second core (still 1)
         settled_of = None
