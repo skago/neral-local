@@ -13,16 +13,17 @@
 
 ```text
 LOCAL-GOV-00: APPROVED — OWNER 2026-11-20
-LOCAL-P0-D: REMEDIATION_CORRECTIVE_IMPLEMENTED_PENDING_REVIEW
+LOCAL-P0-D: GATE_PASS — CODEX ENGINEERING GATE (D runtime accepted for E branch point)
 G-D: NOT_PASSED
 Phase 0: NOT_PASSED
-LOCAL-P0-E: NOT_STARTED
+LOCAL-P0-E: IMPLEMENTING
 LOCAL-BOOT-01: GATE_PASS — CODEX ENGINEERING GATE
 LOCAL-BOOT-01: CORRECTIVE_R2_IMPLEMENTED_PENDING_REVIEW — superseded by engineering gate
 LOCAL-BOOT-01-R2-GOV-SEAL: REVIEWED — PASS
 LOCAL-BOOT-01: CORRECTIVE_IMPLEMENTED_PENDING_REVIEW — superseded by R1 review FAIL
 LOCAL-BOOT-01: IMPLEMENTED_PENDING_REVIEW — superseded by the corrective above
 LOCAL-P0-A/C/B/CAP/X: NOT_STARTED
+LOCAL-P0-E-STATUS: LOCAL-P0-E: IMPLEMENTING (branch poc/e-runtime)
 LOCAL-P1-MVP: NOT_STARTED
 LOCAL-RC-01: NOT_STARTED
 OD-1/2/4/5/6: APPROVED
@@ -30,11 +31,40 @@ OD-3: DEFERRED_TO_P0_B
 OD-BOOT-GIT-01: APPROVED — corrective Git contract
 OD-BOOT-GIT-02: APPROVED — R2 corrective Git contract
 OD-BOOT-GIT-03: APPROVED — governance seal contract
+OD-P0-E-INIT-01: APPROVED — production init deferred to P0-B after P0-C
 PR-1..PR-5: NOT_PROVIDED / JUST_IN_TIME
 public_remote: NOT_CREATED
 public_release: NOT_CREATED
 GitHub CI: NOT_RUN — NO REMOTE
 ```
+
+## LOCAL-P0-E transition record
+
+- Branch `poc/e-runtime` from D engineering candidate
+  `23ffd00437c1ea62f319363f994fb06b2ab3696d`; D evidence run
+  `docs/evidence/phase0/D-vault/2026-11-21T080644Z/` (manifest SHA-256
+  `494d9235c58dd9cde8239cd55f7bd0a97e2b4cd5345c4a88ec26606c43332324`)
+  is immutable input. The Codex D engineering Gate is recorded in the status
+  block above; it is NOT Owner acceptance and NOT Phase 0 PASS.
+- E task packet: `docs/roadmap/NERAL_LOCAL_P0_E_ZCODE_TASK_PACKET.md`
+  SHA-256 `13435a33662bc832381b235368f8aa3c9e0baab146ea3946d4d2b645a4ef7597`;
+  DeepSeek preflight `LOCAL-P0-E TASK PACKET PREFLIGHT PASS`.
+- `LOCAL-P0-E: IMPLEMENTING` records implementation start only. G-E:
+  NOT_PASSED. Phase 0: NOT_PASSED. Not Owner acceptance, not ZCode
+  authorization, not a release authorization.
+
+## LOCAL-P0-E init timing decision
+
+- Canonical decision: `OD-P0-E-INIT-01` in
+  `docs/governance/OWNER_DECISIONS.md`, approved by Owner on 2026-11-21.
+- E does not implement production `neral init`. The complete command remains a
+  final-product requirement and is deferred to P0-B after P0-C, together with
+  BYOK, provider configuration, macOS Keychain, and installation experience.
+- E may use only a POC-ONLY synthetic-Vault fixture through accepted public D
+  APIs. Uninitialized `start` exits `3`; unauthorized `init` exits `2`; neither
+  may create Core/secret/provider/Keychain side effects.
+- This governance record does not start LOCAL-P0-E and is not `G-E`, Phase 0
+  PASS, Owner acceptance, or release authorization.
 
 ## LOCAL-P0-D transition record
 
@@ -80,7 +110,7 @@ GitHub CI: NOT_RUN — NO REMOTE
 - The three existing evidence runs (`2026-11-21T024948Z`,
   `2026-11-21T063257Z`, `2026-11-21T070934Z`) are retained unchanged; none
   may be overwritten.
-- G-D: NOT_PASSED. Phase 0: NOT_PASSED. LOCAL-P0-E: NOT_STARTED. Nothing
+- G-D: NOT_PASSED. Phase 0: NOT_PASSED. LOCAL-P0-E: IMPLEMENTING. Nothing
   here is Owner acceptance or a release authorization.
 
 ## LOCAL-P0-D remediation record (CD-P0-D-REMEDIATION-02)

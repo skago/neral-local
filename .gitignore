@@ -16,3 +16,5 @@ dist/
 docs/evidence/runs/
 # LOCAL-P0-D raw evidence runs (packet §8.1)
 docs/evidence/phase0/
+# LOCAL-P0-E raw evidence runs
+docs/evidence/phase0/E-runtime/

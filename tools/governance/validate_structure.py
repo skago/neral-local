@@ -73,6 +73,8 @@ ROADMAP_HASHES = {
         "848a0fa0081139ed6b178632fa9745bff5ea0d063f120a43fcf123ce558d1f3d",
     "docs/roadmap/NERAL_LOCAL_P0_D_ZCODE_TASK_PACKET.md":
         "edadf7d06eeb75bb364338af1c99433dfcc5f954ed4fbb3ad039ff1e1d13ff9f",
+    "docs/roadmap/NERAL_LOCAL_P0_E_ZCODE_TASK_PACKET.md":
+        "13435a33662bc832381b235368f8aa3c9e0baab146ea3946d4d2b645a4ef7597",
 }
 
 
@@ -103,7 +105,7 @@ def main() -> int:
         # PROGRAM_STATE substring is retained on poc/bootstrap; the D branch
         # requires exactly the reviewed D transition states. Arbitrary states
         # are never accepted.
-        if branch not in {"main", "poc/bootstrap", "poc/d-vault"}:
+        if branch not in {"main", "poc/bootstrap", "poc/d-vault", "poc/e-runtime"}:
             errors.append(f"unexpected branch: {branch}")
         program_state = (ROOT / "docs/governance/PROGRAM_STATE.md").read_text(encoding="utf-8")
         if branch == "poc/d-vault":
@@ -114,6 +116,14 @@ def main() -> int:
             )
             if not any(s in program_state for s in d_states):
                 errors.append("PROGRAM_STATE lacks an authorized LOCAL-P0-D state on poc/d-vault")
+        elif branch == "poc/e-runtime":
+            if "LOCAL-P0-E: IMPLEMENTING" not in program_state:
+                errors.append("PROGRAM_STATE lacks LOCAL-P0-E: IMPLEMENTING on poc/e-runtime")
+            if "OD-P0-E-INIT-01" not in program_state:
+                errors.append("PROGRAM_STATE lacks the canonical OD-P0-E-INIT-01 record")
+            for stale in ("LOCAL-P0-D: NOT_STARTED",):
+                if stale in program_state:
+                    errors.append(f"PROGRAM_STATE carries stale state {stale}")
             if "LOCAL-BOOT-01: GATE_PASS — CODEX ENGINEERING GATE" not in program_state:
                 errors.append("PROGRAM_STATE lacks the Codex engineering-gate record on poc/d-vault")
             if "LOCAL-BOOT-01: IMPLEMENTED_PENDING_REVIEW" not in program_state:

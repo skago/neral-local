@@ -16,10 +16,40 @@
 | OD-BOOT-GIT-01 | Corrective Git contract for LOCAL-BOOT-01-R1 (see below) | APPROVED |
 | OD-BOOT-GIT-02 | R2 corrective Git contract (see below) | APPROVED |
 | OD-BOOT-GIT-03 | Governance seal commit contract for LOCAL-BOOT-01-R2 (see below) | APPROVED |
+| OD-P0-E-INIT-01 | Defer the complete production `neral init` contract from P0-E to P0-B after P0-C (see below) | APPROVED |
 
 `LOCAL-GOV-00` is approved by Owner on 2026-11-20 according to the governance
 document status. This file records decisions only; it contains no credentials or
 private chat identifiers.
+
+## OD-P0-E-INIT-01 — defer production init from E to B (2026-11-21)
+
+Owner approved these exact seven clauses:
+
+1. `LOCAL-P0-E` does not implement the production `neral init` command.
+2. The complete `neral init` command is deferred to `LOCAL-P0-B`, where it is
+   implemented together with BYOK, provider configuration, macOS Keychain, and
+   installation experience, under the preceding security conclusions from
+   `LOCAL-P0-C`.
+3. `LOCAL-P0-E` may create synthetic test Vaults only through a POC-ONLY
+   fixture that calls the accepted public D Vault APIs; that fixture may not
+   enter production code.
+4. During E, `neral start` against an uninitialized Vault exits `3`; it may not
+   initialize implicitly and may not create an instance secret, provider
+   configuration, or Keychain item.
+5. During E, invoking `neral init` treats it as an unauthorized command and
+   exits `2`; it must prove that no Core starts and no Vault write, secret,
+   provider configuration, or Keychain item is created.
+6. E-23 covers only the short-lived commands authorized in E. `init` is
+   verified through the negative contract above and is not counted as an
+   implemented command.
+7. This is an explicit Owner-approved timing deviation from the Phase 0 §5.3
+   initialization sequence. It does not change the final product requirement
+   to provide the complete `neral init` command.
+
+This decision only closes the LOCAL-P0-E task-packet preflight boundary. It is
+not `G-E`, Phase 0 PASS, Owner acceptance of an implementation, permission to
+start ZCode, or release authorization.
 
 ## OD-BOOT-GIT-01 — corrective Git contract (2026-11-21)
 

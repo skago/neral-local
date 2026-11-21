@@ -62,8 +62,12 @@ def main() -> int:
 
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     deps = pyproject.get("project", {}).get("dependencies", [])
-    if deps:
-        errors.append(f"product runtime dependencies present: {deps}")
+    # LOCAL-P0-E §5.1: uvicorn is the sole authorized runtime dependency and
+    # MUST be an exact pin. Everything else remains forbidden.
+    allowed_exact = {d for d in deps if d.startswith("uvicorn==")}
+    unexpected = [d for d in deps if d not in allowed_exact]
+    if unexpected or len(allowed_exact) > 1:
+        errors.append(f"product runtime dependencies must be exactly one pinned uvicorn, got {deps}")
     for dep in deps:
         name = dep.split("=")[0].split("<")[0].split(">")[0].strip().lower()
         if name in BANNED_DEPENDENCIES:
@@ -81,8 +85,13 @@ def main() -> int:
     for app in (ROOT / "apps").iterdir():
         if app.is_dir():
             visible = [p.name for p in app.iterdir() if p.name != ".gitkeep"]
-            if visible != ["README.md"]:
-                errors.append(f"apps/{app.name} must contain only README.md, got {visible}")
+            allowed = {"README.md"}
+            if app.name in {"core", "cli"}:
+                # LOCAL-P0-E production-shaped packages
+                allowed |= {"neral_core", "neral_cli"}
+            extra = [n for n in visible if n not in allowed]
+            if extra:
+                errors.append(f"apps/{app.name} contains unexpected entries {extra}")
 
     try:
         submodules = subprocess.run(
@@ -111,13 +120,25 @@ def main() -> int:
             "fix: complete LOCAL-P0-D durability coverage",
             "test: complete LOCAL-P0-D evidence integrity",
             "fix: correct LOCAL-P0-D remediation",
+            # LOCAL-P0-E §11.2/§11.3 planned + corrective subjects
+            "chore: start LOCAL-P0-E runtime PoC",
+            "feat: add LOCAL-P0-E runtime identity and control contracts",
+            "feat: add LOCAL-P0-E single-core lifecycle",
+            "feat: add LOCAL-P0-E CLI lifecycle commands",
+            "feat: add LOCAL-P0-E signal drain and recovery",
+            "feat: add LOCAL-P0-E barriers sessions and redaction",
+            "test: add LOCAL-P0-E process and fault matrix",
+            "test: add LOCAL-P0-E evidence contracts and runner",
+            "fix: stabilize LOCAL-P0-E pre-review",
+            "chore: finalize LOCAL-P0-E candidate",
+            "fix: correct LOCAL-P0-E runtime PoC",
         }
         for subject in history:
             if subject and subject not in allowed:
                 errors.append(f"unexpected commit history: {subject}")
         # Dependency direction: production-shaped code must never import the
         # POC harness or tests (packet §4.1).
-        for rel in ("storage", "packages"):
+        for rel in ("storage", "packages", "apps"):
             base = ROOT / rel
             if not base.is_dir():
                 continue
