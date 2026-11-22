@@ -165,6 +165,7 @@ def main() -> int:
             "chore: add LOCAL-P0-C task packet",
             "chore: finalize LOCAL-P0-C task packet",
             "test: add LOCAL-P0-C evidence validator",
+            "chore: record LOCAL-P0-A G-A gate",
         }
         for subject in history:
             if subject and subject not in allowed:
