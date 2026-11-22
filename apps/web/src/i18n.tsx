@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { en } from "../../../packages/product-ui/src/i18n/messages/en";
 import { zhCN } from "../../../packages/product-ui/src/i18n/messages/zh-CN";
 import { zhTW } from "../../../packages/product-ui/src/i18n/messages/zh-TW";
@@ -14,6 +14,11 @@ const missingParams = new Set<string>();
 
 export function missingDiagnostics(): { keys: string[]; params: string[] } {
   return { keys: [...missingKeys].sort(), params: [...missingParams].sort() };
+}
+
+export function resetDiagnostics(): void {
+  missingKeys.clear();
+  missingParams.clear();
 }
 
 function catalogFor(locale: Locale): Catalog {
@@ -70,6 +75,14 @@ export function LocalIntlProvider({ children, initialLocale = "en" }: { children
     document.documentElement.lang = next;
   }, []);
   const messages = useMemo(() => catalogFor(locale), [locale]);
+  useEffect(() => {
+    (window as unknown as { __NERAL_A_I18N__?: unknown }).__NERAL_A_I18N__ = {
+      locale,
+      diagnostics: missingDiagnostics,
+      reset: resetDiagnostics,
+      supportedApis: ["useTranslations", "t", "t.has", "useLocale"],
+    };
+  }, [locale]);
   return <IntlContext.Provider value={{ locale, setLocale, messages }}>{children}</IntlContext.Provider>;
 }
 
@@ -93,5 +106,6 @@ export function useTranslations(namespace?: string): Translator {
   t.has = (key: string) => {
     try { return typeof lookup(messages, namespace ? `${namespace}.${key}` : key) === "string"; } catch { return false; }
   };
+  Object.defineProperty(t, "rich", { get() { throw new Error("t.rich is not implemented by LOCAL-P0-A"); } });
   return t;
 }
