@@ -3,7 +3,7 @@
 | Item | Value |
 |---|---|
 | Program | Neral Local |
-| Current task | LOCAL-P0-E-REMEDIATION-02 contract authoring |
+| Current task | LOCAL-P0-E-REMEDIATION-02 final governance result |
 | Cloud base | a710122a2ca8e75c4d1f22e8e9176b7f182785cd |
 | Public remote | NOT_CREATED |
 | Public release | NOT_CREATED |
@@ -16,7 +16,7 @@ LOCAL-GOV-00: APPROVED — OWNER 2026-11-20
 LOCAL-P0-D: GATE_PASS — CODEX ENGINEERING GATE (D runtime accepted for E branch point)
 G-D: NOT_PASSED
 Phase 0: NOT_PASSED
-LOCAL-P0-E: REMEDIATION_02_IMPLEMENTED_PENDING_RESULT_REVIEW
+LOCAL-P0-E: REMEDIATION_02_RESULT_REVIEW_PASS
 LOCAL-BOOT-01: GATE_PASS — CODEX ENGINEERING GATE
 LOCAL-BOOT-01: CORRECTIVE_R2_IMPLEMENTED_PENDING_REVIEW — superseded by engineering gate
 LOCAL-BOOT-01-R2-GOV-SEAL: REVIEWED — PASS
@@ -43,7 +43,7 @@ Validator compatibility literal (not a current or historical program status):
 for this legacy substring on `poc/e-runtime`; the authoritative status is the
 single `LOCAL-P0-E:` line inside the Status block above.
 
-## LOCAL-P0-E remediation record (REMEDIATION-02)
+## Historical reviewed-FAIL — LOCAL-P0-E remediation record (REMEDIATION-02)
 
 - DeepSeek reviewed evidence candidate
   `5f320a3dcb050809682b80bfed5d7567b87bfd6a` and run
@@ -67,14 +67,16 @@ single `LOCAL-P0-E:` line inside the Status block above.
   `da2aca486b2ff8c900719b74152ad40c09027e009e1aa81f34a81066d4388085`;
   provenance SHA-256:
   `6fd76cc638bab17754746e20182b6e91b40ce699d8e19fb89365dbbdda7a0d36`.
-- Owner approved `OD-P0-E-REMEDIATION-02`: six planned remediation commits and
-  three bounded mechanical corrective commits. The contract was accepted and
-  implemented; current state is pending DeepSeek result review, not blocked.
+- Owner approved `OD-P0-E-REMEDIATION-02` with an original budget of six
+  planned remediation commits and three bounded mechanical corrective commits.
+  The final history used six planned and five corrective commits; Owner accepts
+  the 5/3 over-budget count as a disclosed process deviation that sets no
+  precedent.
 - This is one authoritative current E state. G-E and Phase 0 remain NOT_PASSED;
   A/C/B/CAP/X remain NOT_STARTED. Nothing here is implementation acceptance or
   release authorization.
 
-## LOCAL-P0-E remediation-02 record
+## Historical reviewed-FAIL / Superseded — LOCAL-P0-E remediation-02 record
 
 - Historical pre-corrective candidate `f967ac43a41c9bbdfd8a52b9a97f71e6e0bc5fde`
   with evidence run `2026-11-21T141339Z` (manifest
@@ -86,10 +88,10 @@ single `LOCAL-P0-E:` line inside the Status block above.
   `940ca0b` (governance/contract), `eb7ab57` (Vault reentrant lease + D
   regression), `e735392` (foreground CLI/Core), `00c796a` (E-09 + validator),
   `ee53b87`, `f967ac4` (foreground-safe matrix probes).
-- `cb775b1` is a governance-only post-evidence commit, not a planned
-  candidate. Its message claiming `6/6` and “No commit after evidence” is
-  historically inaccurate; it is preserved as a disclosed process deviation
-  and never used as evidence candidate.
+- `cb775b148597ca387963a9d368bc8398843bcf84` is a governance-only
+  post-evidence commit, not a planned candidate. Its historical “No commit
+  after evidence” description was inaccurate; the commit is preserved as a
+  disclosed process deviation and was never an evidence candidate.
 - Dirty file dispositions remain: backup.py=superseded; main.py=modified;
   commands.py=superseded; matrix_runner.py=modified; evidence_runner.py=adopted.
   Provenance patch `da2aca486b2ff8c900719b74152ad40c09027e009e1aa81f34a81066d4388085`
@@ -99,12 +101,23 @@ single `LOCAL-P0-E:` line inside the Status block above.
   141105Z (E-02 foreground timeout). 104800Z disclosure unchanged.
 - G-E: NOT_PASSED. Phase 0: NOT_PASSED. A/C/B/CAP/X: NOT_STARTED.
 
-## LOCAL-P0-E remediation-02 corrective-02 record (2026-11-22)
+## LOCAL-P0-E remediation-02 final result-review record (2026-11-22)
 
-- Owner authorized the browser/no-open corrective chain:
-  `2465c2c` (sentinel fix; evidence `20261122T015333Z`, superseded),
-  `c04dc11` (malformed state-only intermediate; superseded, no evidence),
-  and `da78466` (final corrective candidate; evidence `20261122T015943Z`).
+- Six planned remediation commits were used:
+  `940ca0beccedfbb3f3cdb46ad9b41fd08b34c97d`,
+  `eb7ab57f2272825d46de61f2b4a40743ace8792d`,
+  `e7353926ac88b52869bef43769a54fc0bb7d7dab`,
+  `00c796a07c98681151f5acee3d9c3c2d5fbc35ed`,
+  `ee53b87be4c06f5fae4c9182659c51db6c7bdd6e`, and
+  `f967ac43a41c9bbdfd8a52b9a97f71e6e0bc5fde`.
+- Five corrective commits were used:
+  `2465c2c0c0523f5e42649692ab4f392b1340e2da`,
+  `c04dc118b41e84f00af5ed67a010d9402ddf707d`,
+  `da7846696b9d9b4d875279240bbd39217081b06b`,
+  `2013d2bbd36f29a5088acccc7937fca33d47a910`, and
+  `4b8d1ca9f75d60ddba81295d8e0e5c3960a4f401`. Owner accepts the
+  5/3 corrective over-budget count as a disclosed process deviation that sets
+  no precedent.
 - Defect: `Core.__init__` used `opener or make_opener()`, so explicit
   `opener=None` from `--no-open` was replaced by the production opener.
   The final candidate honors explicit `None` as no-open.
@@ -114,16 +127,26 @@ single `LOCAL-P0-E:` line inside the Status block above.
   - manifest `4d554c90647567ca6d3064cf45ebeed3525cb98bd25af7b6c0c5a78cab2b7007`
   - index `05dfed1d56d7ec63468aa91e3aec82214a649839c06bf63c904f39c8504339ca`
   - disposition `502d22596f80f29fac4cc1ea7048094af5f40cff9e4545c524c4a12f2df5ffbd`
-- Six planned commits and three corrective commits are now exhausted.
-  `cb775b1` remains a governance-only post-evidence deviation; `c04dc11`
-  remains a malformed state-only intermediate; both are preserved and
-  disclosed, neither is a final candidate.
-- Current state: `REMEDIATION_02_IMPLEMENTED_PENDING_RESULT_REVIEW`.
+- DeepSeek reported the remediation-02 engineering result PASS: all 24
+  REQUIRED checks and 119 mandatory subcases passed, E-09 observed exact exit
+  `4`, `make check` passed, and the observed test Core count was `0`.
+- `disposition.json` is an accepted supplementary audit note. It is outside
+  the manifest/index fingerprint inventory and is not an E functional-PASS
+  blocker; its SHA-256 is
+  `502d22596f80f29fac4cc1ea7048094af5f40cff9e4545c524c4a12f2df5ffbd`.
+- Historical/deviation classification: `cb775b148597ca387963a9d368bc8398843bcf84`
+  is governance-only and post-evidence;
+  `c04dc118b41e84f00af5ed67a010d9402ddf707d` is a malformed state-only
+  intermediate; `2013d2bbd36f29a5088acccc7937fca33d47a910` and
+  `4b8d1ca9f75d60ddba81295d8e0e5c3960a4f401` are governance-only seals.
+  All remain in append-only history and none changes the final engineering
+  candidate or evidence binding.
+- Current state: `REMEDIATION_02_RESULT_REVIEW_PASS`.
   G-E: NOT_PASSED. Phase 0: NOT_PASSED. A/C/B/CAP/X: NOT_STARTED.
-  Nothing here is implementation acceptance, Owner acceptance, ZCode
-  authorization, or release authorization.
+  This result review is not G-E PASS, Phase 0 PASS, Owner product acceptance,
+  ZCode authorization, or release authorization.
 
-## LOCAL-P0-E corrective record (CORRECTIVE-01)
+## Historical reviewed-FAIL — LOCAL-P0-E corrective record (CORRECTIVE-01)
 
 - DeepSeek result review of candidate `4eec637771adbe2966813c70e26b6e9f2060ce99`:
   **LOCAL-P0-E RESULT REVIEW FAIL** with nine findings (mandatory subcase
