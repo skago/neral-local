@@ -106,7 +106,7 @@ def main() -> int:
         # PROGRAM_STATE substring is retained on poc/bootstrap; the D branch
         # requires exactly the reviewed D transition states. Arbitrary states
         # are never accepted.
-        if branch not in {"main", "poc/bootstrap", "poc/d-vault", "poc/e-runtime", "poc/a-static-ui"}:
+        if branch not in {"main", "poc/bootstrap", "poc/d-vault", "poc/e-runtime", "poc/a-static-ui", "poc/c-localhost-security"}:
             errors.append(f"unexpected branch: {branch}")
         program_state = (ROOT / "docs/governance/PROGRAM_STATE.md").read_text(encoding="utf-8")
         if branch == "poc/d-vault":
