@@ -1,0 +1,205 @@
+{
+  "run_id": "<UTC-run-id>",
+  "checks": [
+    {
+      "id": "A-01",
+      "status": "NOT_RUN",
+      "expected": "",
+      "observed": "",
+      "artifacts": [],
+      "mandatory_subcases": []
+    },
+    {
+      "id": "A-02",
+      "status": "NOT_RUN",
+      "expected": "",
+      "observed": "",
+      "artifacts": [],
+      "mandatory_subcases": []
+    },
+    {
+      "id": "A-03",
+      "status": "NOT_RUN",
+      "expected": "",
+      "observed": "",
+      "artifacts": [],
+      "mandatory_subcases": []
+    },
+    {
+      "id": "A-04",
+      "status": "NOT_RUN",
+      "expected": "",
+      "observed": "",
+      "artifacts": [],
+      "mandatory_subcases": []
+    },
+    {
+      "id": "A-05",
+      "status": "NOT_RUN",
+      "expected": "",
+      "observed": "",
+      "artifacts": [],
+      "mandatory_subcases": []
+    },
+    {
+      "id": "A-06",
+      "status": "NOT_RUN",
+      "expected": "",
+      "observed": "",
+      "artifacts": [],
+      "mandatory_subcases": []
+    },
+    {
+      "id": "A-07",
+      "status": "NOT_RUN",
+      "expected": "",
+      "observed": "",
+      "artifacts": [],
+      "mandatory_subcases": []
+    },
+    {
+      "id": "A-08",
+      "status": "NOT_RUN",
+      "expected": "",
+      "observed": "",
+      "artifacts": [],
+      "mandatory_subcases": []
+    },
+    {
+      "id": "A-09",
+      "status": "NOT_RUN",
+      "expected": "",
+      "observed": "",
+      "artifacts": [],
+      "mandatory_subcases": []
+    },
+    {
+      "id": "A-10",
+      "status": "NOT_RUN",
+      "expected": "",
+      "observed": "",
+      "artifacts": [],
+      "mandatory_subcases": []
+    },
+    {
+      "id": "A-11",
+      "status": "NOT_RUN",
+      "expected": "",
+      "observed": "",
+      "artifacts": [],
+      "mandatory_subcases": []
+    },
+    {
+      "id": "A-12",
+      "status": "NOT_RUN",
+      "expected": "",
+      "observed": "",
+      "artifacts": [],
+      "mandatory_subcases": []
+    },
+    {
+      "id": "A-13",
+      "status": "NOT_RUN",
+      "expected": "",
+      "observed": "",
+      "artifacts": [],
+      "mandatory_subcases": []
+    },
+    {
+      "id": "A-14",
+      "status": "NOT_RUN",
+      "expected": "",
+      "observed": "",
+      "artifacts": [],
+      "mandatory_subcases": []
+    },
+    {
+      "id": "A-15a",
+      "status": "NOT_RUN",
+      "expected": "",
+      "observed": "",
+      "artifacts": [],
+      "mandatory_subcases": []
+    },
+    {
+      "id": "A-15b",
+      "status": "NOT_RUN",
+      "expected": "",
+      "observed": "",
+      "artifacts": [],
+      "mandatory_subcases": []
+    },
+    {
+      "id": "A-15c",
+      "status": "NOT_RUN",
+      "expected": "",
+      "observed": "",
+      "artifacts": [],
+      "mandatory_subcases": []
+    },
+    {
+      "id": "A-15d",
+      "status": "NOT_RUN",
+      "expected": "",
+      "observed": "",
+      "artifacts": [],
+      "mandatory_subcases": []
+    },
+    {
+      "id": "A-15e",
+      "status": "NOT_RUN",
+      "expected": "",
+      "observed": "",
+      "artifacts": [],
+      "mandatory_subcases": []
+    },
+    {
+      "id": "A-15f",
+      "status": "NOT_RUN",
+      "expected": "",
+      "observed": "",
+      "artifacts": [],
+      "mandatory_subcases": []
+    },
+    {
+      "id": "A-15g",
+      "status": "NOT_RUN",
+      "expected": "",
+      "observed": "",
+      "artifacts": [],
+      "mandatory_subcases": []
+    },
+    {
+      "id": "A-15h",
+      "status": "NOT_RUN",
+      "expected": "",
+      "observed": "",
+      "artifacts": [],
+      "mandatory_subcases": []
+    },
+    {
+      "id": "A-16",
+      "status": "NOT_RUN",
+      "expected": "",
+      "observed": "",
+      "artifacts": [],
+      "mandatory_subcases": []
+    },
+    {
+      "id": "A-17",
+      "status": "NOT_RUN",
+      "expected": "",
+      "observed": "",
+      "artifacts": [],
+      "mandatory_subcases": []
+    },
+    {
+      "id": "A-18",
+      "status": "NOT_RUN",
+      "expected": "",
+      "observed": "",
+      "artifacts": [],
+      "mandatory_subcases": []
+    }
+  ]
+}
