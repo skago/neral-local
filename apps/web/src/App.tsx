@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { localApi, type ThreadSummary, type ThreadView } from "./local-api";
 import "./styles.css";
+import { RealHome, RealWorkspace } from "./real-smoke";
 
 type Route =
   | { kind: "home" }
@@ -219,8 +220,8 @@ export default function App() {
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
-  if (route.kind === "home" || route.kind === "pcos") return <Home />;
-  if (route.kind === "workspace") return <Workspace id={route.id} />;
+  if (route.kind === "home" || route.kind === "pcos") return <RealHome />;
+  if (route.kind === "workspace") return <RealWorkspace threadId={route.id} />;
   if (route.kind === "settings") return <Settings />;
   return <NotFound />;
 }

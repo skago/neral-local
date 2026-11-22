@@ -619,11 +619,11 @@
       "source_path": "src/products/personal_capability_os/web/lib/api/client.ts",
       "source_sha256": "d0df2e8065501bcee1efd5827cdbf69e61c276478b2d05fc5fd9d25f087a28a7",
       "target_path": "packages/product-ui/src/product-web/lib/api/client.ts",
-      "target_sha256": "d0df2e8065501bcee1efd5827cdbf69e61c276478b2d05fc5fd9d25f087a28a7",
-      "change_kind": "verbatim",
-      "verdict": "SHARE",
+      "target_sha256": "dcc0ebbdef0133527f9fd8bdc301d23b1f7e899806eb4a840de9e234b5745d55",
+      "change_kind": "edited",
+      "verdict": "ADAPT",
       "license": "see Cloud source",
-      "reason": "Byte-identical source extraction. Import/runtime integration is a later LOCAL-P0-A step; no semantic rewrite."
+      "reason": "Same-origin API base and local platform monitoring path; no endpoint/auth semantics added. Diff is limited to transport composition."
     },
     {
       "source_repository": "web-saas-template",

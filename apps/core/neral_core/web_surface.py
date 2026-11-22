@@ -70,7 +70,7 @@ async def session(_: Request) -> JSONResponse:
 
 
 async def list_threads(_: Request) -> JSONResponse:
-    return _json({"ok": True, "threads": a_fixture.list_threads()})
+    return _json({"threads": a_fixture.list_threads()})
 
 
 async def create_thread(request: Request) -> JSONResponse:
@@ -79,15 +79,27 @@ async def create_thread(request: Request) -> JSONResponse:
     except ValueError:
         return _error("request.invalid_json", "Request body must be JSON", 400)
     title = str(body.get("title") or "").strip()
-    problem = str(body.get("problem") or "").strip()
-    if not title or not problem:
-        return _error("request.invalid", "title and problem are required", 422)
+    problem = str(body.get("problem") or body.get("current_problem") or "").strip()
+    if not title:
+        title = problem[:80] if problem else "Untitled Decision"
+    if not problem and not title:
+        return _error("request.invalid", "current_problem is required", 422)
     thread = a_fixture.create(title, problem)
+    if request.url.path.startswith("/api/v1/decision-threads"):
+        return _json({"thread_id": thread["thread_id"], "lifecycle_stage": "draft"}, 201)
     return _json({"ok": True, "thread": thread}, 201)
 
 
 async def get_thread(request: Request) -> JSONResponse:
-    return _thread_response(a_fixture.get(request.path_params["thread_id"]))
+    thread = a_fixture.get(request.path_params["thread_id"])
+    if request.url.path.startswith("/api/v1/decision-threads"):
+        return _json(thread) if thread else _error("thread.not_found", "Decision not found", 404)
+    return _thread_response(thread)
+
+
+async def resume_thread(request: Request) -> JSONResponse:
+    state = a_fixture.resume(request.path_params["thread_id"])
+    return _json(state) if state else _error("thread.not_found", "Decision not found", 404)
 
 
 async def transition(request: Request) -> JSONResponse:
@@ -96,6 +108,8 @@ async def transition(request: Request) -> JSONResponse:
     except ValueError:
         body = {}
     thread = a_fixture.transition(request.path_params["thread_id"], request.path_params["action"], body)
+    if request.url.path.startswith("/api/v1/decision-threads"):
+        return _json(thread) if thread else _error("thread.not_found", "Decision not found", 404)
     return _thread_response(thread, 200 if thread else 404)
 
 
@@ -186,6 +200,13 @@ def create_app(core=None) -> Starlette:
         Route("/api/v1/threads", create_thread, methods=["POST"]),
         Route("/api/v1/threads/{thread_id}", get_thread),
         Route("/api/v1/threads/{thread_id}/{action}", transition, methods=["POST"]),
+        Route("/api/v1/decision-threads", list_threads, methods=["GET"]),
+        Route("/api/v1/decision-threads", create_thread, methods=["POST"]),
+        Route("/api/v1/decision-threads/{thread_id}", get_thread),
+        Route("/api/v1/decision-threads/{thread_id}/resume", resume_thread),
+        Route("/api/v1/decision-threads/{thread_id}/{action:path}", transition, methods=["POST"]),
+        Route("/api/v1/about-me", lambda _: _json({"understandings": [], "inactive": [], "tentative": [], "excluded": []})),
+        Route("/api/v1/patterns/about-me/list", lambda _: _json({"understandings": [], "inactive": [], "tentative": [], "excluded": []})),
         Route("/api/{path:path}", api_not_found),
         Route("/assets/{path:path}", asset),
         Route("/bootstrap", bootstrap_page),

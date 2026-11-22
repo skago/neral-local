@@ -28,7 +28,22 @@ def reset() -> None:
 
 def list_threads() -> list[dict[str, Any]]:
     with _LOCK:
-        return [copy.deepcopy(v) for v in sorted(_THREADS.values(), key=lambda x: x["updated_at"], reverse=True)]
+        return [_summary(v) for v in sorted(_THREADS.values(), key=lambda x: x["updated_at"], reverse=True)]
+
+
+def _summary(thread: dict[str, Any]) -> dict[str, Any]:
+    view = copy.deepcopy(thread)
+    view["lifecycle_stage"] = thread["phase"]
+    view["outcome_state"] = "recorded" if thread["phase"] in {"outcome_recorded", "review_ready"} else (
+        "waiting" if thread["phase"] == "decided" else "none"
+    )
+    view["analysis_status"] = "ready" if thread.get("analysis") else "idle"
+    view["ai_usage_policy"] = "DEFAULT"
+    view["archived"] = False
+    view["consumer_status"] = thread["phase"]
+    view["title"] = thread["title"]
+    view["title_preview"] = thread.get("title_preview") or ""
+    return view
 
 
 def create(title: str, problem: str) -> dict[str, Any]:
@@ -47,13 +62,13 @@ def create(title: str, problem: str) -> dict[str, Any]:
             "review": None,
         }
         _THREADS[thread_id] = thread
-        return copy.deepcopy(thread)
+        return _summary(thread)
 
 
 def get(thread_id: str) -> dict[str, Any] | None:
     with _LOCK:
         value = _THREADS.get(thread_id)
-        return copy.deepcopy(value) if value else None
+        return _summary(value) if value else None
 
 
 def transition(thread_id: str, action: str, payload: dict[str, Any] | None = None) -> dict[str, Any] | None:
@@ -65,7 +80,7 @@ def transition(thread_id: str, action: str, payload: dict[str, Any] | None = Non
         phase = thread["phase"]
         if action == "submit" and phase == "draft":
             thread["phase"] = "submitted"
-        elif action == "analysis" and phase == "submitted":
+        elif action in {"analysis", "analysis/run"} and phase == "submitted":
             thread["phase"] = "analysis_ready"
             thread["analysis"] = {
                 "summary": "Clarify the trade-off, choose one reversible next step, and review the result.",
@@ -77,10 +92,26 @@ def transition(thread_id: str, action: str, payload: dict[str, Any] | None = Non
         elif action == "outcome" and phase == "decided":
             thread["phase"] = "outcome_recorded"
             thread["outcome"] = {"summary": str(payload.get("summary") or ""), "review_eligible": True}
-        elif action == "review" and phase == "outcome_recorded":
+        elif action in {"review", "outcome/review"} and phase == "outcome_recorded":
             thread["phase"] = "review_ready"
             thread["review"] = {"summary": "Review recorded locally. The next experiment can build on this outcome."}
         else:
             return None
         thread["updated_at"] = _now()
-        return copy.deepcopy(thread)
+        return _summary(thread)
+
+def resume(thread_id: str) -> dict[str, Any] | None:
+    t = get(thread_id)
+    if not t:
+        return None
+    return {
+        "thread_id": t["thread_id"],
+        "lifecycle_stage": t["lifecycle_stage"],
+        "analysis": {"status": t.get("analysis_status", "idle"), "stale": False, "retry_available": False},
+        "clarification_remaining": 0,
+        "has_decision": bool(t.get("decision")),
+        "has_outcome": bool(t.get("outcome")),
+        "outcome_state": t.get("outcome_state", "none"),
+        "is_paused": False,
+        "next_required_action": "record_decision" if t["phase"] == "analysis_ready" else "review_outcome",
+    }

@@ -14,9 +14,9 @@ import {
 } from "../demo/emit";
 import { readDemoStoreState } from "../demo/demoStore";
 import type { DemoActionKind } from "../demo/allowlist";
-import { createRequestId } from "../../../../../platform/runtime/web/lib/monitoring/requestId";
+import { createRequestId } from "../../../platform/runtime/web/lib/monitoring/requestId";
 
-export const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+export const apiBase = process.env.NEXT_PUBLIC_API_URL || (typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1");
 
 export class PcosApiError extends Error {
   constructor(
@@ -37,7 +37,7 @@ export class PcosApiError extends Error {
  *  bounded frontend operational event; the original error continues. */
 function reportFetchTransportFailure(error: unknown): void {
   if (error instanceof TypeError) {
-    void import("../../../../../platform/runtime/web/lib/monitoring/sentry").then(
+    void import("../../../platform/runtime/web/lib/monitoring/sentry").then(
       ({ reportNetworkFailure }) => reportNetworkFailure(error),
     );
   }
