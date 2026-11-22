@@ -32,7 +32,7 @@ public remote, push, or A/C/B/CAP/X start.
 | Repository | `/Users/user/www.github.com/neral-local` |
 | Branch | `poc/a-static-ui` |
 | Base | `8f63c0595ce0be7d42875c8c176c1c7f8b2f7cca` |
-| Current HEAD | `d1dd8d309f644bde32c255fddd9d2f29c8acd66d` |
+| Current HEAD | `8a0bec06208fa20a026cdde112205e7812749d4a` |
 | E candidate | `da7846696b9d9b4d875279240bbd39217081b06b` |
 | E evidence run | `20261122T015943Z` |
 | E manifest SHA-256 | `4d554c90647567ca6d3064cf45ebeed3525cb98bd25af7b6c0c5a78cab2b7007` |
@@ -66,16 +66,19 @@ Done and retained:
   302 literal calls, 254 unique keys, 0 missing literal keys, and
   879 keys in each of en / zh-CN / zh-TW.
 
-Not yet complete:
+Milestone state at this plan update:
 
-- M2 residual: final_decision display and Review state must be re-verified in
-  a browser;
-- M3 residual: A-15b dynamic-enum coverage, A-15c parameter coverage, A-15h
-  unsupported-API negative proof are not yet formalized;
-- M4 Playwright / visual;
-- M5 runtime / clean Mac;
-- M6 evidence;
-- M7 result review.
+- M2 real Decision/Outcome/Review journey: DONE (browser acceptance passed);
+- M3 A-15a..h: DONE (static + runtime evidence; A-15b is prefix-level);
+- M4 A-13/A-14: DONE (three locales, two viewports, light/dark, deep-link
+  refresh, invalid-id not-found, zero console/page errors);
+- M4 A-16: BLOCKED — no independent visual baseline supplied; do not
+  self-baseline;
+- M5 A-17/A-18 local harness proof: DONE (no Node/DB in harness tree; unrelated
+  global listeners disclosed);
+- M5 clean-Mac PR-5: BLOCKED_BY_PR-5;
+- M6 evidence: NOT_STARTED;
+- M7 result review: NOT_STARTED.
 
 ## 4. Commit policy and budget
 
