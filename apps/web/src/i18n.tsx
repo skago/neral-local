@@ -106,6 +106,8 @@ export function useTranslations(namespace?: string): Translator {
   t.has = (key: string) => {
     try { return typeof lookup(messages, namespace ? `${namespace}.${key}` : key) === "string"; } catch { return false; }
   };
-  Object.defineProperty(t, "rich", { get() { throw new Error("t.rich is not implemented by LOCAL-P0-A"); } });
+  if (!Object.prototype.hasOwnProperty.call(t, "rich")) {
+    Object.defineProperty(t, "rich", { configurable: true, get() { throw new Error("t.rich is not implemented by LOCAL-P0-A"); } });
+  }
   return t;
 }
