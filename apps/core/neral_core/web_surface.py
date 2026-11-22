@@ -19,7 +19,7 @@ from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Respon
 
 from apps.core.neral_core.security import (
     BootstrapNonceStore, SessionStore, cookie_header, json_content_type,
-    sec_fetch_ok, valid_host, valid_origin,
+    sec_fetch_ok, valid_host, valid_host_any, valid_origin, valid_origin_any,
 )
 from starlette.routing import Route
 
@@ -35,6 +35,9 @@ SECURITY_HEADERS = {
         "img-src 'self' data:; connect-src 'self'; base-uri 'none'; "
         "frame-ancestors 'none'; object-src 'none'"
     ),
+    "X-Frame-Options": "DENY",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
 }
 
 
@@ -340,20 +343,31 @@ def create_app(core=None) -> Starlette:
             self.state = state
 
         async def __call__(self, scope, receive, send):
-            if scope["type"] != "http" or scope.get("method") not in self.MUTATIONS:
+            if scope["type"] != "http":
+                await self.inner(scope, receive, send)
+                return
+            state = self.state
+            headers = {k.decode().lower(): v.decode() for k, v in scope.get("headers", [])}
+            core = state.core
+            instance_id = core.descriptor.instance_id if core is not None and core.descriptor else ""
+            port = core.port if core is not None else 0
+            if instance_id and not valid_host_any(headers.get("host"), instance_id, port):
+                from starlette.responses import JSONResponse
+                await JSONResponse({"ok": False, "error": {"code": "host.invalid", "message": "Host is not allowed", "retryable": False}}, status_code=421)(scope, receive, send)
+                return
+            if "websocket" in (headers.get("upgrade", "").lower()):
+                from starlette.responses import JSONResponse
+                await JSONResponse({"ok": False, "error": {"code": "websocket.unsupported", "message": "WebSocket is not supported", "retryable": False}}, status_code=426)(scope, receive, send)
+                return
+            if scope.get("method") not in self.MUTATIONS:
                 await self.inner(scope, receive, send)
                 return
             path = scope.get("path", "")
             if path == "/api/local/bootstrap":
                 await self.inner(scope, receive, send)
                 return
-            state = self.state
-            headers = {k.decode().lower(): v.decode() for k, v in scope.get("headers", [])}
             origin = headers.get("origin")
-            core = state.core
-            instance_id = core.descriptor.instance_id if core is not None and core.descriptor else ""
-            port = core.port if core is not None else 0
-            if not origin or not valid_origin(origin, instance_id, port):
+            if not origin or not valid_origin_any(origin, instance_id, port):
                 from starlette.responses import JSONResponse
                 await JSONResponse({"ok": False, "error": {"code": "origin.invalid", "message": "Origin is not allowed", "retryable": False}}, status_code=403)(scope, receive, send)
                 return

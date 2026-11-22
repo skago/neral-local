@@ -130,3 +130,11 @@ def json_content_type(value: str | None) -> bool:
     if not value:
         return False
     return value.split(";", 1)[0].strip().lower() == "application/json"
+
+
+def valid_host_any(host: str | None, instance_id: str, port: int) -> bool:
+    return valid_host(host, instance_id, port, True) or valid_host(host, instance_id, port, False)
+
+
+def valid_origin_any(origin: str | None, instance_id: str, port: int) -> bool:
+    return valid_origin(origin, instance_id, port, True) or valid_origin(origin, instance_id, port, False)

@@ -72,3 +72,22 @@ def test_mutation_requires_origin_csrf_and_json():
     r = client.post("/api/nope", json={},
                     headers={**base_headers, "x-neral-csrf": csrf})
     assert r.status_code in {404, 405}
+
+
+def test_host_guard_and_loopback_fallback():
+    core, client = make_client()
+    assert client.get("/healthz").status_code == 200
+    assert client.get("/healthz", headers={"host": "evil.test:51234"}).status_code == 421
+    assert client.get("/healthz", headers={"host": "c-test.localhost:9999"}).status_code == 421
+    loop = TestClient(create_app(core), base_url="http://127.0.0.1:51234")
+    assert loop.get("/healthz").status_code == 200
+
+
+def test_websocket_upgrade_rejected_and_headers():
+    _, client = make_client()
+    r = client.get("/api/local/stream", headers={"upgrade": "websocket", "connection": "upgrade"})
+    assert r.status_code == 426
+    h = client.get("/healthz").headers
+    assert h.get("x-frame-options") == "DENY"
+    assert h.get("cross-origin-opener-policy") == "same-origin"
+    assert h.get("cross-origin-resource-policy") == "same-origin"
