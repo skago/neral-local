@@ -17,7 +17,7 @@
 | E evidence-index SHA-256 | `05dfed1d56d7ec63468aa91e3aec82214a649839c06bf63c904f39c8504339ca` |
 | E disposition SHA-256 | `502d22596f80f29fac4cc1ea7048094af5f40cff9e4545c524c4a12f2df5ffbd` |
 | Cloud read-only source | `/Users/user/www.github.com/web-saas-template` at `a710122a2ca8e75c4d1f22e8e9176b7f182785cd` |
-| Planned commit budget | At most 10 append-only commits, by work surface |
+| Planned commit budget | At most 16 append-only commits, by work surface (Owner-approved extension) |
 | Review corrective budget | At most 5 append-only commits after the first DeepSeek result review |
 
 This is one large Static Local Web PoC. It covers all of A. It is not a set of
@@ -554,7 +554,7 @@ reuse it without Codex review.
 
 ### 16.2 Planned commits
 
-At most 10 append-only planned commits. Use only the needed subjects, in this
+At most 16 append-only planned commits (Owner-approved extension from 10). Use only the needed subjects, in this
 order, at most once each:
 
 1. `chore: start LOCAL-P0-A static UI PoC`
