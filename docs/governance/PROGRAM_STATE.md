@@ -15,6 +15,7 @@
 LOCAL-GOV-00: APPROVED — OWNER 2026-11-20
 LOCAL-P0-D: GATE_PASS — CODEX ENGINEERING GATE (D runtime accepted for E branch point)
 G-D: NOT_PASSED
+G-E: GATE_PASS — CODEX ENGINEERING GATE (E runtime accepted as A branch point)
 Phase 0: NOT_PASSED
 LOCAL-P0-E: REMEDIATION_02_RESULT_REVIEW_PASS
 LOCAL-BOOT-01: GATE_PASS — CODEX ENGINEERING GATE
@@ -145,6 +146,10 @@ single `LOCAL-P0-E:` line inside the Status block above.
   G-E: NOT_PASSED. Phase 0: NOT_PASSED. A/C/B/CAP/X: NOT_STARTED.
   This result review is not G-E PASS, Phase 0 PASS, Owner product acceptance,
   ZCode authorization, or release authorization.
+- Codex final engineering Gate completed after this result review:
+  `G-E: GATE_PASS — CODEX ENGINEERING GATE`. This is an engineering Gate
+  only, not Owner product acceptance, not Phase 0 PASS, and not a release
+  authorization. E candidate/evidence remain immutable.
 
 ## Historical reviewed-FAIL — LOCAL-P0-E corrective record (CORRECTIVE-01)
 
