@@ -559,11 +559,11 @@
       "source_path": "src/products/personal_capability_os/web/i18n/locale.ts",
       "source_sha256": "b7893c2d61dc6b9c03e4abb2177fec7d97c8cc140d80ce17aa5de806e6b3c577",
       "target_path": "packages/product-ui/src/product-web/i18n/locale.ts",
-      "target_sha256": "b7893c2d61dc6b9c03e4abb2177fec7d97c8cc140d80ce17aa5de806e6b3c577",
-      "change_kind": "verbatim",
-      "verdict": "SHARE",
+      "target_sha256": "97f6c8c2ae26b56a5caec9688c555444525b1c7a1b9252b0af1b77e56bd5014a",
+      "change_kind": "edited",
+      "verdict": "ADAPT",
       "license": "see Cloud source",
-      "reason": "Byte-identical source extraction. Import/runtime integration is a later LOCAL-P0-A step; no semantic rewrite."
+      "reason": "Align UI locale persistence with the Local A provider storage key (neral.a.locale)."
     },
     {
       "source_repository": "web-saas-template",

@@ -17,7 +17,7 @@ export type ContentLocale = "en" | "zh-CN";
 
 export const DEFAULT_UI_LOCALE: UiLocale = "en";
 
-export const UI_LOCALE_STORAGE_KEY = "pcos.ui.locale";
+export const UI_LOCALE_STORAGE_KEY = "neral.a.locale";
 
 export const UI_LOCALES: readonly UiLocale[] = ["en", "zh-CN", "zh-TW"];
 
