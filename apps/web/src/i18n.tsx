@@ -81,6 +81,8 @@ export function LocalIntlProvider({ children, initialLocale = "en" }: { children
       diagnostics: missingDiagnostics,
       reset: resetDiagnostics,
       supportedApis: ["useTranslations", "t", "t.has", "useLocale"],
+      translate: (namespace: string | undefined, key: string, values?: Record<string, string | number>) => resolve(messages, namespace, key, values),
+      has: (namespace: string | undefined, key: string) => typeof lookup(messages, namespace ? `${namespace}.${key}` : key) === "string",
     };
   }, [locale]);
   return <IntlContext.Provider value={{ locale, setLocale, messages }}>{children}</IntlContext.Provider>;
