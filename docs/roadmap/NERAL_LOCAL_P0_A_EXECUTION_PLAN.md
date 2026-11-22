@@ -76,13 +76,16 @@ Milestone state at this plan update:
 - M4 A-13/A-14: DONE (three locales, two viewports, light/dark, deep-link
   refresh, invalid-id not-found, zero console/page errors);
 - M4 A-16: candidate screenshots generated (24 images, 3 locales x 2
-  viewports x 2 themes x 2 views); BLOCKED on an independent visual baseline
-  or Owner WAIVED — do not self-baseline;
+  viewports x 2 themes x 2 views); **WAIVED by Owner (visual differences
+  only)** — no baseline comparison is claimed;
 - M5 A-17/A-18 local harness proof: DONE (thin harness; no Node/DB in harness
   tree; unrelated global listeners disclosed);
-- M5 clean-Mac PR-5: BLOCKED_BY_PR-5;
+- M5 clean-Mac PR-5: **waived by Owner**; A-17/A-18 rely on the local
+  thin-harness proof only, with global unrelated listeners disclosed; no
+  clean-Mac claim;
 - M6 evidence validator + builder: DONE (fail-closed self-tests);
-- M6 final evidence: BLOCKED on A-16 and PR-5;
+- M6 final evidence: pending full A-01..A-18 assembly/validation with the
+  Owner waivers recorded;
 - M7 result review: NOT_STARTED.
 
 ## 4. Commit policy and budget
