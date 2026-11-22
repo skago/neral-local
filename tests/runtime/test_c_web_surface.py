@@ -91,3 +91,14 @@ def test_websocket_upgrade_rejected_and_headers():
     assert h.get("x-frame-options") == "DENY"
     assert h.get("cross-origin-opener-policy") == "same-origin"
     assert h.get("cross-origin-resource-policy") == "same-origin"
+
+
+def test_core_restart_invalidates_old_session():
+    core1, client1 = make_client()
+    r = client1.post("/api/local/bootstrap", json={"nonce": core1._c_nonces.issue("c-test", 51234)},
+                     headers={"origin": "http://c-test.localhost:51234"})
+    assert r.status_code == 200
+    cookie = r.headers["set-cookie"].split(";", 1)[0]
+    core2, client2 = make_client()
+    fresh = client2.get("/api/local/session", headers={"cookie": cookie})
+    assert fresh.status_code == 401
