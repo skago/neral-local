@@ -329,4 +329,54 @@ def create_app(core=None) -> Starlette:
     if core is not None:
         core._c_nonces = app.state.nonces
         core._c_sessions = app.state.sessions
-    return HeaderMiddleware(app)
+
+    class RequestGuardMiddleware:
+        """Mutation CSRF/content-type/Origin guard (C2/C3)."""
+
+        MUTATIONS = {"POST", "PUT", "PATCH", "DELETE"}
+
+        def __init__(self, inner, state):
+            self.inner = inner
+            self.state = state
+
+        async def __call__(self, scope, receive, send):
+            if scope["type"] != "http" or scope.get("method") not in self.MUTATIONS:
+                await self.inner(scope, receive, send)
+                return
+            path = scope.get("path", "")
+            if path == "/api/local/bootstrap":
+                await self.inner(scope, receive, send)
+                return
+            state = self.state
+            headers = {k.decode().lower(): v.decode() for k, v in scope.get("headers", [])}
+            origin = headers.get("origin")
+            core = state.core
+            instance_id = core.descriptor.instance_id if core is not None and core.descriptor else ""
+            port = core.port if core is not None else 0
+            if not origin or not valid_origin(origin, instance_id, port):
+                from starlette.responses import JSONResponse
+                await JSONResponse({"ok": False, "error": {"code": "origin.invalid", "message": "Origin is not allowed", "retryable": False}}, status_code=403)(scope, receive, send)
+                return
+            if not sec_fetch_ok(headers.get("sec-fetch-site")):
+                from starlette.responses import JSONResponse
+                await JSONResponse({"ok": False, "error": {"code": "fetch_site.invalid", "message": "Cross-site request rejected", "retryable": False}}, status_code=403)(scope, receive, send)
+                return
+            if not json_content_type(headers.get("content-type")):
+                from starlette.responses import JSONResponse
+                await JSONResponse({"ok": False, "error": {"code": "content_type.invalid", "message": "Content-Type must be application/json", "retryable": False}}, status_code=415)(scope, receive, send)
+                return
+            cookie_header = headers.get("cookie", "")
+            sid = ""
+            for part in cookie_header.split(";"):
+                name, _, value = part.strip().partition("=")
+                if name == "neral_session":
+                    sid = value
+                    break
+            csrf = headers.get("x-neral-csrf", "")
+            if not sid or not state.sessions.validate_csrf(sid, csrf):
+                from starlette.responses import JSONResponse
+                await JSONResponse({"ok": False, "error": {"code": "csrf.invalid", "message": "CSRF validation failed", "retryable": False}}, status_code=403)(scope, receive, send)
+                return
+            await self.inner(scope, receive, send)
+
+    return HeaderMiddleware(RequestGuardMiddleware(app, app.state))

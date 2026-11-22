@@ -46,3 +46,29 @@ def test_host_origin_and_content_type_guards():
     nonce = core._c_nonces.issue("c-test", 51234)
     assert client.post("/api/local/bootstrap", content="x",
                        headers={"content-type": "text/plain"}).status_code == 415
+
+
+def _bootstrap_session(client, core):
+    nonce = core._c_nonces.issue("c-test", 51234)
+    r = client.post("/api/local/bootstrap", json={"nonce": nonce},
+                    headers={"origin": "http://c-test.localhost:51234"})
+    assert r.status_code == 200
+    return r.json()["csrf"]
+
+
+def test_mutation_requires_origin_csrf_and_json():
+    core, client = make_client()
+    csrf = _bootstrap_session(client, core)
+    base_headers = {"origin": "http://c-test.localhost:51234"}
+    # no CSRF
+    assert client.post("/api/nope", json={}, headers=base_headers).status_code == 403
+    # no Origin
+    assert client.post("/api/nope", json={}, headers={"x-neral-csrf": csrf}).status_code == 403
+    # wrong content type
+    assert client.post("/api/nope", content="x",
+                       headers={**base_headers, "x-neral-csrf": csrf,
+                                "content-type": "text/plain"}).status_code == 415
+    # valid guard -> reaches route and returns JSON 404
+    r = client.post("/api/nope", json={},
+                    headers={**base_headers, "x-neral-csrf": csrf})
+    assert r.status_code in {404, 405}
