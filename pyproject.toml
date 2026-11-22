@@ -12,6 +12,7 @@ dependencies = [
 dev = [
   "jsonschema==4.23.0",
   "pytest==8.3.4",
+  "httpx==0.27.0",
   "ruff==0.8.4",
 ]
 

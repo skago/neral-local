@@ -167,6 +167,7 @@ def main() -> int:
             "test: add LOCAL-P0-C evidence validator",
             "feat: add LOCAL-P0-C nonce bootstrap",
             "feat: add LOCAL-P0-C session csrf and request guards",
+            "test: add LOCAL-P0-C web test dependency",
             "chore: record LOCAL-P0-A G-A gate",
         }
         for subject in history:
