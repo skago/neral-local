@@ -204,6 +204,8 @@ def create_app(core=None) -> Starlette:
         Route("/api/v1/decision-threads", create_thread, methods=["POST"]),
         Route("/api/v1/decision-threads/{thread_id}", get_thread),
         Route("/api/v1/decision-threads/{thread_id}/resume", resume_thread),
+        Route("/api/v1/decision-threads/{thread_id}/analysis/revisions", lambda _: _json({"revisions": []})),
+        Route("/api/v1/decision-threads/{thread_id}/relevant-past", lambda _: _json({"items": []})),
         Route("/api/v1/decision-threads/{thread_id}/{action:path}", transition, methods=["POST"]),
         Route("/api/v1/about-me", lambda _: _json({"understandings": [], "inactive": [], "tentative": [], "excluded": []})),
         Route("/api/v1/patterns/about-me/list", lambda _: _json({"understandings": [], "inactive": [], "tentative": [], "excluded": []})),
