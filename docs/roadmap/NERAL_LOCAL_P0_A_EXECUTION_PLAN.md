@@ -32,7 +32,7 @@ public remote, push, or A/C/B/CAP/X start.
 | Repository | `/Users/user/www.github.com/neral-local` |
 | Branch | `poc/a-static-ui` |
 | Base | `8f63c0595ce0be7d42875c8c176c1c7f8b2f7cca` |
-| Current HEAD | `8a0bec06208fa20a026cdde112205e7812749d4a` |
+| Current HEAD at plan update | `8eb47db6a326731584ec4a9d968002b6bea4d03c` |
 | E candidate | `da7846696b9d9b4d875279240bbd39217081b06b` |
 | E evidence run | `20261122T015943Z` |
 | E manifest SHA-256 | `4d554c90647567ca6d3064cf45ebeed3525cb98bd25af7b6c0c5a78cab2b7007` |
@@ -72,12 +72,14 @@ Milestone state at this plan update:
 - M3 A-15a..h: DONE (static + runtime evidence; A-15b is prefix-level);
 - M4 A-13/A-14: DONE (three locales, two viewports, light/dark, deep-link
   refresh, invalid-id not-found, zero console/page errors);
-- M4 A-16: BLOCKED — no independent visual baseline supplied; do not
-  self-baseline;
-- M5 A-17/A-18 local harness proof: DONE (no Node/DB in harness tree; unrelated
-  global listeners disclosed);
+- M4 A-16: candidate screenshots generated (24 images, 3 locales x 2
+  viewports x 2 themes x 2 views); BLOCKED on an independent visual baseline
+  or Owner WAIVED — do not self-baseline;
+- M5 A-17/A-18 local harness proof: DONE (thin harness; no Node/DB in harness
+  tree; unrelated global listeners disclosed);
 - M5 clean-Mac PR-5: BLOCKED_BY_PR-5;
-- M6 evidence: NOT_STARTED;
+- M6 evidence validator + builder: DONE (fail-closed self-tests);
+- M6 final evidence: BLOCKED on A-16 and PR-5;
 - M7 result review: NOT_STARTED.
 
 ## 4. Commit policy and budget

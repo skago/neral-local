@@ -153,6 +153,7 @@ def main() -> int:
             "test: add LOCAL-P0-A clean Mac harness",
             "test: add LOCAL-P0-A evidence validator",
             "test: add LOCAL-P0-A evidence builder",
+            "chore: update LOCAL-P0-A execution plan",
             "test: finalize LOCAL-P0-A evidence candidate",
         }
         for subject in history:
