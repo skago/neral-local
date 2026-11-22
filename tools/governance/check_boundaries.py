@@ -155,6 +155,7 @@ def main() -> int:
             "test: add LOCAL-P0-A evidence builder",
             "test: add LOCAL-P0-A visual comparator",
             "chore: update LOCAL-P0-A execution plan",
+            "chore: add LOCAL-P0-A evidence runbook",
             "test: finalize LOCAL-P0-A evidence candidate",
         }
         for subject in history:
