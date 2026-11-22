@@ -1,0 +1,91 @@
+/* PUBLIC-SURFACE-P0 — landing-scoped layout only. Visual language (buttons,
+   links, eyebrow, typography) reuses the existing product tokens from
+   PcosMvp.module.css; this file adds nothing but public-page structure. */
+
+.page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  gap: 4rem;
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 1.5rem 1.25rem 3rem;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.lede {
+  margin: 0;
+  line-height: 1.65;
+}
+
+.ctaRow {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  flex-wrap: wrap;
+}
+
+.loop {
+  margin: 0;
+  padding-left: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  line-height: 1.55;
+}
+
+.triple {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: 1.25rem;
+}
+
+.triple h3 {
+  margin: 0 0 0.35rem;
+}
+
+.triple p {
+  margin: 0;
+  line-height: 1.55;
+}
+
+.contrast {
+  margin: 0.5rem 0 0;
+  padding: 0.9rem 1rem;
+  border-left: 2px solid currentColor;
+  opacity: 0.85;
+  line-height: 1.6;
+}
+
+.principles {
+  margin: 0;
+  padding-left: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  line-height: 1.5;
+}
+
+.footer {
+  margin-top: auto;
+  padding-top: 1rem;
+  opacity: 0.7;
+}

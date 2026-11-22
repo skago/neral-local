@@ -1,0 +1,75 @@
+.panel {
+  border: 1px dashed var(--neral-warning);
+  padding: 1rem;
+  background: var(--neral-surface);
+}
+
+.heading {
+  font-size: 1rem;
+  margin: 0 0 0.5rem;
+}
+
+.list {
+  list-style: none;
+  display: grid;
+  gap: 0.5rem;
+  padding: 0;
+  margin: 0;
+}
+
+.item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  width: 100%;
+  text-align: start;
+  padding: 0.5rem;
+  border: 1px solid var(--neral-line);
+  background: var(--neral-surface);
+  color: var(--neral-text);
+  cursor: pointer;
+}
+
+.itemSelected {
+  border-color: var(--neral-warning);
+  outline: 1px solid var(--neral-warning);
+}
+
+.itemTitle {
+  font-weight: 600;
+}
+
+.itemDesc {
+  color: var(--neral-text-muted);
+  font-size: 0.875rem;
+}
+
+@media (max-width: 390px) {
+  .list {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* §10+§11: keyboard focus visibility + minimum 44px touch targets —
+   scoped to Demo component classes ONLY, never bare element selectors */
+.card:focus-visible,
+.item:focus-visible,
+.button:focus-visible {
+  outline: 2px solid var(--neral-focus);
+  outline-offset: 2px;
+}
+
+.card,
+.item,
+.button {
+  min-height: 44px;
+}
+
+@media (max-width: 390px) {
+  .card,
+  .item,
+  .button {
+    min-height: 44px;
+    width: 100%;
+  }
+}

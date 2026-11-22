@@ -1,0 +1,35 @@
+/* S4 §7.1: shared design tokens only — no second theme system. */
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 1rem;
+  border: 1px dashed var(--neral-warning);
+  background: color-mix(in srgb, var(--neral-warning) 10%, transparent);
+  color: var(--neral-text);
+  font-size: 0.875rem;
+}
+
+.badge {
+  color: var(--neral-warning);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.meta {
+  color: var(--neral-text-muted);
+}
+
+@media (max-width: 390px) {
+  .banner {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .banner {
+    transition: none;
+  }
+}

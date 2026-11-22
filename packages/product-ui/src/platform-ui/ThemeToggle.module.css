@@ -1,0 +1,41 @@
+/* PUBLIC-SURFACE-01 Phase B — styles reference the shared semantic tokens
+   from @web-ui/core/theme.css only (no literal colors, no second palette). */
+
+.themeToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 13px;
+  border: 1px solid var(--neral-line);
+  border-radius: var(--neral-radius-sm);
+  background: transparent;
+  color: var(--neral-text-muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease,
+    border-color 150ms ease;
+}
+
+.themeToggle:hover {
+  background: var(--neral-surface-muted);
+  color: var(--neral-text);
+}
+
+.themeToggle:focus-visible {
+  outline: 2px solid var(--neral-focus);
+  outline-offset: 2px;
+}
+
+.themeIcon {
+  color: var(--neral-accent);
+  font-size: 14px;
+  line-height: 1;
+}
+
+/* PUBLIC-SURFACE-01-R1: no transition reliance when motion is reduced. */
+@media (prefers-reduced-motion: reduce) {
+  .themeToggle {
+    transition: none;
+  }
+}
