@@ -68,13 +68,21 @@ type IntlContextValue = { locale: Locale; setLocale: (locale: Locale) => void; m
 const IntlContext = createContext<IntlContextValue | null>(null);
 
 export function LocalIntlProvider({ children, initialLocale = "en" }: { children: ReactNode; initialLocale?: Locale }) {
-  const [locale, setLocaleState] = useState<Locale>(initialLocale);
+  const [locale, setLocaleState] = useState<Locale>(() => {
+    try {
+      const saved = window.localStorage.getItem(LOCALE_KEY);
+      return saved === "zh-CN" || saved === "zh-TW" || saved === "en" ? saved : initialLocale;
+    } catch {
+      return initialLocale;
+    }
+  });
   const setLocale = useCallback((next: Locale) => {
     setLocaleState(next);
     try { window.localStorage.setItem(LOCALE_KEY, next); } catch { /* storage is optional */ }
     document.documentElement.lang = next;
   }, []);
   const messages = useMemo(() => catalogFor(locale), [locale]);
+  useEffect(() => { document.documentElement.lang = locale; }, [locale]);
   useEffect(() => {
     (window as unknown as { __NERAL_A_I18N__?: unknown }).__NERAL_A_I18N__ = {
       locale,
