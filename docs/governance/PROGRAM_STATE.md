@@ -16,7 +16,7 @@ LOCAL-GOV-00: APPROVED — OWNER 2026-11-20
 LOCAL-P0-D: GATE_PASS — CODEX ENGINEERING GATE (D runtime accepted for E branch point)
 G-D: NOT_PASSED
 Phase 0: NOT_PASSED
-LOCAL-P0-E: REMEDIATION_02_AUTHORIZED_PENDING_CONTRACT_REVIEW — ZCode blocked pending contract review
+LOCAL-P0-E: REMEDIATION_02_IMPLEMENTED_PENDING_RESULT_REVIEW
 LOCAL-BOOT-01: GATE_PASS — CODEX ENGINEERING GATE
 LOCAL-BOOT-01: CORRECTIVE_R2_IMPLEMENTED_PENDING_REVIEW — superseded by engineering gate
 LOCAL-BOOT-01-R2-GOV-SEAL: REVIEWED — PASS
@@ -95,6 +95,30 @@ single `LOCAL-P0-E:` line inside the Status block above.
 - Failed/interrupted runs retained: 140953Z (E-09 foreground timeout),
   141105Z (E-02 foreground timeout). 104800Z disclosure unchanged.
 - G-E: NOT_PASSED. Phase 0: NOT_PASSED. A/C/B/CAP/X: NOT_STARTED.
+
+## LOCAL-P0-E remediation-02 corrective record (2026-11-22)
+
+- Owner authorized a new corrective candidate to fix the browser/no-open
+  defect discovered during remediation-02 testing. This is a post-result
+  corrective under the canonical remediation authority; it does not change
+  product scope, Gates, thresholds, security/data boundaries, or release state.
+- Defect: `Core.__init__` used `opener or make_opener()`, so an explicit
+  `opener=None` from `--no-open` was replaced by the production LaunchServices
+  opener. Matrix runs then opened a real browser for each fresh Core and
+  produced many different-port `/bootstrap` tabs. The fix uses a default
+  sentinel so explicit `None` means "do not open".
+- Corrective candidate: the commit containing this state and the sentinel fix,
+  subject exactly `fix: correct LOCAL-P0-E remediation`. It is the final used
+  corrective candidate; its exact SHA is bound by the new manifest/index.
+- Evidence is generated only after this candidate commit. The previous
+  candidate `f967ac43...` / run `2026-11-21T141339Z` is retained as
+  superseded pre-corrective evidence, not the final candidate.
+- `8c96b607...` remains a preserved governance-only post-evidence deviation;
+  it is not evidence of prior Owner authorization and is not the corrective
+  candidate.
+- No commit follows the new evidence run. G-E and Phase 0 remain NOT_PASSED;
+  A/C/B/CAP/X remain NOT_STARTED; this is not implementation acceptance or
+  release authorization.
 
 ## LOCAL-P0-E corrective record (CORRECTIVE-01)
 

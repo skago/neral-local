@@ -38,17 +38,21 @@ from storage.filesystem.neral_vault.errors import LockError
 from storage.filesystem.neral_vault.vault import Vault
 
 APP_VERSION = "0.1.0-poc-e"
+_DEFAULT_OPENER = object()
 
 
 class Core:
     def __init__(self, vault_root: Path, runtime_root: Path,
-                 test_port: int = 0, opener=None,
+                 test_port: int = 0, opener=_DEFAULT_OPENER,
                  ready_file: Path | None = None,
                  background_task_s: float = 0.0) -> None:
         self.vault_root = Path(vault_root)
         self.runtime_root = Path(runtime_root)
         self.test_port = test_port
-        self.opener = opener or browser_mod.make_opener()
+        # Preserve an explicit JSON opener=None as "do not open"; only the
+        # default sentinel installs the production LaunchServices adapter.
+        self.opener = (browser_mod.make_opener()
+                       if opener is _DEFAULT_OPENER else opener)
         self.ready_file = ready_file
         self.background_task_s = background_task_s
         self.logger = RedactingLogger(vault_root=self.vault_root)
