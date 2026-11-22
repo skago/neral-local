@@ -6,8 +6,10 @@ surface is the production-shaped seam exercised by A.
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import mimetypes
+import os
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -16,7 +18,6 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from apps.core.neral_core import a_fixture
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 WEB_DIST = REPO_ROOT / "apps" / "web" / "dist"
@@ -69,8 +70,39 @@ async def session(_: Request) -> JSONResponse:
     return _json({"ok": True, "session": "local-synthetic", "csrf": "fixture"})
 
 
-async def list_threads(_: Request) -> JSONResponse:
-    return _json({"threads": a_fixture.list_threads()})
+class NullFixture:
+    """Production default: no POC data surface is loaded."""
+
+    def list_threads(self):
+        return []
+
+    def create(self, title, problem):
+        return None
+
+    def get(self, thread_id):
+        return None
+
+    def transition(self, thread_id, action, payload=None):
+        return None
+
+    def resume(self, thread_id):
+        return None
+
+
+def _load_fixture():
+    path = os.environ.get("NERAL_A_FIXTURE_PATH")
+    if not path:
+        return NullFixture()
+    spec = importlib.util.spec_from_file_location("neral_a_fixture", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load A fixture: {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+async def list_threads(request: Request) -> JSONResponse:
+    return _json({"threads": request.app.state.fixture.list_threads()})
 
 
 async def create_thread(request: Request) -> JSONResponse:
@@ -84,26 +116,28 @@ async def create_thread(request: Request) -> JSONResponse:
         title = problem[:80] if problem else "Untitled Decision"
     if not problem and not title:
         return _error("request.invalid", "current_problem is required", 422)
-    thread = a_fixture.create(title, problem)
+    thread = request.app.state.fixture.create(title, problem)
+    if thread is None:
+        return _error("fixture.unavailable", "Local fixture is not configured", 503)
     if request.url.path.startswith("/api/v1/decision-threads"):
         return _json({"thread_id": thread["thread_id"], "lifecycle_stage": "draft"}, 201)
     return _json({"ok": True, "thread": thread}, 201)
 
 
 async def get_thread(request: Request) -> JSONResponse:
-    thread = a_fixture.get(request.path_params["thread_id"])
+    thread = request.app.state.fixture.get(request.path_params["thread_id"])
     if request.url.path.startswith("/api/v1/decision-threads"):
         return _json(thread) if thread else _error("thread.not_found", "Decision not found", 404)
     return _thread_response(thread)
 
 
 async def resume_thread(request: Request) -> JSONResponse:
-    state = a_fixture.resume(request.path_params["thread_id"])
+    state = request.app.state.fixture.resume(request.path_params["thread_id"])
     return _json(state) if state else _error("thread.not_found", "Decision not found", 404)
 
 
 async def review_thread(request: Request) -> JSONResponse:
-    thread = a_fixture.transition(request.path_params["thread_id"], "review", {})
+    thread = request.app.state.fixture.transition(request.path_params["thread_id"], "review", {})
     return _json(thread) if thread else _error("thread.not_found", "Decision not found", 404)
 
 
@@ -112,7 +146,7 @@ async def transition(request: Request) -> JSONResponse:
         body = await request.json() if await request.body() else {}
     except ValueError:
         body = {}
-    thread = a_fixture.transition(request.path_params["thread_id"], request.path_params["action"], body)
+    thread = request.app.state.fixture.transition(request.path_params["thread_id"], request.path_params["action"], body)
     if request.url.path.startswith("/api/v1/decision-threads"):
         return _json(thread) if thread else _error("thread.not_found", "Decision not found", 404)
     return _thread_response(thread, 200 if thread else 404)
@@ -243,4 +277,6 @@ def create_app(core=None) -> Starlette:
                 await send(message)
             await self.app(scope, receive, send_with_headers)
 
-    return HeaderMiddleware(Starlette(routes=routes))
+    app = Starlette(routes=routes)
+    app.state.fixture = _load_fixture()
+    return HeaderMiddleware(app)

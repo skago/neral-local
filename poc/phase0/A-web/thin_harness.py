@@ -28,6 +28,7 @@ def start(base: Path) -> dict:
         "PYTHONPATH": str(ROOT),
         "NERAL_NO_OPEN": "1",
         "PYTHONDONTWRITEBYTECODE": "1",
+        "NERAL_A_FIXTURE_PATH": str(ROOT / "poc" / "phase0" / "A-web" / "fixture.py"),
     }
     proc = subprocess.Popen(
         [

@@ -69,6 +69,9 @@ Done and retained:
 Milestone state at this plan update:
 
 - M2 real Decision/Outcome/Review journey: DONE (browser acceptance passed);
+- POC fixture boundary: DONE — fixture moved to `poc/phase0/A-web/fixture.py`
+  and loaded only via `NERAL_A_FIXTURE_PATH`; production Core defaults to
+  NullFixture;
 - M3 A-15a..h: DONE (static + runtime evidence; A-15b is prefix-level);
 - M4 A-13/A-14: DONE (three locales, two viewports, light/dark, deep-link
   refresh, invalid-id not-found, zero console/page errors);
