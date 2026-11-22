@@ -3,7 +3,7 @@
 | Item | Value |
 |---|---|
 | Task ID | `LOCAL-P0-C` |
-| Status | `PROPOSED — PENDING G-A ENGINEERING GATE AND CONTRACT PREFLIGHT` |
+| Status | `CONTRACT PREFLIGHT PASS — PENDING G-A ENGINEERING GATE` |
 | Role | Security implementation; independent reviewer required |
 | Branch to use | `poc/c-localhost-security` |
 | Base | `370fdfa1631a3ca455bce822c4f1b8730efe0855` (A final candidate) |
@@ -236,6 +236,41 @@ summary, browser/version, and PASS/DISCLOSED status.
 Referer, argv/ps, Keychain, export/backup, and package contents. C-08/C-40
 must be 0 hits. Key/nonce/session/CSRF hits are never waivable.
 
+
+### 8.1 Evidence validator and candidate binding
+
+C must provide a fail-closed evidence runner (e.g.
+`poc/phase0/C-security/evidence_runner.py`) that enforces:
+
+- exactly C-01..C-40, no duplicates;
+- 38 REQUIRED checks all PASS;
+- C-38/C-39 status `DISCLOSED`, never `PASS`;
+- C-08/C-40 leak counts are 0;
+- every check has at least one mandatory subcase with expected/observed;
+- every artifact exists and its SHA-256/size matches;
+- manifest and index candidate_sha agree;
+- no post-evidence commit.
+
+Mandatory subcase inventory must include at least:
+
+- nonce: success, replay, expiry, wrong instance/port, fragment clear, argv/ps,
+  Referer, logs, crash artifacts, rate limit;
+- session: cookie attributes, Secure/fallback, cross-port, double instance,
+  restart, fixation, reset-session;
+- request guards: bad/missing Host, wrong port, malicious/null/missing Origin,
+  Sec-Fetch-Site, missing/wrong/cross-session CSRF, content-type, form POST;
+- browser: Chrome/Safari/Firefox cookie set/send/reload/restart, iframe,
+  img/script, DNS rebinding, recordings;
+- headers: CSP, XFO, COOP, CORP, nosniff, no CORS;
+- leaks: logs, access log, history, crash, Referer, argv, Keychain,
+  export/backup, package contents.
+
+### 8.2 Preflight result
+
+DeepSeek preflight of this packet: PASS after adding §8.1, mandatory
+subcases, candidate binding, and commit subjects. C implementation remains
+blocked until G-A is recorded.
+
 ## 9. Tasks and milestones
 
 ### C1 — Contract/preflight (this packet)
@@ -280,6 +315,19 @@ End: `LOCAL-P0-C RESULT REVIEW PASS` (not G-C).
 - Planned commits: at most 8; corrective after first review: at most 3.
 - Only milestone commits; no per-check/micro commits.
 - No commit after final evidence generation.
+
+
+### 10.1 Commit subjects
+
+Use only these exact subjects, at most once each:
+
+1. `chore: start LOCAL-P0-C localhost security PoC`
+2. `feat: add LOCAL-P0-C nonce bootstrap`
+3. `feat: add LOCAL-P0-C session csrf and request guards`
+4. `feat: add LOCAL-P0-C browser launcher seam`
+5. `test: add LOCAL-P0-C browser hostile suite`
+6. `test: add LOCAL-P0-C leak scan`
+7. `test: finalize LOCAL-P0-C evidence candidate`
 
 ## 11. Stop conditions
 
