@@ -120,6 +120,24 @@ single `LOCAL-P0-E:` line inside the Status block above.
   A/C/B/CAP/X remain NOT_STARTED; this is not implementation acceptance or
   release authorization.
 
+## LOCAL-P0-E remediation-02 corrective-02 record (2026-11-22)
+
+- Owner authorized this second corrective to resolve the final
+  candidate/evidence/state version mismatch. It preserves the sentinel fix
+  from corrective ; no product/Gate/threshold/security boundary
+  changes.
+- Preallocated final evidence run ID: .
+- This corrective commit is the final used corrective candidate; its exact
+  SHA is bound by the new manifest/index. Evidence is generated only after it;
+  no commit follows the new evidence run.
+-  / run  remains preserved as superseded
+  corrective evidence; it is never deleted or overwritten.
+- Historical  remains a governance-only post-evidence deviation;
+   /  remains superseded pre-corrective
+  evidence. None is the final candidate.
+- G-E and Phase 0 remain NOT_PASSED; A/C/B/CAP/X remain NOT_STARTED; this is
+  not implementation acceptance or release authorization.
+
 ## LOCAL-P0-E corrective record (CORRECTIVE-01)
 
 - DeepSeek result review of candidate `4eec637771adbe2966813c70e26b6e9f2060ce99`:
