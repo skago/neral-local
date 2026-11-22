@@ -102,6 +102,11 @@ async def resume_thread(request: Request) -> JSONResponse:
     return _json(state) if state else _error("thread.not_found", "Decision not found", 404)
 
 
+async def review_thread(request: Request) -> JSONResponse:
+    thread = a_fixture.transition(request.path_params["thread_id"], "review", {})
+    return _json(thread) if thread else _error("thread.not_found", "Decision not found", 404)
+
+
 async def transition(request: Request) -> JSONResponse:
     try:
         body = await request.json() if await request.body() else {}
@@ -206,6 +211,7 @@ def create_app(core=None) -> Starlette:
         Route("/api/v1/decision-threads/{thread_id}/resume", resume_thread),
         Route("/api/v1/decision-threads/{thread_id}/analysis/revisions", lambda _: _json({"revisions": []})),
         Route("/api/v1/decision-threads/{thread_id}/relevant-past", lambda _: _json({"items": []})),
+        Route("/api/v1/decision-threads/{thread_id}/outcome/review", review_thread, methods=["POST"]),
         Route("/api/v1/decision-threads/{thread_id}/{action:path}", transition, methods=["POST"]),
         Route("/api/v1/about-me", lambda _: _json({"understandings": [], "inactive": [], "tentative": [], "excluded": []})),
         Route("/api/v1/patterns/about-me/list", lambda _: _json({"understandings": [], "inactive": [], "tentative": [], "excluded": []})),
