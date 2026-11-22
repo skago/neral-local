@@ -473,6 +473,7 @@ export const en = {
 
   workspace: {
     phase: {
+      loading: "Loading",
       not_found: "Couldn't find this one",
       draft: "Draft",
       thinking: "Analyzing",

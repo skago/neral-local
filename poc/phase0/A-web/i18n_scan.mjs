@@ -53,6 +53,9 @@ const paramCalls = [...source.matchAll(/\bt\(\"([^\"]+)\"\s*,\s*\{([^}]*)\}/g)].
   const missingParams = placeholders.filter((x) => !provided.includes(x));
   return { key, full, placeholders, provided, missingParams };
 }).filter((x) => x.placeholders.length || x.missingParams.length);
+const phaseBlock = source.match(/type WorkspacePhase =([\s\S]*?);/);
+const phaseValues = phaseBlock ? [...phaseBlock[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]) : [];
+const phaseMissing = phaseValues.filter((v) => !catalogs.en.has(`workspace.phase.${v}`));
 const unsupported = {
   tRich: /\bt\.rich\b/.test(source),
   useFormatter: /\buseFormatter\b/.test(source),
@@ -68,5 +71,7 @@ console.log(JSON.stringify({
   dynamic_prefixes: dynamic,
   parameter_calls: paramCalls,
   unsupported_apis_present: unsupported,
+  workspace_phase_values: phaseValues,
+  workspace_phase_missing: phaseMissing,
   catalogs: Object.fromEntries(Object.entries(catalogs).map(([k, v]) => [k, v.size])),
 }, null, 2));

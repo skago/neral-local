@@ -471,6 +471,7 @@ export const zhCN: MessageCatalog = {
 
   workspace: {
     phase: {
+      loading: "加载中",
       not_found: "没有找到这件事",
       draft: "草稿",
       thinking: "正在分析",
