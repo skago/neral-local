@@ -141,6 +141,17 @@ def main() -> int:
             # LOCAL-P0-E-REMEDIATION-02 planned + corrective subjects
             "fix: complete LOCAL-P0-E remediation",
             "fix: correct LOCAL-P0-E remediation",
+            # LOCAL-P0-A §16.2 planned subjects (exact-string only)
+            "chore: start LOCAL-P0-A static UI PoC",
+            "chore: record LOCAL-P0-A source provenance",
+            "feat: add LOCAL-P0-A web build",
+            "feat: extract LOCAL-P0-A product UI",
+            "feat: add LOCAL-P0-A local web composition",
+            "feat: add LOCAL-P0-A static service",
+            "test: add LOCAL-P0-A route and i18n matrix",
+            "test: add LOCAL-P0-A E2E and visual evidence",
+            "test: add LOCAL-P0-A clean Mac harness",
+            "test: finalize LOCAL-P0-A evidence candidate",
         }
         for subject in history:
             if subject and subject not in allowed:
