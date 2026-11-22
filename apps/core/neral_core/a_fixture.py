@@ -92,7 +92,7 @@ def transition(thread_id: str, action: str, payload: dict[str, Any] | None = Non
             thread["decision"] = {"choice": str(choice), "final_decision": str(choice)}
         elif action == "outcome" and phase == "decided":
             thread["phase"] = "outcome_recorded"
-            summary = payload.get("summary") or payload.get("fact") or payload.get("outcome_fact") or payload.get("outcome") or ""
+            summary = payload.get("summary") or payload.get("actual_outcome") or payload.get("fact") or payload.get("outcome_fact") or payload.get("outcome") or ""
             thread["outcome"] = {"summary": str(summary), "fact": str(summary), "review_eligible": True}
         elif action in {"review", "outcome/review"} and phase == "outcome_recorded":
             thread["phase"] = "review_ready"
