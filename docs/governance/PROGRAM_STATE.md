@@ -124,17 +124,19 @@ single `LOCAL-P0-E:` line inside the Status block above.
 
 - Owner authorized this second corrective to resolve the final
   candidate/evidence/state version mismatch. It preserves the sentinel fix
-  from corrective ; no product/Gate/threshold/security boundary
-  changes.
-- Preallocated final evidence run ID: .
+  from corrective `2465c2c0c0523f5e42649692ab4f392b1340e2da`; no
+  product/Gate/threshold/security boundary changes.
+- Preallocated final evidence run ID: `20261122T015943Z`.
 - This corrective commit is the final used corrective candidate; its exact
   SHA is bound by the new manifest/index. Evidence is generated only after it;
   no commit follows the new evidence run.
--  / run  remains preserved as superseded
-  corrective evidence; it is never deleted or overwritten.
-- Historical  remains a governance-only post-evidence deviation;
-   /  remains superseded pre-corrective
-  evidence. None is the final candidate.
+- `2465c2c0c0523f5e42649692ab4f392b1340e2da` / run `20261122T015333Z`
+  remains preserved as superseded corrective evidence; it is never deleted
+  or overwritten.
+- Historical `8c96b6078222e1e235b2ceee041ef25a788e52fa` remains a
+  governance-only post-evidence deviation; `f967ac43a41c9bbdfd8a52b9a97f71e6e0bc5fde`
+  / `2026-11-21T141339Z` remains superseded pre-corrective evidence. None is
+  the final candidate.
 - G-E and Phase 0 remain NOT_PASSED; A/C/B/CAP/X remain NOT_STARTED; this is
   not implementation acceptance or release authorization.
 
