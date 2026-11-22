@@ -1,129 +1,369 @@
 # Neral Local `LOCAL-P0-A` Execution Plan
 
-## Status
+This is the single authoritative execution plan for PoC A (Static Local Web).
+Any agent can execute against this file alone. The task contract that defines
+the checks remains `NERAL_LOCAL_P0_A_ZCODE_TASK_PACKET.md`; this plan adds the
+execution order, technical approach, commit policy, and acceptance gates.
+
+## 1. Objective
+
+Ship a production-shaped Static Local Web PoC that reuses the real PCOS
+`HomePage` / `DecisionWorkspace`, serves it from the reviewed E Core over a
+Starlette/uvicorn same-origin surface, and produces evidence for 24 REQUIRED
+checks (A-01..A-14, A-15a..h, A-17, A-18) plus A-16 (EXCEPTION_ELIGIBLE).
+
+Deliverable end state:
 
 ```text
-Phase:        M2 — real Decision/Outcome/Review journey
-Candidate:    poc/a-static-ui
-Baseline:     9ea9953dcfddc3e448c15d1c20614329cf31e7cd
-Old history:  18 append-only A commits, frozen
-G-A:          NOT_PASSED
-Phase 0:      NOT_PASSED
+LOCAL-P0-A RESULT REVIEW PASS
 ```
 
-This file is the live execution plan. The task contract remains
-`NERAL_LOCAL_P0_A_ZCODE_TASK_PACKET.md`. This plan controls sequencing,
-milestones, Owner validation, and commit cadence.
+Explicitly not delivered:
 
-## Commit policy
+```text
+G-A PASS, Phase 0 PASS, Owner product acceptance, release,
+public remote, push, or A/C/B/CAP/X start.
+```
 
-The previous 18 A commits are retained as candidate history and must not be
-amended, rebased, reset, or deleted. They are not a precedent for future
-cadence.
+## 2. Authority and fixed inputs
 
-Only these commits are allowed from now on:
+| Input | Value |
+|---|---|
+| Repository | `/Users/user/www.github.com/neral-local` |
+| Branch | `poc/a-static-ui` |
+| Base | `8f63c0595ce0be7d42875c8c176c1c7f8b2f7cca` |
+| Current HEAD | `d1dd8d309f644bde32c255fddd9d2f29c8acd66d` |
+| E candidate | `da7846696b9d9b4d875279240bbd39217081b06b` |
+| E evidence run | `20261122T015943Z` |
+| E manifest SHA-256 | `4d554c90647567ca6d3064cf45ebeed3525cb98bd25af7b6c0c5a78cab2b7007` |
+| E index SHA-256 | `05dfed1d56d7ec63468aa91e3aec82214a649839c06bf63c904f39c8504339ca` |
+| E disposition SHA-256 | `502d22596f80f29fac4cc1ea7048094af5f40cff9e4545c524c4a12f2df5ffbd` |
+| Cloud source commit | `a710122a2ca8e75c4d1f22e8e9176b7f182785cd` |
 
-1. one milestone commit when the milestone is demonstrably complete; and
-2. one evidence/finalize commit after the final candidate is frozen.
+Program state snapshot:
 
-No commit is allowed for:
+```text
+G-E: GATE_PASS — CODEX ENGINEERING GATE
+Phase 0: NOT_PASSED
+LOCAL-P0-A: IMPLEMENTING
+LOCAL-P0-C/B/CAP/X: NOT_STARTED
+```
 
-- a single field mapping;
-- a single route;
-- a single bug fix discovered during the same milestone;
-- a WIP checkpoint;
-- duplicated subjects;
-- an intermediate state that the Owner cannot verify.
+## 3. Current state
 
-A milestone commit must include its code, tests, and any required docs, and
-must pass `make check`. Work remains in the working tree until the milestone
-is green.
+Done and retained:
 
-## Milestones
+- 22 append-only A commits since base (see §4 budget note);
+- Vite + React 19 SPA build;
+- Starlette/uvicorn same-origin static/API surface in the E Core process;
+- real PCOS source extracted byte-identical to `packages/product-ui`;
+- real `HomePage` / `DecisionWorkspace` wired into Vite;
+- next-intl-compatible shim (`useTranslations`, `t`, `t.has`, `useLocale`);
+- `next/navigation`, `next/dynamic`, `next/link`, `@web-analytics`,
+  `@web-ui/branding` shims;
+- POC fixture endpoints for threads/resume/analysis/decision/outcome/review;
+- static i18n scan over the extracted DecisionWorkspace:
+  302 literal calls, 254 unique keys, 0 missing literal keys, and
+  879 keys in each of en / zh-CN / zh-TW.
+
+Not yet complete:
+
+- M2 residual: final_decision display and Review state must be re-verified in
+  a browser;
+- M3 residual: A-15b dynamic-enum coverage, A-15c parameter coverage, A-15h
+  unsupported-API negative proof are not yet formalized;
+- M4 Playwright / visual;
+- M5 runtime / clean Mac;
+- M6 evidence;
+- M7 result review.
+
+## 4. Commit policy and budget
+
+Append-only. Never amend, rebase, reset, force-push, or delete the 22 retained
+commits. Never rewrite history.
+
+Budget status:
+
+```text
+A packet allowed: 16 planned commits
+Current branch:   22 commits
+Overrun:          6 commits
+```
+
+The 22 commits are retained as candidate history. The overrun is disclosed and
+must be ratified by the Owner before the M6 evidence freeze. Until ratification,
+no additional commit is added except the agreed milestone commits below.
+
+Going forward, commit only at milestone boundaries:
+
+```text
+M2 completion commit
+M3 completion commit
+M4 completion commit
+M5 completion commit
+M6 evidence commit
+```
+
+Corrective budget after the first DeepSeek result review: at most 3.
+
+A milestone commit is allowed only when all three hold:
+
+1. the milestone's end conditions are met;
+2. `make check` and the milestone-specific tests pass;
+3. code, tests, and required docs are included together.
+
+No commit for a single field, route, bug fix, WIP checkpoint, or duplicate
+subject.
+
+## 5. Milestones
+
+### M0 — E gate (DONE)
+
+Start: E evidence `20261122T015943Z` PASS.
+Execute: E candidate binding, governance review, G-E engineering gate.
+End: `G-E: GATE_PASS`. This is not Phase 0 or Owner acceptance.
+
+### M1 — Buildable shell (DONE)
+
+Start: branch created from base.
+Execute: Vite React SPA, Starlette static/API surface, route matrix, i18n
+catalog extraction.
+End: `npm ci` + `vite build` pass; `make check` passes.
 
 ### M2 — Real journey
 
-Start:
+Start: real HomePage/DecisionWorkspace are integrated (current).
 
-- real HomePage and DecisionWorkspace are integrated;
-- Decision and Outcome have been exercised once.
+Technical approach:
+
+- drive the real HomePage → create → submit → analysis → DecisionWorkspace
+  flow over the POC fixture;
+- keep the fixture response shapes consistent with the extracted
+  `threadService` (direct `ThreadView`, `ResumeState`, `outcome.review`
+  projection with `verified`/`differed`/`new_*` arrays);
+- keep `phase = decided` after Outcome/Review so the workspace renders the
+  ended state.
 
 Execute:
 
-- complete Decision → Outcome → Review;
-- correct all projection/readback mismatches;
-- deep-link refresh preserves state;
-- invalid workspace shows Local not-found;
-- no console error and no unexpected 4xx.
+1. verify `final_decision` and `decision_note` render instead of the not-found
+   fallback;
+2. verify Review transition renders the persisted review (no blank page, no
+   READ READY regression);
+3. run the full journey with zero console error and zero unexpected 4xx;
+4. verify direct `/workspace/<id>` deep-link refresh and invalid-id not-found.
 
-End / Owner demo:
+End / acceptance:
 
-- Home → Decision → Analysis → Decision → Outcome → Review is reproducible;
-- refresh and direct deep link work;
-- Owner can verify the journey in a browser.
+```text
+Home → Decision → Analysis → Decision → Outcome → Review reproducible;
+deep-link refresh preserves state; invalid id shows Local not-found;
+0 console error; 0 unexpected 4xx.
+```
+
+Artifacts: browser trace/screenshot of the completed journey.
 
 ### M3 — A-15 i18n contract
 
-Start: M2 owner demo accepted.
+Start: M2 end conditions met.
 
-Execute: A-15a..h static, dynamic, fallback, namespace, parity, runtime capture,
-and unsupported-API failure.
+Technical approach:
 
-End: all A-15 checks have machine evidence; zero missing keys/params.
+- static scan over extracted DecisionWorkspace for literal and dynamic `t`
+  calls;
+- use the runtime `window.__NERAL_A_I18N__` diagnostics for missing keys and
+  params during the real journey;
+- use the read-only `translate` / `has` test surface for fallback and
+  namespace checks;
+- fail unsupported APIs explicitly.
+
+Execute:
+
+- A-15a literal keys resolve in all catalogs (DONE, retain evidence);
+- A-15b dynamic keys: `phase`, `element`, `evolutionChange`, `sectionKind`,
+  `evolutionValue`, `quotaExhausted` and any other dynamic enum values resolve;
+- A-15c every `{param}` message receives all params at every callsite; missing
+  params recorded, never thrown;
+- A-15d missing key returns full key path, `t.has` returns false without a
+  missing log;
+- A-15e namespace/global equivalence, no double prefix;
+- A-15f three-locale key and placeholder parity (DONE, retain evidence);
+- A-15g runtime journey reports 0 missing keys and 0 missing params;
+- A-15h `t.rich`, `useFormatter`, `useMessages` fail when invoked and are never
+  silently implemented.
+
+End / acceptance:
+
+```text
+A-15a..h machine evidence complete; 0 missing keys; 0 missing params.
+```
+
+Artifacts: `i18n-shim-report.json`, `i18n-runtime-capture.json`, static scan
+output, negative-API check output.
 
 ### M4 — Playwright and visual
 
-Start: M2 and M3 complete.
+Start: M2 and M3 end conditions met.
 
-Execute: A-13/A-14 at 390x844 and 1440x900; light/dark/system;
-en/zh-CN/zh-TW; refresh/history/offline; independent visual baseline and A-16.
+Technical approach:
 
-End: A-13/A-14 PASS; A-16 PASS or Owner-approved WAIVED.
+- Playwright (chromium from the existing toolchain) against the packaged
+  static surface served by the E Core;
+- independent visual baseline (Cloud fixed commit or archived approved
+  design baseline), never the Local screenshot as its own baseline.
+
+Execute:
+
+- A-13 full journey at 390x844 and 1440x900;
+- themes light / dark / system;
+- locales en / zh-CN / zh-TW;
+- refresh, back/forward, offline/degraded, invalid workspace;
+- zero console error, uncaught exception, missing translation, hydration
+  warning;
+- A-16 screenshots, pixel diff, and explanation of every difference.
+
+End / acceptance:
+
+```text
+A-13 PASS; A-14 PASS; A-16 PASS or Owner-approved WAIVED.
+```
+
+Artifacts: Playwright reports, traces, screenshots, visual diff report.
 
 ### M5 — Runtime and clean Mac
 
-Start: M4 complete.
+Start: M4 end conditions met.
 
-Execute: no Node/DB/Redis process; no 3000/5173/5432/6379 listeners;
-thin harness on the PR-5 clean arm64 Mac with machine/process/port/binary
-evidence.
+Technical approach:
 
-End: A-17/A-18 PASS and PR-5 evidence complete.
+- packaged runtime uses no Node/Next server and no DB/Redis;
+- thin unsigned harness runs on the PR-5 clean arm64 Mac with no
+  user-installed Node/Python;
+- capture machine, architecture, OS, PATH, file hashes, process tree, ports,
+  stdout/stderr, and a recording.
+
+Execute:
+
+- A-17 no Node process and no 3000/5173 listener;
+- A-18 no DB/Redis process and no 5432/6379 listener;
+- thin harness reaches at least `analysis_ready` on the clean Mac.
+
+End / acceptance:
+
+```text
+A-17 PASS; A-18 PASS; PR-5 evidence complete.
+```
+
+PR-5 is only needed here, not earlier.
 
 ### M6 — Evidence
 
 Start: M2-M5 complete and candidate frozen.
 
-Execute: final manifest/index; 24 REQUIRED checks; A-16; command logs;
-screenshots/traces; extraction manifest; candidate binding; no post-evidence
-commit.
+Technical approach:
 
-End: evidence validator PASS; candidate/evidence bound.
+- one fresh run id and manifest/index binding the final A candidate;
+- include commands, logs, hashes, screenshots, traces, extraction manifest;
+- validator computes verdict; no hand override.
+
+Execute:
+
+- 24 REQUIRED checks PASS;
+- A-16 PASS or Owner-approved WAIVED;
+- candidate SHA bound in manifest and index;
+- no commit follows evidence generation.
+
+End / acceptance:
+
+```text
+evidence validator PASS; candidate/evidence bound.
+```
 
 ### M7 — Result review
 
 Start: M6 complete.
 
-Execute: DeepSeek independent result review.
+Execute: DeepSeek independent result review; rerun build/type/unit/integration
+and at least the sampled checks (A-09/A-11, A-12, A-13, one A-15x, A-17/A-18);
+inspect extraction provenance and clean-Mac evidence.
 
-End: `LOCAL-P0-A RESULT REVIEW PASS` or FAIL with findings. This is not G-A.
+End / acceptance:
 
-## Repository split
+```text
+LOCAL-P0-A RESULT REVIEW PASS
+```
 
-A remains in `neral-local` until M7 because it shares the E Core/Vault/runtime
-seam. After A result review PASS and G-A engineering decision, create a separate
-Local product repository and migrate only the A candidate, extraction
-provenance, and evidence. The Cloud repository remains read-only.
+This is not G-A.
 
-## Stop conditions
+## 6. Detailed check inventory
 
-Stop and report, without expanding scope:
+Top-level unique checks: 25 = 24 REQUIRED + A-16.
 
-- a required product/security/data decision would change;
-- the candidate or evidence cannot be bound;
+| ID | Class | Acceptance |
+|---|---|---|
+| A-01 | REQUIRED | `npm ci` + Vite build exit 0; index/bootstrap/assets/manifest present |
+| A-02 | REQUIRED | 0 inline `<script>`; CSP-compatible dist |
+| A-03 | REQUIRED | `/` 200 HTML, no-store, hashed refs |
+| A-04 | REQUIRED | `/pcos` 200 HTML, no-store |
+| A-05 | REQUIRED | `/workspace/<id>` 200 and real thread after SPA load |
+| A-06 | REQUIRED | `/settings` 200 and Local settings content |
+| A-07 | REQUIRED | hashed JS/CSS 200, immutable, correct MIME |
+| A-08 | REQUIRED | missing asset 404, never index HTML |
+| A-09 | REQUIRED | unknown API JSON 404, never HTML |
+| A-10 | REQUIRED | exactly three SSE events; hostile Origin rejected |
+| A-11 | REQUIRED | unknown non-API GET → Local 404 with HTTP 404 |
+| A-12 | REQUIRED | raw/encoded/backslash/symlink traversal cannot read outside dist |
+| A-13 | REQUIRED | full journey, two viewports, no console/runtime errors |
+| A-14 | REQUIRED | Outcome survives deep-link refresh and shareable URL |
+| A-15a | REQUIRED | literal `t`/`t.has` keys resolve in all catalogs |
+| A-15b | REQUIRED | dynamic enum keys resolve |
+| A-15c | REQUIRED | placeholder callsites complete; missing params reported |
+| A-15d | REQUIRED | full-key fallback; `t.has=false`; no false missing log |
+| A-15e | REQUIRED | namespace/global equivalence; no double prefix |
+| A-15f | REQUIRED | three-locale key and placeholder parity |
+| A-15g | REQUIRED | runtime journey has 0 missing key/param |
+| A-15h | REQUIRED | unsupported API introduction fails validation |
+| A-16 | EXCEPTION_ELIGIBLE | screenshots have no functional defect; visual diff explained |
+| A-17 | REQUIRED | no Node process or 3000/5173 listener |
+| A-18 | REQUIRED | no DB/Redis process or 5432/6379 listener |
+
+A-15 is a derived aggregate and is not counted as a top-level check.
+
+## 7. Cross-cutting invariants
+
+- E candidate and evidence are immutable; A only extends the ASGI surface.
+- One foreground Core; no fork or bypass of E lifecycle/signals/lease.
+- Cloud repo is read-only; extraction uses `git show a710122:<path>`.
+- No production import of `poc/` or test modules. The POC fixture must live
+  behind a POC adapter before promotion.
+- No account, billing, quota, admin, feedback, analytics, Sentry, Supabase,
+  DB, Redis, Docker, worker, or service worker.
+- No real LLM/provider, credential, paid request, public remote, or release.
+
+## 8. Verification commands
+
+```text
+npm ci
+npm run build --workspace @neral/local-web
+make validate-structure
+make validate-schemas
+make test
+make lint-boundaries
+make scan-secrets
+make check
+node poc/phase0/A-web/i18n_scan.mjs
+```
+
+## 9. Stop conditions and escalation
+
+Stop, preserve evidence, and report (no scope expansion) if:
+
+- PR-5 is unavailable at M5;
+- a product/security/data boundary, Gate, threshold, license, or Cloud
+  ownership decision must change;
 - a REQUIRED check is FAIL/BLOCKED/NOT_RUN at candidate freeze;
-- clean-Mac proof is unavailable at M5;
-- a new commit would exceed the agreed milestone cadence.
+- evidence must be fabricated, overwritten, or relabeled;
+- the candidate/evidence cannot be bound.
 
-G-A, Phase 0, Owner product acceptance, and release are never implied by this
-plan.
+The 22/16 commit overrun must be ratified by the Owner before M6. G-A, Phase 0,
+Owner product acceptance, and release are never implied by this plan.
