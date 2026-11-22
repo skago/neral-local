@@ -248,7 +248,13 @@ class Core:
         return {"bootstrap": self._bootstrap_value, "port": self.port}
 
     def _open_page(self) -> None:
-        url = f"http://127.0.0.1:{self.port}/bootstrap"
+        instance_id = self.descriptor.instance_id if self.descriptor else ""
+        nonce = ""
+        if instance_id and hasattr(self, "_c_nonces"):
+            nonce = self._c_nonces.issue(instance_id, self.port)
+        url = f"http://{instance_id}.localhost:{self.port}/bootstrap"
+        if nonce:
+            url += f"#n={nonce}"
         result = self.opener.open(url, self._bootstrap_value or "")
         self._trace("browser.open", {"result": result})
 

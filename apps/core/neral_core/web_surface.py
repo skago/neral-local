@@ -16,6 +16,11 @@ from urllib.parse import unquote
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
+
+from apps.core.neral_core.security import (
+    BootstrapNonceStore, SessionStore, cookie_header, json_content_type,
+    sec_fetch_ok, valid_host, valid_origin,
+)
 from starlette.routing import Route
 
 
@@ -66,8 +71,46 @@ async def settings(_: Request) -> JSONResponse:
     })
 
 
-async def session(_: Request) -> JSONResponse:
-    return _json({"ok": True, "session": "local-synthetic", "csrf": "fixture"})
+async def session(request: Request) -> JSONResponse:
+    sid = request.cookies.get("neral_session")
+    sessions = request.app.state.sessions
+    if not sid:
+        return _error("session.required", "Session required", 401)
+    rec = sessions.get(sid)
+    if rec is None:
+        return _error("session.invalid", "Session invalid", 401)
+    return _json({"ok": True, "csrf": rec["csrf"]})
+
+
+async def bootstrap_exchange(request: Request) -> JSONResponse:
+    core = request.app.state.core
+    if core is None or getattr(core, "descriptor", None) is None:
+        return _error("bootstrap.unavailable", "Bootstrap unavailable", 503)
+    instance_id = core.descriptor.instance_id
+    port = core.port
+    if not json_content_type(request.headers.get("content-type")):
+        return _error("content_type.invalid", "Content-Type must be application/json", 415)
+    if not valid_host(request.headers.get("host"), instance_id, port):
+        return _error("host.invalid", "Host is not allowed", 421)
+    origin = request.headers.get("origin")
+    if origin is not None and not valid_origin(origin, instance_id, port):
+        return _error("origin.invalid", "Origin is not allowed", 403)
+    if not sec_fetch_ok(request.headers.get("sec-fetch-site")):
+        return _error("fetch_site.invalid", "Cross-site request rejected", 403)
+    nonces = request.app.state.nonces
+    if nonces.rate_limited(instance_id):
+        return _error("bootstrap.rate_limited", "Too many attempts", 429)
+    try:
+        body = await request.json()
+    except ValueError:
+        return _error("bootstrap.invalid", "Bootstrap request invalid", 401)
+    nonce = body.get("nonce") if isinstance(body, dict) else None
+    if not isinstance(nonce, str) or not nonces.consume(nonce, instance_id, port):
+        return _error("bootstrap.invalid", "Bootstrap request invalid", 401)
+    created = request.app.state.sessions.create()
+    response = _json({"ok": True, "csrf": created["csrf"]})
+    response.headers.append("set-cookie", cookie_header(created["session_id"]))
+    return response
 
 
 class NullFixture:
@@ -235,6 +278,7 @@ def create_app(core=None) -> Starlette:
         Route("/api/local/stream", stream),
         Route("/api/local/settings", settings),
         Route("/api/local/session", session),
+        Route("/api/local/bootstrap", bootstrap_exchange, methods=["POST"]),
         Route("/api/v1/threads", list_threads, methods=["GET"]),
         Route("/api/v1/threads", create_thread, methods=["POST"]),
         Route("/api/v1/threads/{thread_id}", get_thread),
@@ -279,4 +323,10 @@ def create_app(core=None) -> Starlette:
 
     app = Starlette(routes=routes)
     app.state.fixture = _load_fixture()
+    app.state.core = core
+    app.state.nonces = BootstrapNonceStore()
+    app.state.sessions = SessionStore()
+    if core is not None:
+        core._c_nonces = app.state.nonces
+        core._c_sessions = app.state.sessions
     return HeaderMiddleware(app)
