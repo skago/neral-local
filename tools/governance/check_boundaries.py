@@ -154,6 +154,7 @@ def main() -> int:
             "test: add LOCAL-P0-A evidence validator",
             "test: add LOCAL-P0-A evidence builder",
             "test: add LOCAL-P0-A visual comparator",
+            "test: add LOCAL-P0-A PR5 validator",
             "chore: update LOCAL-P0-A execution plan",
             "chore: add LOCAL-P0-A evidence runbook",
             "chore: add LOCAL-P0-A owner inputs",
