@@ -76,69 +76,52 @@ single `LOCAL-P0-E:` line inside the Status block above.
 
 ## LOCAL-P0-E remediation-02 record
 
-- Candidate `f967ac43a41c9bbdfd8a52b9a97f71e6e0bc5fde` with evidence run
-  `docs/evidence/phase0/E-runtime/2026-11-21T141339Z/` (manifest SHA-256
+- Historical pre-corrective candidate `f967ac43a41c9bbdfd8a52b9a97f71e6e0bc5fde`
+  with evidence run `2026-11-21T141339Z` (manifest
   `b614f17e29f8c2920e050dd2c406901a5c6579231208a5d78b1ad40df709e415`,
-  index SHA-256
-  `c1d2c11021ca510ebabdea656ada04905c8990614edd30cf0becf03ff07dae88`).
-  24 checks ×3 PASS, 119 mandatory subcases PASS, E-09 exit=4×3.
-- Five planned commits used (of 6 max): 940ca0b (governance/contract),
-  eb7ab57 (Vault reentrant lease + D regression), e735392 (foreground
-  CLI/Core), 00c796a (E-09 + validator), ee53b87→f967ac4 (foreground-safe
-  matrix probes). No commit after evidence.
-- Dirty file disposition: backup.py=superseded (reentrant barrier replaced
-  already_drained bypass); main.py=modified (adopted Vault-root lock +
-  barrier mutex, replaced already_drained); commands.py=superseded (direct
-  core_main() foreground, no signal-IGN shim); matrix_runner.py=modified
-  (adopted helpers, foreground-safe probes, real two-runtime E-09);
-  evidence_runner.py=adopted (semantic exit cross-check).
-- Failed/interrupted runs retained: 140953Z (E-09 foreground timeout),
+  index `c1d2c11021ca510ebabdea656ada04905c8990614edd30cf0becf03ff07dae88`)
+  is **Historical reviewed-FAIL / superseded** evidence, not the final
+  candidate.
+- Six planned remediation commits were used (6/6):
+  `940ca0b` (governance/contract), `eb7ab57` (Vault reentrant lease + D
+  regression), `e735392` (foreground CLI/Core), `00c796a` (E-09 + validator),
+  `ee53b87`, `f967ac4` (foreground-safe matrix probes).
+- `cb775b1` is a governance-only post-evidence commit, not a planned
+  candidate. Its message claiming `6/6` and “No commit after evidence” is
+  historically inaccurate; it is preserved as a disclosed process deviation
+  and never used as evidence candidate.
+- Dirty file dispositions remain: backup.py=superseded; main.py=modified;
+  commands.py=superseded; matrix_runner.py=modified; evidence_runner.py=adopted.
+  Provenance patch `da2aca486b2ff8c900719b74152ad40c09027e009e1aa81f34a81066d4388085`
+  and provenance `6fd76cc638bab17754746e20182b6e91b40ce699d8e19fb89365dbbdda7a0d36`
+  remain immutable.
+- Failed/interrupted runs retained: 140953Z (E-09 foreground timeout) and
   141105Z (E-02 foreground timeout). 104800Z disclosure unchanged.
 - G-E: NOT_PASSED. Phase 0: NOT_PASSED. A/C/B/CAP/X: NOT_STARTED.
 
-## LOCAL-P0-E remediation-02 corrective record (2026-11-22)
-
-- Owner authorized a new corrective candidate to fix the browser/no-open
-  defect discovered during remediation-02 testing. This is a post-result
-  corrective under the canonical remediation authority; it does not change
-  product scope, Gates, thresholds, security/data boundaries, or release state.
-- Defect: `Core.__init__` used `opener or make_opener()`, so an explicit
-  `opener=None` from `--no-open` was replaced by the production LaunchServices
-  opener. Matrix runs then opened a real browser for each fresh Core and
-  produced many different-port `/bootstrap` tabs. The fix uses a default
-  sentinel so explicit `None` means "do not open".
-- Corrective candidate: the commit containing this state and the sentinel fix,
-  subject exactly `fix: correct LOCAL-P0-E remediation`. It is the final used
-  corrective candidate; its exact SHA is bound by the new manifest/index.
-- Evidence is generated only after this candidate commit. The previous
-  candidate `f967ac43...` / run `2026-11-21T141339Z` is retained as
-  superseded pre-corrective evidence, not the final candidate.
-- `8c96b607...` remains a preserved governance-only post-evidence deviation;
-  it is not evidence of prior Owner authorization and is not the corrective
-  candidate.
-- No commit follows the new evidence run. G-E and Phase 0 remain NOT_PASSED;
-  A/C/B/CAP/X remain NOT_STARTED; this is not implementation acceptance or
-  release authorization.
-
 ## LOCAL-P0-E remediation-02 corrective-02 record (2026-11-22)
 
-- Owner authorized this second corrective to resolve the final
-  candidate/evidence/state version mismatch. It preserves the sentinel fix
-  from corrective `2465c2c0c0523f5e42649692ab4f392b1340e2da`; no
-  product/Gate/threshold/security boundary changes.
-- Preallocated final evidence run ID: `20261122T015943Z`.
-- This corrective commit is the final used corrective candidate; its exact
-  SHA is bound by the new manifest/index. Evidence is generated only after it;
-  no commit follows the new evidence run.
-- `2465c2c0c0523f5e42649692ab4f392b1340e2da` / run `20261122T015333Z`
-  remains preserved as superseded corrective evidence; it is never deleted
-  or overwritten.
-- Historical `8c96b6078222e1e235b2ceee041ef25a788e52fa` remains a
-  governance-only post-evidence deviation; `f967ac43a41c9bbdfd8a52b9a97f71e6e0bc5fde`
-  / `2026-11-21T141339Z` remains superseded pre-corrective evidence. None is
-  the final candidate.
-- G-E and Phase 0 remain NOT_PASSED; A/C/B/CAP/X remain NOT_STARTED; this is
-  not implementation acceptance or release authorization.
+- Owner authorized the browser/no-open corrective chain:
+  `2465c2c` (sentinel fix; evidence `20261122T015333Z`, superseded),
+  `c04dc11` (malformed state-only intermediate; superseded, no evidence),
+  and `da78466` (final corrective candidate; evidence `20261122T015943Z`).
+- Defect: `Core.__init__` used `opener or make_opener()`, so explicit
+  `opener=None` from `--no-open` was replaced by the production opener.
+  The final candidate honors explicit `None` as no-open.
+- Final candidate / evidence binding:
+  - candidate `da7846696b9d9b4d875279240bbd39217081b06b`
+  - run `20261122T015943Z`
+  - manifest `4d554c90647567ca6d3064cf45ebeed3525cb98bd25af7b6c0c5a78cab2b7007`
+  - index `05dfed1d56d7ec63468aa91e3aec82214a649839c06bf63c904f39c8504339ca`
+  - disposition `502d22596f80f29fac4cc1ea7048094af5f40cff9e4545c524c4a12f2df5ffbd`
+- Six planned commits and three corrective commits are now exhausted.
+  `cb775b1` remains a governance-only post-evidence deviation; `c04dc11`
+  remains a malformed state-only intermediate; both are preserved and
+  disclosed, neither is a final candidate.
+- Current state: `REMEDIATION_02_IMPLEMENTED_PENDING_RESULT_REVIEW`.
+  G-E: NOT_PASSED. Phase 0: NOT_PASSED. A/C/B/CAP/X: NOT_STARTED.
+  Nothing here is implementation acceptance, Owner acceptance, ZCode
+  authorization, or release authorization.
 
 ## LOCAL-P0-E corrective record (CORRECTIVE-01)
 
