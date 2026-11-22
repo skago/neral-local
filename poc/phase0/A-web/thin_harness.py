@@ -43,8 +43,8 @@ def start(base: Path) -> dict:
         ],
         cwd=str(ROOT),
         env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stdout=open(base / "core.stdout.log", "wb"),
+        stderr=open(base / "core.stderr.log", "wb"),
     )
     descriptor = runtime / "instance.json"
     for _ in range(600):
