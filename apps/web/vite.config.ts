@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 
 export default defineConfig({
   plugins: [react()],
+  resolve: { alias: { "@web-ui/branding": resolve(__dirname, "src/shims/branding.ts") } },
   base: "/",
   build: {
     outDir: "dist",

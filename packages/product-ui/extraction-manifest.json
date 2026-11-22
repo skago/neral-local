@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "entries": [
+    {
+      "source_repository": "web-saas-template",
+      "source_commit": "a710122a2ca8e75c4d1f22e8e9176b7f182785cd",
+      "source_path": "src/products/personal_capability_os/web/i18n/messages/en.ts",
+      "source_sha256": "ddec12e2009132de6040fbaa85f22074d97f5ae902d7a5172185575ba031cd6b",
+      "target_path": "packages/product-ui/src/i18n/messages/en.ts",
+      "target_sha256": "ddec12e2009132de6040fbaa85f22074d97f5ae902d7a5172185575ba031cd6b",
+      "change_kind": "verbatim",
+      "verdict": "SHARE",
+      "license": "see Cloud source",
+      "reason": "UI catalog copied byte-for-byte; branding import resolved by a local adapter."
+    },
+    {
+      "source_repository": "web-saas-template",
+      "source_commit": "a710122a2ca8e75c4d1f22e8e9176b7f182785cd",
+      "source_path": "src/products/personal_capability_os/web/i18n/messages/zh-CN.ts",
+      "source_sha256": "73c59377622af403a19b4fe8d69a258530dc5d2fedbd9dae2dcd21f75dfec90f",
+      "target_path": "packages/product-ui/src/i18n/messages/zh-CN.ts",
+      "target_sha256": "73c59377622af403a19b4fe8d69a258530dc5d2fedbd9dae2dcd21f75dfec90f",
+      "change_kind": "verbatim",
+      "verdict": "SHARE",
+      "license": "see Cloud source",
+      "reason": "UI catalog copied byte-for-byte; branding import resolved by a local adapter."
+    },
+    {
+      "source_repository": "web-saas-template",
+      "source_commit": "a710122a2ca8e75c4d1f22e8e9176b7f182785cd",
+      "source_path": "src/products/personal_capability_os/web/i18n/messages/zh-TW.ts",
+      "source_sha256": "251b9685feaed790a4b437692330d6395eafdbee7a2fd5f077329181493b27d0",
+      "target_path": "packages/product-ui/src/i18n/messages/zh-TW.ts",
+      "target_sha256": "251b9685feaed790a4b437692330d6395eafdbee7a2fd5f077329181493b27d0",
+      "change_kind": "verbatim",
+      "verdict": "SHARE",
+      "license": "see Cloud source",
+      "reason": "UI catalog copied byte-for-byte; branding import resolved by a local adapter."
+    }
+  ]
+}
