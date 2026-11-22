@@ -67,9 +67,9 @@ single `LOCAL-P0-E:` line inside the Status block above.
   `da2aca486b2ff8c900719b74152ad40c09027e009e1aa81f34a81066d4388085`;
   provenance SHA-256:
   `6fd76cc638bab17754746e20182b6e91b40ce699d8e19fb89365dbbdda7a0d36`.
-- Owner approved `OD-P0-E-REMEDIATION-02`: six planned remediation commits and,
-  after the first result review, three bounded mechanical corrective commits.
-  ZCode remains blocked until DeepSeek accepts the new Codex contract.
+- Owner approved `OD-P0-E-REMEDIATION-02`: six planned remediation commits and
+  three bounded mechanical corrective commits. The contract was accepted and
+  implemented; current state is pending DeepSeek result review, not blocked.
 - This is one authoritative current E state. G-E and Phase 0 remain NOT_PASSED;
   A/C/B/CAP/X remain NOT_STARTED. Nothing here is implementation acceptance or
   release authorization.
