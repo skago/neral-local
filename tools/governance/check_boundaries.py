@@ -151,6 +151,7 @@ def main() -> int:
             "test: add LOCAL-P0-A route and i18n matrix",
             "test: add LOCAL-P0-A E2E and visual evidence",
             "test: add LOCAL-P0-A clean Mac harness",
+            "test: add LOCAL-P0-A evidence validator",
             "test: finalize LOCAL-P0-A evidence candidate",
         }
         for subject in history:
