@@ -173,6 +173,8 @@ def main() -> int:
             "test: add LOCAL-P0-C browser hostile suite",
             "test: add LOCAL-P0-C cross-port matrix",
             "test: add LOCAL-P0-C restart matrix",
+            "test: add LOCAL-P0-C leak scan",
+            "test: finalize LOCAL-P0-C evidence candidate",
             "chore: record LOCAL-P0-A G-A gate",
         }
         for subject in history:
