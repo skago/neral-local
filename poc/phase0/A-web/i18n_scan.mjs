@@ -1,0 +1,50 @@
+#!/usr/bin/env node
+// LOCAL-P0-A static i18n scanner (POC-only; not a runtime import).
+import { build } from "esbuild";
+import { readFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
+import { resolve } from "node:path";
+
+const root = resolve(import.meta.dirname, "../../..");
+const msgDir = resolve(root, "packages/product-ui/src/product-web/i18n/messages");
+const source = await readFile(resolve(root, "packages/product-ui/src/product-web/components/workspace/DecisionWorkspace.tsx"), "utf8");
+
+async function loadCatalog(file, exportName) {
+  const out = `data:text/javascript;base64,${Buffer.from(await bundle(file)).toString("base64")}`;
+  return (await import(out))[exportName];
+}
+async function bundle(file) {
+  const result = await build({
+    entryPoints: [file], bundle: true, write: false, format: "esm", platform: "node",
+    alias: { "@web-ui/branding": resolve(root, "apps/web/src/shims/branding.ts") },
+  });
+  return result.outputFiles[0].text;
+}
+function flatten(value, prefix = "", out = new Map()) {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    for (const [k, v] of Object.entries(value)) flatten(v, prefix ? `${prefix}.${k}` : k, out);
+  } else if (typeof value === "string") out.set(prefix, value);
+  return out;
+}
+const catalogs = {
+  en: flatten(await loadCatalog(resolve(msgDir, "en.ts"), "en")),
+  "zh-CN": flatten(await loadCatalog(resolve(msgDir, "zh-CN.ts"), "zhCN")),
+  "zh-TW": flatten(await loadCatalog(resolve(msgDir, "zh-TW.ts"), "zhTW")),
+};
+const literal = [...source.matchAll(/\bt(?:\.has)?\("([^"]+)"/g)].map((m) => m[1]);
+const missing = [];
+for (const key of new Set(literal)) {
+  // The component uses useTranslations("workspace") in the main surfaces.
+  const full = key.includes(".") && catalogs.en.has(key) ? key : `workspace.${key}`;
+  if (!catalogs.en.has(full)) missing.push({ key, full });
+}
+const keyParity = [...catalogs.en.keys()].filter((k) => !catalogs["zh-CN"].has(k) || !catalogs["zh-TW"].has(k));
+const placeholders = /t\([^)]*\)/g;
+console.log(JSON.stringify({
+  source: "components/workspace/DecisionWorkspace.tsx",
+  literal_calls: literal.length,
+  unique_literal_keys: new Set(literal).size,
+  missing_literal_keys: missing,
+  catalog_key_parity_missing: keyParity,
+  catalogs: Object.fromEntries(Object.entries(catalogs).map(([k, v]) => [k, v.size])),
+}, null, 2));
