@@ -171,6 +171,7 @@ def main() -> int:
             "feat: add LOCAL-P0-C request guards",
             "feat: add LOCAL-P0-C headers and host guards",
             "test: add LOCAL-P0-C browser hostile suite",
+            "test: add LOCAL-P0-C cross-port matrix",
             "chore: record LOCAL-P0-A G-A gate",
         }
         for subject in history:
