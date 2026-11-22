@@ -153,10 +153,10 @@ class Core:
         # 5) uvicorn serves the minimal ASGI app on 127.0.0.1 inside THIS
         # Core PID (CORRECTIVE-01 §7.1): no raw AF_INET listener outside
         # uvicorn; Core owns signals and coordinates uvicorn shutdown.
-        from apps.core.neral_core.http_surface import AsgiLifecycleApp
+        from apps.core.neral_core.web_surface import create_app as create_web_app
 
         self._uvicorn_server = None
-        app = AsgiLifecycleApp(self)
+        app = create_web_app(self)
         config = uvicorn.Config(
             app, host="127.0.0.1", port=self.test_port, log_level="warning",
             # Core owns SIGINT/SIGTERM: uvicorn must not install handlers

@@ -1,0 +1,217 @@
+"""A production-shaped same-origin web surface.
+
+The static bundle and API routes are served by the one E Core uvicorn process.
+The scripted data behind the API is POC-only; the transport/route/static
+surface is the production-shaped seam exercised by A.
+"""
+from __future__ import annotations
+
+import json
+import mimetypes
+from pathlib import Path
+from urllib.parse import unquote
+
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
+from starlette.routing import Route
+
+from apps.core.neral_core import a_fixture
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+WEB_DIST = REPO_ROOT / "apps" / "web" / "dist"
+
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": (
+        "default-src 'self'; script-src 'self'; style-src 'self'; "
+        "img-src 'self' data:; connect-src 'self'; base-uri 'none'; "
+        "frame-ancestors 'none'; object-src 'none'"
+    ),
+}
+
+
+def _with_headers(response: Response, cache: str = "no-store") -> Response:
+    for key, value in SECURITY_HEADERS.items():
+        response.headers.setdefault(key, value)
+    response.headers["Cache-Control"] = cache
+    return response
+
+
+def _json(data: object, status_code: int = 200) -> JSONResponse:
+    return _with_headers(JSONResponse(data, status_code=status_code))
+
+
+def _error(code: str, message: str, status_code: int = 400) -> JSONResponse:
+    return _json({"ok": False, "error": {"code": code, "message": message, "retryable": False}}, status_code)
+
+
+def _thread_response(thread: dict | None, status_code: int = 200) -> JSONResponse:
+    if thread is None:
+        return _error("thread.not_found", "Decision not found", 404)
+    return _json({"ok": True, "thread": thread}, status_code)
+
+
+async def health(_: Request) -> JSONResponse:
+    return _json({"ok": True, "runtime": "local", "surface": "a-static"})
+
+
+async def settings(_: Request) -> JSONResponse:
+    return _json({
+        "vault": "local",
+        "provider": "not-configured",
+        "status": "local-synthetic",
+    })
+
+
+async def session(_: Request) -> JSONResponse:
+    return _json({"ok": True, "session": "local-synthetic", "csrf": "fixture"})
+
+
+async def list_threads(_: Request) -> JSONResponse:
+    return _json({"ok": True, "threads": a_fixture.list_threads()})
+
+
+async def create_thread(request: Request) -> JSONResponse:
+    try:
+        body = await request.json()
+    except ValueError:
+        return _error("request.invalid_json", "Request body must be JSON", 400)
+    title = str(body.get("title") or "").strip()
+    problem = str(body.get("problem") or "").strip()
+    if not title or not problem:
+        return _error("request.invalid", "title and problem are required", 422)
+    thread = a_fixture.create(title, problem)
+    return _json({"ok": True, "thread": thread}, 201)
+
+
+async def get_thread(request: Request) -> JSONResponse:
+    return _thread_response(a_fixture.get(request.path_params["thread_id"]))
+
+
+async def transition(request: Request) -> JSONResponse:
+    try:
+        body = await request.json() if await request.body() else {}
+    except ValueError:
+        body = {}
+    thread = a_fixture.transition(request.path_params["thread_id"], request.path_params["action"], body)
+    return _thread_response(thread, 200 if thread else 404)
+
+
+async def api_not_found(_: Request) -> JSONResponse:
+    return _error("api.not_found", "Local API route not found", 404)
+
+
+async def stream(request: Request) -> Response:
+    origin = request.headers.get("origin")
+    if origin:
+        # Exact loopback origins only. A is not the C Gate, but hostile origins
+        # must not receive Local stream data.
+        allowed = {
+            f"http://127.0.0.1:{request.url.port}",
+            f"http://localhost:{request.url.port}",
+        }
+        if origin not in allowed:
+            return _error("origin.rejected", "Origin is not allowed", 403)
+    events = [
+        {"event": "analysis_started", "sequence": 1},
+        {"event": "analysis_delta", "sequence": 2},
+        {"event": "analysis_ready", "sequence": 3},
+    ]
+
+    async def generate():
+        for event in events:
+            yield f"data: {json.dumps(event, separators=(',', ':'))}\n\n"
+
+    response = StreamingResponse(generate(), media_type="text/event-stream")
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Accel-Buffering"] = "no"
+    for key, value in SECURITY_HEADERS.items():
+        response.headers.setdefault(key, value)
+    return response
+
+
+def _asset_response(path: str) -> Response:
+    # Reject traversal before resolving; encoded slash/backslash is unsafe.
+    lowered = path.lower()
+    if not path or ".." in path or "\\" in path or "%2f" in lowered or "%5c" in lowered:
+        return _error("asset.not_found", "Asset not found", 404)
+    decoded = unquote(path)
+    if decoded.startswith("/") or ".." in decoded.split("/") or "\\" in decoded:
+        return _error("asset.not_found", "Asset not found", 404)
+    root = (WEB_DIST / "assets").resolve()
+    candidate = (root / decoded).resolve()
+    if root != candidate and root not in candidate.parents:
+        return _error("asset.not_found", "Asset not found", 404)
+    if candidate.is_symlink() or not candidate.is_file():
+        return _error("asset.not_found", "Asset not found", 404)
+    media_type = mimetypes.guess_type(str(candidate))[0] or "application/octet-stream"
+    return _with_headers(FileResponse(candidate, media_type=media_type), "public, max-age=31536000, immutable")
+
+
+async def asset(request: Request) -> Response:
+    return _asset_response(request.path_params["path"])
+
+
+def _file_or_404(path: Path, media_type: str = "text/html") -> Response:
+    if not path.is_file():
+        return HTMLResponse("<h1>Not built</h1>", status_code=500)
+    return _with_headers(FileResponse(path, media_type=media_type))
+
+
+async def spa_index(_: Request) -> Response:
+    return _file_or_404(WEB_DIST / "index.html")
+
+
+async def bootstrap_page(_: Request) -> Response:
+    return _file_or_404(WEB_DIST / "bootstrap.html")
+
+
+async def page_404(_: Request) -> Response:
+    return _with_headers(HTMLResponse(
+        "<!doctype html><title>404</title><h1>Page not found</h1>",
+        status_code=404,
+    ))
+
+
+def create_app(core=None) -> Starlette:
+    routes = [
+        Route("/healthz", health),
+        Route("/api/local/health", health),
+        Route("/api/local/stream", stream),
+        Route("/api/local/settings", settings),
+        Route("/api/local/session", session),
+        Route("/api/v1/threads", list_threads, methods=["GET"]),
+        Route("/api/v1/threads", create_thread, methods=["POST"]),
+        Route("/api/v1/threads/{thread_id}", get_thread),
+        Route("/api/v1/threads/{thread_id}/{action}", transition, methods=["POST"]),
+        Route("/api/{path:path}", api_not_found),
+        Route("/assets/{path:path}", asset),
+        Route("/bootstrap", bootstrap_page),
+        Route("/", spa_index),
+        Route("/pcos", spa_index),
+        Route("/workspace/{thread_id}", spa_index),
+        Route("/settings", spa_index),
+        Route("/{path:path}", page_404),
+    ]
+
+    class HeaderMiddleware:
+        def __init__(self, app):
+            self.app = app
+
+        async def __call__(self, scope, receive, send):
+            if scope["type"] != "http":
+                await self.app(scope, receive, send)
+                return
+            async def send_with_headers(message):
+                if message["type"] == "http.response.start":
+                    headers = message.setdefault("headers", [])
+                    existing = {k.lower() for k, _ in headers}
+                    for key, value in SECURITY_HEADERS.items():
+                        if key.lower().encode() not in existing:
+                            headers.append((key.lower().encode(), value.encode()))
+                await send(message)
+            await self.app(scope, receive, send_with_headers)
+
+    return HeaderMiddleware(Starlette(routes=routes))
