@@ -39,12 +39,34 @@ for (const key of new Set(literal)) {
   if (!catalogs.en.has(full)) missing.push({ key, full });
 }
 const keyParity = [...catalogs.en.keys()].filter((k) => !catalogs["zh-CN"].has(k) || !catalogs["zh-TW"].has(k));
-const placeholders = /t\([^)]*\)/g;
+const dynamicPrefixes = [...source.matchAll(/t\(`workspace\.([^`$]*)\$\{/g)].map((m) => `workspace.${m[1]}`);
+const dynamic = [...new Set(dynamicPrefixes)].map((prefix) => {
+  const count = dynamicPrefixes.filter((x) => x === prefix).length;
+  return { prefix, callsites: count, catalogKeys: [...catalogs.en.keys()].filter((k) => k.startsWith(prefix)).length };
+});
+const paramCalls = [...source.matchAll(/\bt\(\"([^\"]+)\"\s*,\s*\{([^}]*)\}/g)].map((m) => {
+  const key = m[1];
+  const full = key.includes(".") && catalogs.en.has(key) ? key : `workspace.${key}`;
+  const message = catalogs.en.get(full) || "";
+  const placeholders = [...message.matchAll(/\{([A-Za-z0-9_]+)\}/g)].map((x) => x[1]);
+  const provided = [...m[2].matchAll(/\b([A-Za-z0-9_]+)\b/g)].map((x) => x[1]);
+  const missingParams = placeholders.filter((x) => !provided.includes(x));
+  return { key, full, placeholders, provided, missingParams };
+}).filter((x) => x.placeholders.length || x.missingParams.length);
+const unsupported = {
+  tRich: /\bt\.rich\b/.test(source),
+  useFormatter: /\buseFormatter\b/.test(source),
+  useMessages: /\buseMessages\b/.test(source),
+};
+
 console.log(JSON.stringify({
   source: "components/workspace/DecisionWorkspace.tsx",
   literal_calls: literal.length,
   unique_literal_keys: new Set(literal).size,
   missing_literal_keys: missing,
   catalog_key_parity_missing: keyParity,
+  dynamic_prefixes: dynamic,
+  parameter_calls: paramCalls,
+  unsupported_apis_present: unsupported,
   catalogs: Object.fromEntries(Object.entries(catalogs).map(([k, v]) => [k, v.size])),
 }, null, 2));
