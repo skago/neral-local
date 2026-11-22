@@ -5,6 +5,7 @@ description = "Neral Local governance bootstrap and schemas"
 requires-python = ">=3.12,<3.13"
 dependencies = [
   "uvicorn==0.32.1",
+  "starlette==0.41.3",
 ]
 
 [dependency-groups]

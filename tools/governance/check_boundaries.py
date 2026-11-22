@@ -62,12 +62,12 @@ def main() -> int:
 
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     deps = pyproject.get("project", {}).get("dependencies", [])
-    # LOCAL-P0-E §5.1: uvicorn is the sole authorized runtime dependency and
-    # MUST be an exact pin. Everything else remains forbidden.
-    allowed_exact = {d for d in deps if d.startswith("uvicorn==")}
+    # LOCAL-P0-E §5.1 authorizes uvicorn; LOCAL-P0-A §8 authorizes Starlette
+    # for the same-origin static/API surface. Both MUST be exact pins.
+    allowed_exact = {d for d in deps if d.startswith("uvicorn==") or d.startswith("starlette==")}
     unexpected = [d for d in deps if d not in allowed_exact]
-    if unexpected or len(allowed_exact) > 1:
-        errors.append(f"product runtime dependencies must be exactly one pinned uvicorn, got {deps}")
+    if unexpected or len(allowed_exact) != 2:
+        errors.append(f"product runtime dependencies must be exactly pinned uvicorn+starlette, got {deps}")
     for dep in deps:
         name = dep.split("=")[0].split("<")[0].split(">")[0].strip().lower()
         if name in BANNED_DEPENDENCIES:
@@ -89,6 +89,12 @@ def main() -> int:
             if app.name in {"core", "cli"}:
                 # LOCAL-P0-E production-shaped packages
                 allowed |= {"neral_core", "neral_cli", "__init__.py"}
+            if app.name == "web":
+                # LOCAL-P0-A production-shaped Vite app
+                allowed |= {
+                    "index.html", "bootstrap.html", "package.json", "tsconfig.json",
+                    "vite.config.ts", "src", "dist", "node_modules",
+                }
             extra = [n for n in visible if n not in allowed]
             if extra:
                 errors.append(f"apps/{app.name} contains unexpected entries {extra}")
