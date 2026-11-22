@@ -99,7 +99,12 @@ def transition(thread_id: str, action: str, payload: dict[str, Any] | None = Non
             thread["outcome"] = {"summary": str(summary), "fact": str(summary), "review_eligible": True}
         elif action in {"review", "outcome/review"} and phase == "decided":
             thread["phase"] = "decided"
-            thread["review"] = {"summary": "Review recorded locally. The next experiment can build on this outcome."}
+            review = {"summary": "Review recorded locally. The next experiment can build on this outcome."}
+            thread["review"] = review
+            if thread.get("outcome") is not None:
+                thread["outcome"]["review"] = review
+                thread["outcome"]["review_available"] = True
+                thread["outcome"]["review_eligible"] = True
         else:
             return None
         thread["updated_at"] = _now()
