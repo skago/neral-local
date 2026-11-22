@@ -43,6 +43,9 @@ def _summary(thread: dict[str, Any]) -> dict[str, Any]:
     view["consumer_status"] = thread["phase"]
     view["title"] = thread["title"]
     view["title_preview"] = thread.get("title_preview") or ""
+    if thread.get("decision"):
+        view["final_decision"] = thread["decision"].get("final_decision") or thread["decision"].get("choice")
+        view["decision_note"] = thread["decision"].get("note")
     return view
 
 
