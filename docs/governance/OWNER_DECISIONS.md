@@ -20,6 +20,7 @@
 | OD-P0-E-REMEDIATION-02 | Preserve the failed E corrective history and authorize a bounded second remediation (see below) | APPROVED |
 | OD-P0-B-LOCAL-01 | Local self-use scope for LOCAL-P0-B: defer signing (PR-1), clean-Mac (PR-5), CI (PR-3), and formula style/audit (B-25); run BYOK (PR-2) with the Owner's existing key | APPROVED |
 | OD-P0-CAP-01 | Accept Apple M4 Pro / 48GB / APFS as the G-CAP reference-machine proxy (CAP-A2 was M1/16GB) | APPROVED |
+| OD-P1-LOCAL-01 | Proceed to LOCAL-P1-MVP under the local self-use line; G-B deferrals → LOCAL-RC-01 (Phase 0 stays NOT_PASSED as a disclosed deviation) | APPROVED |
 
 `LOCAL-GOV-00` is approved by Owner on 2026-11-20 according to the governance
 document status. This file records decisions only; it contains no credentials or
@@ -213,3 +214,21 @@ Owner approved these exact clauses:
    hardware at RC-01.
 3. This is a Phase 0 measurement-scope decision only — not G-X PASS, not
    Phase 0 PASS, not Owner product acceptance, and not release authorization.
+
+## OD-P1-LOCAL-01 — local self-use line into Phase 1 (2026-11-23)
+
+Owner approved these exact clauses:
+
+1. Proceed to `LOCAL-P1-MVP` (Phase 1) under the local self-use line without
+   waiting for G-B. G-B's four deferred groups (signing PR-1, clean-Mac PR-5,
+   CI PR-3, formula style B-25) remain deferred to `LOCAL-RC-01`
+   (release-hardware re-verification).
+2. Phase 0 stays `NOT_PASSED` (G-B outstanding). Proceeding to Phase 1 is a
+   disclosed process deviation from the Phase 0 §9.3 gate rule (Phase 0 PASS
+   before writing the Phase 1 plan), authorized by the Owner for the local
+   self-use scope only; it sets no precedent.
+3. Phase 1 scope is OD-5 (Home / Decision / Outcome / Settings). The EXCLUDE
+   list (History full surface, Feedback tickets, Pattern/Meaning Phase 2)
+   stays out of MVP.
+4. This is not Phase 0 PASS, not G-B PASS, not Owner product acceptance, and
+   not release authorization.

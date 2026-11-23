@@ -31,7 +31,7 @@ G-B: NOT_PASSED — MILESTONE GATE PENDING (OD-P0-B-LOCAL-01 deferrals outstandi
 LOCAL-P0-CAP: IMPLEMENTED — G-CAP GATE PASS (M4 Pro proxy, OD-P0-CAP-01)
 G-CAP: GATE_PASS — DEEPSEEK ENGINEERING GATE (M4 Pro proxy per OD-P0-CAP-01)
 G-X: GATE_PASS — DEEPSEEK INDEPENDENT REVIEW (hard boundaries + promotion manifests)
-LOCAL-P1-MVP: NOT_STARTED
+LOCAL-P1-MVP: IMPLEMENTING (local self-use line, OD-P1-LOCAL-01)
 LOCAL-RC-01: NOT_STARTED
 OD-1/2/4/5/6: APPROVED
 OD-3: DEFERRED_TO_P0_B — authorized under the OD-P0-B-LOCAL-01 budget cap
@@ -298,6 +298,19 @@ read-only structure validator searches for these legacy substrings on
 - G-X is an engineering Gate only. Phase 0 remains NOT_PASSED (G-B deferrals
   outstanding: OD-P0-B-LOCAL-01). This is not Phase 0 PASS, not Owner product
   acceptance, and not release authorization.
+
+## LOCAL-P1-MVP start record (2026-11-23)
+
+- Owner decision `OD-P1-LOCAL-01`: proceed to Phase 1 under the local self-use
+  line; G-B's four deferred groups remain for `LOCAL-RC-01`; Phase 0 stays
+  NOT_PASSED as a disclosed deviation.
+- Sharding plan: `docs/roadmap/NERAL_LOCAL_P1_MVP_SHARDING_PLAN.md` — slices
+  S1 contract/state, S2 real provider pipeline (BYOK), S3 real Home +
+  Decision workspace, S4 Settings + Outcome/history, S5 milestone gate.
+- Phase 1 scope is OD-5 (Home/Decision/Outcome/Settings); the 21 deferred
+  Cloud-surface files stay out of the production path.
+- MVP Gate: NOT_PASSED. Phase 0: NOT_PASSED. This record is not Owner product
+  acceptance and not release authorization.
 
 ## LOCAL-P0-CAP implementation record (2026-11-23)
 

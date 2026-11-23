@@ -209,6 +209,7 @@ def main() -> int:
             "chore: record G-X promotion review",
             "fix: correct LOCAL-P0-CAP promotion manifests",
             "chore: record G-X engineering gate",
+            "chore: add LOCAL-P1-MVP sharding plan",
         }
         for subject in history:
             if subject and subject not in allowed:
