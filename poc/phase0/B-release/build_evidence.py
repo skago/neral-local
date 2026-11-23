@@ -228,6 +228,34 @@ def main() -> int:
 
     step("byok_ollama", byok_ollama)
 
+    # ---- B-35..B-38: fault suite through the production adapter ----
+    def fault_suite() -> dict:
+        result = subprocess.run(
+            [sys.executable, "-m", "pytest",
+             "tests/runtime/test_b_provider.py",
+             "-v", "-q"], cwd=REPO, capture_output=True, text=True,
+            env={**os.environ, "PYTHONPATH": str(REPO)})
+        mapping = {
+            "B-35": ["test_rate_limited_mapped_and_not_silently_retried"],
+            "B-36": ["test_timeout_mapped", "test_connection_reset_mapped"],
+            "B-37": ["test_partial_stream_rejected_not_completed",
+                     "test_malformed_json_rejected_no_fallback"],
+            "B-38": ["test_cancel_mid_stream_no_result",
+                     "test_b38b_adapter_parity_all_faults_instrumented",
+                     "test_ok_stream_collects_frames"],
+        }
+        per = {}
+        for line in result.stdout.splitlines():
+            for cid, names in mapping.items():
+                for name in names:
+                    if name in line:
+                        per.setdefault(cid, []).append("PASSED" in line)
+        return {"ok": result.returncode == 0,
+                "all_passed": {cid: all(v) for cid, v in per.items() if v},
+                "pytest_tail": result.stdout.strip().splitlines()[-1:]}
+
+    step("fault_suite", fault_suite)
+
     # ---- assemble checks ----
     L = steps
     checks: dict[str, dict] = {}
@@ -340,6 +368,15 @@ def main() -> int:
     checks["B-31"] = gate_block("B-31", "PR-2")
     checks["B-32"] = gate_block("B-32", "PR-2")
     checks["B-34"] = gate_block("B-34", "PR-2+OD-3")
+
+    faults = receipt.get("fault_suite", {})
+    faults_ok = faults.get("ok", False)
+    for cid in ("B-35", "B-36", "B-37", "B-38"):
+        cid_ok = faults_ok and faults.get("all_passed", {}).get(cid, False)
+        checks[cid] = {"id": cid,
+                       "status": "PASS" if cid_ok else "FAIL",
+                       "observed": f"fault suite through production adapter: "
+                                   f"{json.dumps(faults.get('all_passed', {}))[:160]}"}
 
     b33a_ok = receipt.get("b33a", {}).get("ok", False)
     checks["B-33"] = {"id": "B-33", "status": "BLOCKED",
