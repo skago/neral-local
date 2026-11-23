@@ -188,6 +188,7 @@ def main() -> int:
             "chore: fix LOCAL-P0-B state validator",
             "chore: record LOCAL-P0-C and B gates",
             "fix: correct LOCAL-P0-B packaging PoC",
+            "chore: record LOCAL-P0-B local self-use directive",
         }
         for subject in history:
             if subject and subject not in allowed:

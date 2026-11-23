@@ -81,6 +81,26 @@ single `LOCAL-P0-E:` line inside the Status block above.
 - G-C: NOT_PASSED. G-B: NOT_PASSED. Phase 0: NOT_PASSED. This is not Owner
   product acceptance, not a Gate PASS, and not a release authorization.
 
+## LOCAL-P0-B local self-use directive (2026-11-23)
+
+- Owner directive `OD-P0-B-LOCAL-01` (OWNER_DECISIONS.md): continue
+  LOCAL-P0-B on `poc/b-packaging` (no re-branch or re-split). For the local
+  self-use version, the following are DEFERRED to the later milestone node
+  (not blocking the local self-use B, never fabricated as PASS):
+  - signing / notarization / Gatekeeper — PR-1 (B-05/B-06/B-07);
+  - clean-Mac protocol — PR-5 (B-02, B-11, B-23, and the §7 clean-Mac run);
+  - CI runner legs — PR-3 (the CI leg of B-01);
+  - formula style/audit — B-25 (`brew audit --strict`/`style`/`test`).
+- BYOK (PR-2) is authorized to run now with the Owner's existing key:
+  B-16 and B-29..B-34 (including B-33b and the budget-capped success
+  B-30/B-34) against the Owner's OpenAI-compatible endpoint. This authorizes
+  the OD-3 billed success call within the stated budget cap. The key enters
+  through the macOS Keychain (`com.neral.local`) only, never argv/env/files/
+  logs; the zero-leak contract (B-27/B-33) is unchanged.
+- G-B remains NOT_PASSED (milestone Gate). This directive is not G-B PASS,
+  not Phase 0 PASS, not Owner product acceptance, and not release
+  authorization.
+
 ## LOCAL-P0-C implementation record and Owner review-deferral directive (2026-11-23)
 
 - Owner directive (2026-11-23): DeepSeek/Codex reviews are deferred until

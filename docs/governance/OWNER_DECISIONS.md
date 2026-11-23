@@ -18,6 +18,7 @@
 | OD-BOOT-GIT-03 | Governance seal commit contract for LOCAL-BOOT-01-R2 (see below) | APPROVED |
 | OD-P0-E-INIT-01 | Defer the complete production `neral init` contract from P0-E to P0-B after P0-C (see below) | APPROVED |
 | OD-P0-E-REMEDIATION-02 | Preserve the failed E corrective history and authorize a bounded second remediation (see below) | APPROVED |
+| OD-P0-B-LOCAL-01 | Local self-use scope for LOCAL-P0-B: defer signing (PR-1), clean-Mac (PR-5), CI (PR-3), and formula style/audit (B-25); run BYOK (PR-2) with the Owner's existing key | APPROVED |
 
 `LOCAL-GOV-00` is approved by Owner on 2026-11-20 according to the governance
 document status. This file records decisions only; it contains no credentials or
@@ -173,3 +174,26 @@ LOCAL-BOOT-01-R2-GOV-SEAL:
 - The R2 evidence is not modified and not regenerated.
 - This approval is not LOCAL-BOOT-01 Gate PASS, Owner acceptance,
   Phase 0 PASS, or a public release authorization.
+
+## OD-P0-B-LOCAL-01 — local self-use scope for LOCAL-P0-B (2026-11-23)
+
+Owner approved these exact clauses:
+
+1. The repository is already on `poc/b-packaging`; no re-branch or re-split.
+2. For the local self-use version of LOCAL-P0-B, the following are DEFERRED
+   (moved to the later milestone node; not blocking the local self-use B, and
+   never fabricated as PASS):
+   - signing / notarization / Gatekeeper — PR-1 (B-05/B-06/B-07);
+   - clean-Mac protocol — PR-5 (B-02, B-11, B-23, and the §7 clean-Mac run);
+   - CI runner legs — PR-3 (the CI leg of B-01);
+   - formula style/audit — B-25 (`brew audit --strict`/`style`/`test`).
+3. BYOK (PR-2) runs now with the Owner's existing key: B-16 and B-29..B-34
+   (including B-33b and the budget-capped success B-30/B-34) are exercised
+   against the Owner's OpenAI-compatible endpoint. This directive authorizes
+   the OD-3 billed success call within the stated budget cap.
+4. The key enters through the macOS Keychain (service `com.neral.local`) only,
+   never argv/env/files/logs; the zero-leak contract (B-27/B-33) is unchanged.
+
+This decision re-scopes LOCAL-P0-B for the Owner's local self-use only. It is
+not G-B PASS, not Phase 0 PASS, not Owner product acceptance, and not release
+authorization. G-B and the deferred items remain for the later milestone node.
