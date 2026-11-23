@@ -1,7 +1,8 @@
-"""Neral Local CLI (E scope §3.3): start/status/doctor/backup/export/logs/
-reset-session. init/stop/open/--daemon/restore/upgrade are unauthorized
-negatives (exit 2). start exits 3 on an uninitialized Vault and 4 on Vault
-conflict; protocol mismatch exits 8.
+"""Neral Local CLI (E scope §3.3; B adds production init per
+OD-P0-E-INIT-01): start/init/status/doctor/backup/export/logs/reset-session.
+stop/open/--daemon/restore/upgrade remain unauthorized negatives (exit 2).
+start exits 3 on an uninitialized Vault and 4 on Vault conflict; protocol
+mismatch exits 8.
 """
 from __future__ import annotations
 
@@ -28,8 +29,12 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "start":
             child.add_argument("--daemon", action="store_true",
                                help=argparse.SUPPRESS)
-    for name in ("init", "stop", "open", "restore", "upgrade"):
+    for name in ("stop", "open", "restore", "upgrade"):
         sub.add_parser(name)
+    init = sub.add_parser("init")
+    init.add_argument("--runtime-root", default=None)
+    init.add_argument("--dir", default=None,
+                      help="parent directory for the Vault (default ~/Documents; OD-5)")
     return parser
 
 

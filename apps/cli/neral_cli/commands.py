@@ -46,6 +46,8 @@ def dispatch(command: str, args) -> int:
     sock = rid.control_socket_path(root)
     if command == "start":
         return _start(args, root, sock)
+    if command == "init":
+        return _init(args, root)
     if command in ("status", "doctor", "reset-session"):
         if not _core_running(root):
             print(json.dumps({"ok": False, "error": "runtime.not_running"}))
@@ -126,14 +128,88 @@ def _no_open_requested() -> bool:
     return os.environ.get("NERAL_NO_OPEN") == "1"
 
 
+def _init(args, root: Path) -> int:
+    """LOCAL-P0-B §B-09: production init per OD-P0-E-INIT-01/OD-5.
+
+    Creates `<dir>/Neral` (default `~/Documents`), sets 0700/0600
+    permissions, and probes Keychain availability — without starting a Core
+    or storing any credential. Fail-closed ordering: Core-running refusal,
+    then idempotency check, then Keychain probe, then Vault creation; a
+    Keychain failure aborts before any Vault write.
+    """
+    from apps.core.neral_core import keychain as kc
+
+    parent = Path(getattr(args, "dir", None) or Path.home() / "Documents")
+    vault_root = parent / "Neral"
+    receipt = {"ok": False, "vault_root": _redact_home(vault_root)}
+
+    if _core_running(root):
+        receipt["error"] = "init.core_running"
+        print(json.dumps(receipt))
+        return rc.EXIT_VAULT_CONFLICT
+
+    if (vault_root / "vault.json").is_file():
+        existing = _vault_id(vault_root)
+        if existing is None:
+            receipt["error"] = "init.vault_corrupt"
+            print(json.dumps(receipt))
+            return rc.EXIT_RUNTIME_ERROR
+        receipt.update({"ok": True, "already_initialized": True,
+                        "vault_id": existing})
+        print(json.dumps(receipt))
+        return rc.EXIT_OK
+
+    probe = kc.probe_keychain(f"pending-{os.getpid()}")
+    if not probe.get("keychain_available"):
+        receipt["error"] = "init.keychain_unavailable"
+        receipt["detail"] = probe
+        print(json.dumps(receipt))
+        return rc.EXIT_RUNTIME_ERROR
+
+    from storage.filesystem.neral_vault.vault import Vault
+
+    try:
+        vault = Vault.create(parent)
+    except OSError as exc:
+        receipt["error"] = "init.vault_create_failed"
+        receipt["detail"] = str(exc)
+        print(json.dumps(receipt))
+        return rc.EXIT_RUNTIME_ERROR
+
+    _apply_vault_permissions(vault_root)
+    receipt.update({"ok": True, "already_initialized": False,
+                    "vault_id": vault.identity["vault_id"], **probe})
+    print(json.dumps(receipt))
+    return rc.EXIT_OK
+
+
+def _apply_vault_permissions(vault_root: Path) -> None:
+    """B-14: Vault tree 0700; secrets 0600."""
+    vault_root.chmod(0o700)
+    for child in vault_root.iterdir():
+        if child.is_dir():
+            child.chmod(0o700)
+    identity = vault_root / "vault.json"
+    if identity.is_file():
+        identity.chmod(0o600)
+
+
+def _redact_home(path: Path) -> str:
+    """Collapse the home prefix to `~` for receipts (C-40 leak discipline)."""
+    home = str(Path.home())
+    text = str(path)
+    return "~" + text[len(home):] if text.startswith(home) else text
+
+
 def _last_instance_id(root: Path) -> str | None:
     descriptor = rid.read_descriptor(root)
     return descriptor.instance_id if descriptor else None
 
 
 def _default_vault() -> Path:
+    # OD-5: default Vault suggestion is ~/Documents/Neral
     override = os.environ.get("NERAL_VAULT_ROOT")
-    return Path(override) if override else Path.home() / "Neral"
+    return Path(override) if override else Path.home() / "Documents" / "Neral"
 
 
 def _vault_id(vault_root: Path) -> str | None:

@@ -81,9 +81,10 @@ ALLOWED_TRANSITIONS = {
     ("DRAINING", "ABSENT"),
 }
 
-# CLI exit codes (packet §3.3 / E-05 / E-09)
+# CLI exit codes (packet §3.3 / E-05 / E-09; B implements init per
+# OD-P0-E-INIT-01)
 EXIT_OK = 0
-EXIT_UNAUTHORIZED_COMMAND = 2   # init/stop/open/--daemon/restore/upgrade in E
+EXIT_UNAUTHORIZED_COMMAND = 2   # stop/open/--daemon/restore/upgrade (init is B)
 EXIT_VAULT_UNINITIALIZED = 3    # start without a Vault
 EXIT_VAULT_CONFLICT = 4         # different/invalid Vault owner, lease occupied
 EXIT_PROTOCOL_MISMATCH = 8      # descriptor protocol mismatch
@@ -110,6 +111,6 @@ ERROR_CODES = (
     "runtime.invalid_descriptor",
 )
 
-UNAUTHORIZED_COMMANDS = ("init", "stop", "open", "restore", "upgrade")
-AUTHORIZED_COMMANDS = ("start", "status", "doctor", "backup", "export",
-                       "logs", "reset-session")
+UNAUTHORIZED_COMMANDS = ("stop", "open", "restore", "upgrade")
+AUTHORIZED_COMMANDS = ("start", "init", "status", "doctor", "backup",
+                       "export", "logs", "reset-session")
