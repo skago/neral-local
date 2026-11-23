@@ -193,12 +193,27 @@ class DecisionPipeline:
 
     def decide(self, decision_id: str, decision: str,
                rationale: str = "") -> dict:
-        if self._find(decision_id, "outcome.recorded") is not None:
+        if self._find(decision_id, "decision.recorded") is not None:
             return self.thread_state(decision_id)
         with self._lock:
             append_decision_event(
+                self._vault(), decision_id, "decision.recorded",
+                {"choice": decision, "rationale": rationale},
+                idempotency_key=f"{decision_id}-decision")
+        return self.thread_state(decision_id)
+
+    def outcome(self, decision_id: str, summary: str) -> dict:
+        if self._find(decision_id, "outcome.recorded") is not None:
+            return self.thread_state(decision_id)
+        if self._find(decision_id, "decision.recorded") is None:
+            raise PipelineError(
+                "decision.outcome_prerequisites_missing",
+                "outcome requires a recorded decision",
+                status=409)
+        with self._lock:
+            append_decision_event(
                 self._vault(), decision_id, "outcome.recorded",
-                {"decision": decision, "rationale": rationale},
+                {"summary": summary},
                 idempotency_key=f"{decision_id}-outcome")
         return self.thread_state(decision_id)
 
@@ -206,15 +221,16 @@ class DecisionPipeline:
                cancel_check: CANCEL_CHECK | None = None) -> dict:
         title, problem = self._problem_text(decision_id)
         analysis = self._find(decision_id, "analysis.ready")
+        decision = self._find(decision_id, "decision.recorded")
         outcome = self._find(decision_id, "outcome.recorded")
-        if analysis is None or outcome is None:
+        if analysis is None or decision is None or outcome is None:
             raise PipelineError(
                 "decision.review_prerequisites_missing",
-                "review requires a persisted analysis and outcome",
+                "review requires persisted analysis, decision and outcome",
                 status=409)
         prompt = REVIEW_TEMPLATE.format(
             title=title, problem=problem,
-            decision=outcome["payload"].get("decision", ""),
+            decision=decision["payload"].get("choice", ""),
             analysis=analysis["payload"].get("content", ""))
         return self._provider_step(
             decision_id, prompt, "outcome.review", f"{decision_id}-review",
@@ -262,27 +278,51 @@ class DecisionPipeline:
     # ---- reads -----------------------------------------------------------
 
     def thread_state(self, decision_id: str) -> dict:
+        """Reconciled S3 shape: UI `phase` + structured fields, plus the
+        S2 `lifecycle_stage` and the raw `events` list.
+
+        phase: draft → analysis_ready → decided → outcome_recorded →
+        review_ready (the P1 real flow; there is no `submitted` step —
+        create records the problem directly).
+        """
         events = self._read_events(decision_id)
         if not events:
             raise PipelineError("decision.not_found",
                                 f"unknown decision {decision_id}", status=404)
-        state: dict[str, Any] = {"thread_id": decision_id, "events": []}
+        state: dict[str, Any] = {"thread_id": decision_id, "events": [],
+                                 "phase": "draft", "lifecycle_stage": "draft",
+                                 "analysis": None, "decision": None,
+                                 "outcome": None, "review": None}
         for event in events:
             state["events"].append({"type": event["type"],
                                     "sequence": event["sequence"]})
             if event["type"] == "problem.recorded":
                 state["title"] = event["payload"].get("title", "")
                 state["problem"] = event["payload"].get("problem", "")
-                state["lifecycle_stage"] = "draft"
             elif event["type"] == "analysis.ready":
-                state["analysis"] = event["payload"].get("content", "")
-                state["analysis_usage"] = event["payload"].get("usage", {})
+                state["analysis"] = {
+                    "summary": event["payload"].get("content", ""),
+                    "usage": event["payload"].get("usage", {}),
+                    "prompt_sha256": event["payload"].get("prompt_sha256", ""),
+                }
+                state["phase"] = "analysis_ready"
                 state["lifecycle_stage"] = "analyzed"
-            elif event["type"] == "outcome.recorded":
-                state["decision"] = event["payload"].get("decision", "")
+            elif event["type"] == "decision.recorded":
+                state["decision"] = {"choice": event["payload"].get("choice",
+                                                                    ""),
+                                     "rationale":
+                                         event["payload"].get("rationale", "")}
+                state["phase"] = "decided"
                 state["lifecycle_stage"] = "decided"
+            elif event["type"] == "outcome.recorded":
+                state["outcome"] = {"summary": event["payload"].get("summary",
+                                                                    "")}
+                state["phase"] = "outcome_recorded"
+                state["lifecycle_stage"] = "outcome_recorded"
             elif event["type"] == "outcome.review":
-                state["review"] = event["payload"].get("content", "")
+                state["review"] = {"summary": event["payload"].get("content",
+                                                                   "")}
+                state["phase"] = "review_ready"
                 state["lifecycle_stage"] = "reviewed"
         return state
 
@@ -317,7 +357,7 @@ class DecisionPipeline:
                     if event["type"] == "outcome.review":
                         stage = "reviewed"
             rows.append({"thread_id": decision_dir.name, "title": title,
-                         "lifecycle_stage": stage,
+                         "phase": stage, "lifecycle_stage": stage,
                          "event_count": m.get("event_count", 0),
                          "updated_at": c.get("updated_at", "")})
         return rows

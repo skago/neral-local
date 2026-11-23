@@ -213,6 +213,7 @@ def main() -> int:
             "chore: record LOCAL-P1-MVP preflight",
             "feat: add LOCAL-P1-MVP provider pipeline",
             "chore: record LOCAL-P1-MVP S2 review",
+            "feat: add LOCAL-P1-MVP real workspace",
         }
         for subject in history:
             if subject and subject not in allowed:

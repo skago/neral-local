@@ -253,7 +253,7 @@ async def _run_pipeline_action(request: Request, action: str,
         if action == "analyze":
             state = await asyncio.to_thread(pipeline.analyze, thread_id)
         elif action == "decide":
-            decision = str(body.get("decision") or "").strip()
+            decision = str(body.get("decision") or body.get("choice") or "").strip()
             if not decision:
                 return _error("request.invalid",
                               "decision is required for the decide step", 422)
@@ -263,14 +263,13 @@ async def _run_pipeline_action(request: Request, action: str,
         elif action in ("review", "outcome/review"):
             state = await asyncio.to_thread(pipeline.review, thread_id)
         elif action == "outcome":
-            # outcome records the user decision (decide alias)
-            decision = str(body.get("decision") or "").strip()
-            if not decision:
+            # the recorded outcome (what happened after the decision)
+            summary = str(body.get("summary") or body.get("outcome") or "").strip()
+            if not summary:
                 return _error("request.invalid",
-                              "decision is required for the outcome step", 422)
-            state = await asyncio.to_thread(pipeline.decide, thread_id,
-                                            decision,
-                                            str(body.get("rationale") or ""))
+                              "summary is required for the outcome step", 422)
+            state = await asyncio.to_thread(pipeline.outcome, thread_id,
+                                            summary)
         else:
             return _error("action.unsupported",
                           f"action {action!r} is not part of the local "

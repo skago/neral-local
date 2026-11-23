@@ -62,9 +62,10 @@ def test_create_analyze_persists_real_analysis_zero_leak(tmp_path):
     pipeline, calls = make_pipeline(tmp_path)
     did = pipeline.create_problem("Standup time", PROBLEM)
     state = pipeline.analyze(did)
+    assert state["phase"] == "analysis_ready"
     assert state["lifecycle_stage"] == "analyzed"
-    assert state["analysis"] == "fake analysis: stay at 10am"
-    assert state["analysis_usage"] == {"total_tokens": 42}
+    assert state["analysis"]["summary"] == "fake analysis: stay at 10am"
+    assert state["analysis"]["usage"] == {"total_tokens": 42}
     # exactly ONE billed provider call for the analyze action
     assert calls["count"] == 1
     # zero-leak: neither the fake key nor the prompt template appears in
@@ -125,12 +126,21 @@ def test_unconfigured_provider_typed_error(tmp_path):
     assert excinfo.value.status == 503
 
 
-def test_decide_persists_without_provider(tmp_path):
+def test_decide_outcome_persist_without_provider(tmp_path):
+    # S3 flow: decide (choice) and outcome (summary) are separate steps,
+    # both provider-free; outcome requires the recorded decision
     pipeline, calls = make_pipeline(tmp_path)
     did = pipeline.create_problem("Standup", PROBLEM)
+    with pytest.raises(PipelineError) as excinfo:
+        pipeline.outcome(did, "standup stayed at 10am")
+    assert excinfo.value.code == "decision.outcome_prerequisites_missing"
     state = pipeline.decide(did, "keep 10am", "team vote")
-    assert state["lifecycle_stage"] == "decided"
-    assert calls["count"] == 0  # no provider involvement in decide
+    assert state["phase"] == "decided"
+    assert state["decision"]["choice"] == "keep 10am"
+    state = pipeline.outcome(did, "standup stayed at 10am")
+    assert state["phase"] == "outcome_recorded"
+    assert state["outcome"]["summary"] == "standup stayed at 10am"
+    assert calls["count"] == 0  # no provider involvement in decide/outcome
 
 
 def test_review_provider_backed_prerequisites(tmp_path):
@@ -141,8 +151,13 @@ def test_review_provider_backed_prerequisites(tmp_path):
     assert excinfo.value.code == "decision.review_prerequisites_missing"
     pipeline.analyze(did)
     pipeline.decide(did, "keep 10am")
+    with pytest.raises(PipelineError) as excinfo:
+        pipeline.review(did)  # still missing the outcome step
+    assert excinfo.value.code == "decision.review_prerequisites_missing"
+    pipeline.outcome(did, "standup stayed at 10am")
     state = pipeline.review(did)
-    assert state["lifecycle_stage"] == "reviewed"
+    assert state["phase"] == "review_ready"
+    assert state["review"]["summary"]
     assert calls["count"] == 2  # one analyze + one review, each capped at 1
 
 
@@ -221,10 +236,15 @@ def test_web_surface_production_path_end_to_end(tmp_path, monkeypatch):
                                            "usage": {}})
     r = client.post(f"/api/v1/decision-threads/{thread_id}/decide",
                     json={"decision": "keep 10am"}, headers=headers)
-    assert r.status_code == 200 and r.json()["lifecycle_stage"] == "decided"
+    assert r.status_code == 200 and r.json()["phase"] == "decided"
+    r = client.post(f"/api/v1/decision-threads/{thread_id}/outcome",
+                    json={"summary": "kept the 10am standup"}, headers=headers)
+    assert r.status_code == 200 and r.json()["phase"] == "outcome_recorded"
     r = client.post(f"/api/v1/decision-threads/{thread_id}/review",
                     headers=headers)
-    assert r.status_code == 200 and r.json()["lifecycle_stage"] == "reviewed"
+    assert r.status_code == 200
+    body = r.json()
+    assert body["phase"] == "review_ready" and body["review"]["summary"]
 
     # zero-leak through the whole HTTP path
     blob = vault_bytes(tmp_path)

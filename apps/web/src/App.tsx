@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { localApi, type ThreadSummary, type ThreadView } from "./local-api";
 import "./styles.css";
-import { RealHome, RealWorkspace } from "./real-smoke";
 
 type Route =
   | { kind: "home" }
@@ -165,8 +164,7 @@ function Workspace({ id }: { id: string }) {
         {thread.problem ? <p>{thread.problem}</p> : null}
         {error ? <ErrorNote message={error} /> : null}
         <div className="actions">
-          {phase === "draft" ? <button className="primary" disabled={busy} onClick={() => void action(() => localApi.submit(id))}>Submit for analysis</button> : null}
-          {phase === "submitted" ? <button className="primary" disabled={busy} onClick={() => void action(() => localApi.analyze(id))}>Run scripted analysis</button> : null}
+          {phase === "draft" ? <button className="primary" disabled={busy} onClick={() => void action(() => localApi.analyze(id))}>{busy ? "Analyzing…" : "Run analysis"}</button> : null}
           {phase === "analysis_ready" ? (
             <div className="decision-form">
               <label>Your decision<input value={choice} onChange={(e) => setChoice(e.target.value)} placeholder="What will you do?" /></label>
@@ -179,7 +177,7 @@ function Workspace({ id }: { id: string }) {
               <button className="primary" disabled={busy || !outcome.trim()} onClick={() => void action(() => localApi.outcome(id, outcome.trim()))}>Record Outcome</button>
             </div>
           ) : null}
-          {phase === "outcome_recorded" ? <button className="primary" disabled={busy} onClick={() => void action(() => localApi.review(id))}>Run scripted review</button> : null}
+          {phase === "outcome_recorded" ? <button className="primary" disabled={busy} onClick={() => void action(() => localApi.review(id))}>{busy ? "Reviewing…" : "Run review"}</button> : null}
           {phase === "review_ready" ? <p className="success">Review ready. Your Decision is complete.</p> : null}
         </div>
         {thread.analysis ? <section className="result"><h2>Judgment</h2><p>{thread.analysis.summary || thread.analysis.recommendation}</p></section> : null}
@@ -220,8 +218,12 @@ export default function App() {
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
-  if (route.kind === "home" || route.kind === "pcos") return <RealHome />;
-  if (route.kind === "workspace") return <RealWorkspace threadId={route.id} />;
+  // S3 production path: the LOCAL Home/Workspace over the local API,
+  // driven by the S2 provider-backed pipeline. The demo-mode surfaces
+  // (product-ui via PcosDemoProvider) stay POC/fixture-only and are not
+  // reachable from the production dispatch.
+  if (route.kind === "home" || route.kind === "pcos") return <Home />;
+  if (route.kind === "workspace") return <Workspace id={route.id} />;
   if (route.kind === "settings") return <Settings />;
   return <NotFound />;
 }

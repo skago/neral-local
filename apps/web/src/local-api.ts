@@ -9,8 +9,9 @@ export type ThreadSummary = {
 
 export type ThreadView = ThreadSummary & {
   problem?: string;
-  analysis?: { recommendation?: string; summary?: string } | null;
-  decision?: { choice?: string } | null;
+  events?: { type: string; sequence: number }[];
+  analysis?: { recommendation?: string; summary?: string; usage?: Record<string, number | string> } | null;
+  decision?: { choice?: string; rationale?: string } | null;
   outcome?: { summary?: string; review_eligible?: boolean } | null;
   review?: { summary?: string } | null;
 };
@@ -40,29 +41,87 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
+// Mutations require the bootstrap session + CSRF (C contract). The session
+// arrives through the /bootstrap#n=<nonce> exchange; the CSRF token is read
+// from /api/local/session once and attached to every mutation.
+let csrfToken: string | null = null;
+
+async function csrf(): Promise<string> {
+  if (csrfToken) return csrfToken;
+  const data = await request<{ csrf: string }>("/api/local/session");
+  csrfToken = data.csrf;
+  return csrfToken;
+}
+
+function toThreadView(raw: Record<string, unknown>): ThreadView {
+  // S2/S3 pipeline thread_state is flat; wrap into the UI ThreadView shape.
+  const phase = typeof raw.phase === "string" ? raw.phase : "draft";
+  return {
+    thread_id: String(raw.thread_id),
+    title: typeof raw.title === "string" ? raw.title : "",
+    phase,
+    updated_at: typeof raw.updated_at === "string" ? raw.updated_at : "",
+    problem: typeof raw.problem === "string" ? raw.problem : undefined,
+    events: Array.isArray(raw.events) ? (raw.events as ThreadView["events"]) : undefined,
+    analysis: (raw.analysis as ThreadView["analysis"]) ?? null,
+    decision: (raw.decision as ThreadView["decision"]) ?? null,
+    outcome: (raw.outcome as ThreadView["outcome"]) ?? null,
+    review: (raw.review as ThreadView["review"]) ?? null,
+  };
+}
+
+async function mutate(path: string, body?: unknown): Promise<Record<string, unknown>> {
+  const token = await csrf();
+  return request<Record<string, unknown>>(path, {
+    method: "POST",
+    body: body === undefined ? "{}" : JSON.stringify(body),
+    headers: { "X-Neral-CSRF": token },
+  });
+}
+
+async function mutateThread(path: string, body?: unknown): Promise<{ thread: ThreadView }> {
+  // workflow actions return the flat pipeline thread_state; wrap for the UI
+  const data = await mutate(path, body);
+  return { thread: toThreadView(data) };
+}
+
 export const localApi = {
-  listThreads: () => request<{ threads: ThreadSummary[] }>("/api/v1/threads"),
-  createThread: (title: string, problem: string) =>
-    request<{ thread: ThreadView }>("/api/v1/threads", {
-      method: "POST",
-      body: JSON.stringify({ title, problem }),
-    }),
-  getThread: (id: string) => request<{ thread: ThreadView }>(`/api/v1/threads/${encodeURIComponent(id)}`),
-  submit: (id: string) =>
-    request<{ thread: ThreadView }>(`/api/v1/threads/${encodeURIComponent(id)}/submit`, { method: "POST" }),
-  analyze: (id: string) =>
-    request<{ thread: ThreadView }>(`/api/v1/threads/${encodeURIComponent(id)}/analysis`, { method: "POST" }),
+  listThreads: async (): Promise<{ threads: ThreadSummary[] }> => {
+    const data = await request<{ threads: Record<string, unknown>[] }>("/api/v1/threads");
+    return {
+      threads: data.threads.map((row) => ({
+        thread_id: String(row.thread_id),
+        title: typeof row.title === "string" ? row.title : "",
+        phase: typeof row.phase === "string" ? row.phase : "draft",
+        updated_at: typeof row.updated_at === "string" ? row.updated_at : "",
+      })),
+    };
+  },
+  createThread: async (title: string, problem: string): Promise<{ thread: ThreadView }> => {
+    // S2 production create returns {thread_id, lifecycle_stage:"draft"};
+    // wrap into the UI shape.
+    const data = await mutate("/api/v1/threads", { title, problem });
+    return {
+      thread: {
+        thread_id: String(data.thread_id),
+        title,
+        phase: "draft",
+        updated_at: "",
+      },
+    };
+  },
+  getThread: async (id: string): Promise<{ thread: ThreadView }> => {
+    const data = await request<Record<string, unknown>>(`/api/v1/threads/${encodeURIComponent(id)}`);
+    return { thread: toThreadView(data) };
+  },
+  // Real provider-backed flow (S2/S3): create → analyze → decide →
+  // outcome → review. There is no client `submit` step: create records
+  // the problem directly and analyze runs the real provider call.
+  analyze: (id: string) => mutateThread(`/api/v1/threads/${encodeURIComponent(id)}/analyze`),
   decide: (id: string, choice: string) =>
-    request<{ thread: ThreadView }>(`/api/v1/threads/${encodeURIComponent(id)}/decision`, {
-      method: "POST",
-      body: JSON.stringify({ choice }),
-    }),
+    mutateThread(`/api/v1/threads/${encodeURIComponent(id)}/decide`, { decision: choice }),
   outcome: (id: string, summary: string) =>
-    request<{ thread: ThreadView }>(`/api/v1/threads/${encodeURIComponent(id)}/outcome`, {
-      method: "POST",
-      body: JSON.stringify({ summary }),
-    }),
-  review: (id: string) =>
-    request<{ thread: ThreadView }>(`/api/v1/threads/${encodeURIComponent(id)}/review`, { method: "POST" }),
+    mutateThread(`/api/v1/threads/${encodeURIComponent(id)}/outcome`, { summary }),
+  review: (id: string) => mutateThread(`/api/v1/threads/${encodeURIComponent(id)}/review`),
   settings: () => request<{ vault: string; provider: string; status: string }>("/api/local/settings"),
 };
