@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import platform
 import subprocess
 import sys
@@ -19,7 +20,8 @@ from importlib import metadata
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP_VERSION = "0.1.0-poc-b"
+# NERAL_APP_VERSION lets the lifecycle harness build v1/v2 upgrade pairs.
+APP_VERSION = os.environ.get("NERAL_APP_VERSION", "0.1.0-poc-b")
 REQUIRED_MODULES = ("apps", "storage", "packages", "uvicorn", "starlette")
 
 
@@ -46,6 +48,11 @@ def assert_arm64() -> None:
 
 
 def build(onedir_out: Path) -> None:
+    # Frozen --version source: bundled next to _MEIPASS root by the spec.
+    workpath = REPO / "build" / "pyinstaller"
+    workpath.mkdir(parents=True, exist_ok=True)
+    (workpath / "neral_version.txt").write_text(APP_VERSION + "\n",
+                                                encoding="utf-8")
     result = subprocess.run(
         [sys.executable, "-m", "PyInstaller", str(REPO / "packaging/neral.spec"),
          "--noconfirm", "--distpath", str(onedir_out),

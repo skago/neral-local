@@ -21,6 +21,8 @@ from apps.cli.neral_cli.control_client import ControlError, request
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="neral")
+    parser.add_argument("--version", action="store_true",
+                        help="print the application version and exit")
     sub = parser.add_subparsers(dest="command")
     for name in ("start", "status", "doctor", "backup", "export", "logs", "reset-session"):
         child = sub.add_parser(name)
@@ -41,6 +43,20 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args, extra = parser.parse_known_args(argv)
+    if getattr(args, "version", False):
+        # read-only; used by the Homebrew formula test (B-25). Frozen
+        # builds carry the version they were built with; source runs use
+        # the contracts constant.
+        import sys
+        from pathlib import Path as _P
+
+        if getattr(sys, "frozen", False):
+            marker = _P(getattr(sys, "_MEIPASS", "")) / "neral_version.txt"
+            if marker.is_file():
+                print(marker.read_text(encoding="utf-8").strip())
+                return rc.EXIT_OK
+        print(rc.APP_VERSION)
+        return rc.EXIT_OK
     if getattr(args, "daemon", False) or "--daemon" in (argv or []):
         print(json.dumps({"ok": False, "error": "runtime.unauthorized_command",
                           "command": "--daemon"}))

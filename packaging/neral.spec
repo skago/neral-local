@@ -5,7 +5,8 @@ a = Analysis(
     ["neral_entry.py"],
     pathex=[".."],
     binaries=[],
-    datas=[("../apps/web/dist", "web")],
+    datas=[("../apps/web/dist", "web"),
+           ("../build/pyinstaller/neral_version.txt", ".")],
     hiddenimports=[
         "apps.cli.neral_cli.main",
         "apps.cli.neral_cli.commands",

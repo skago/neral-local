@@ -83,6 +83,7 @@ ALLOWED_TRANSITIONS = {
 
 # CLI exit codes (packet §3.3 / E-05 / E-09; B implements init per
 # OD-P0-E-INIT-01)
+APP_VERSION = "0.1.0-poc-b"
 EXIT_OK = 0
 EXIT_UNAUTHORIZED_COMMAND = 2   # stop/open/--daemon/restore/upgrade (init is B)
 EXIT_VAULT_UNINITIALIZED = 3    # start without a Vault

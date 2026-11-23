@@ -142,3 +142,10 @@ def test_keychain_roundtrip_and_delete():
     with pytest.raises(kc.KeychainError) as excinfo:
         kc.get_key(account)
     assert excinfo.value.code == "keychain.item_not_found"
+
+
+def test_version_flag_prints_contract_version(capsys):
+    from packages.contracts import runtime_contracts as rc
+
+    assert cli_main(["--version"]) == rc.EXIT_OK
+    assert capsys.readouterr().out.strip() == rc.APP_VERSION
