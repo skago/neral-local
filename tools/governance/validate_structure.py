@@ -110,7 +110,7 @@ def main() -> int:
             errors.append(f"unexpected branch: {branch}")
         program_state = (ROOT / "docs/governance/PROGRAM_STATE.md").read_text(encoding="utf-8")
         if branch == "poc/b-packaging":
-            if "LOCAL-P0-B: IMPLEMENTING" not in program_state:
+            if "LOCAL-P0-B: IMPLEMENTED" not in program_state:
                 errors.append("PROGRAM_STATE lacks an authorized LOCAL-P0-B state on poc/b-packaging")
             if "OD-P0-E-INIT-01" not in program_state:
                 errors.append("PROGRAM_STATE lacks the canonical OD-P0-E-INIT-01 record")
