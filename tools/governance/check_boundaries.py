@@ -196,6 +196,10 @@ def main() -> int:
             "chore: seal LOCAL-P0-B local self-use status",
             "chore: add LOCAL-P0-CAP task packet",
             "chore: start LOCAL-P0-CAP capacity PoC",
+            # LOCAL-P0-CAP §9.2 planned subjects (exact-string only)
+            "feat: add LOCAL-P0-CAP dataset and validator",
+            "feat: add LOCAL-P0-CAP measurement harness",
+            "test: finalize LOCAL-P0-CAP evidence candidate",
         }
         for subject in history:
             if subject and subject not in allowed:
