@@ -252,7 +252,7 @@ docs/evidence/phase0/B-packaging/<run-id>/
   blocked-disclosures.json      # PR/OD-gated checks with reasons
 ```
 
-- Fail-closed validator `poc/phase0/B-packaging/evidence_runner.py` enforces:
+- Fail-closed validator `poc/phase0/B-release/evidence_runner.py` enforces:
   exact B-01..B-38 inventory; PASS only with real observed evidence; PR-gated
   checks must be `BLOCKED` (never PASS/simulated) with machine-checkable
   reasons; B-33 aggregate derivation rule; artifact hash/size match;
