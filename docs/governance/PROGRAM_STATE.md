@@ -327,6 +327,32 @@ read-only structure validator searches for these legacy substrings on
   @web-analytics aliases in the 21 deferred Cloud-surface files) — none in S3
   files; typecheck-not-green is a disclosed quality-gate gap, deferred (fix
   with the Cloud-surface rewrite/drop before Phase 1 completes).
+- S4 review (DeepSeek): PASS — `doctor()` (vault integrity + provider
+  key_present boolean only + B-14 permissions, zero-leak payload) + real
+  settings endpoint + outcome_summary in list rows + S3 stage-mapping fix;
+  check_boundaries walker now skips gitignored docs/evidence/ (correct —
+  product-tree boundary unchanged; 16min→0.25s). Commit `c773016`.
+
+## LOCAL-P1-MVP milestone gate record (S5, 2026-11-23)
+
+- DeepSeek (independent reviewer) records **MVP Gate: GATE_PASS** (local
+  self-use line, OD-P1-LOCAL-01). S2/S3/S4 slice reviews all PASS;
+  Home/Decision/Outcome/Settings work end-to-end over the local API with the
+  real provider-backed analysis (zero-leak, no DB/Redis/Docker/Node).
+- Disclosures (recorded, not blocking this milestone Gate):
+  - tsc drift: 36 pre-existing typecheck errors at apps/web (bootstrap.ts,
+    vite.config.ts node types, product-ui next-intl/@web-ui/branding/
+    @web-analytics aliases in the 21 deferred files), masked by the old
+    node_modules and exposed by `npm ci`; a quality-gate gap deferred (fix
+    with the Cloud-surface rewrite/drop + build-config before Phase 1
+    completes / RC-01).
+  - The apps/web promotion-manifest `quality: typecheck green` claim is now
+    known inaccurate (see the tsc drift); superseded by this record.
+  - G-B deferrals (signing/clean-Mac/CI/style) → LOCAL-RC-01.
+  - 21 deferred Cloud-surface files remain provenance-only.
+- Phase 0: NOT_PASSED (G-B). Phase 1 MVP Gate: GATE_PASS (engineering
+  milestone only). This is not Owner product acceptance and not release
+  authorization.
 - MVP Gate: NOT_PASSED. Phase 0: NOT_PASSED. This record is not Owner product
   acceptance and not release authorization.
 
