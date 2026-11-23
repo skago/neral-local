@@ -30,7 +30,7 @@ LOCAL-P0-B: IMPLEMENTED — LOCAL SELF-USE PASS (OD-P0-B-LOCAL-01)
 G-B: NOT_PASSED — MILESTONE GATE PENDING (OD-P0-B-LOCAL-01 deferrals outstanding)
 LOCAL-P0-CAP: IMPLEMENTED — G-CAP GATE PASS (M4 Pro proxy, OD-P0-CAP-01)
 G-CAP: GATE_PASS — DEEPSEEK ENGINEERING GATE (M4 Pro proxy per OD-P0-CAP-01)
-G-X: NOT_PASSED — promotion-manifest correction required (Cloud service layer under-marked)
+G-X: GATE_PASS — DEEPSEEK INDEPENDENT REVIEW (hard boundaries + promotion manifests)
 LOCAL-P1-MVP: NOT_STARTED
 LOCAL-RC-01: NOT_STARTED
 OD-1/2/4/5/6: APPROVED
@@ -278,6 +278,26 @@ read-only structure validator searches for these legacy substrings on
 - G-X: NOT_PASSED (promotion-manifest correction required). Phase 0:
   NOT_PASSED. This is a review return, not G-X PASS, not Owner acceptance,
   and not release authorization.
+
+## G-X engineering gate record (2026-11-23)
+
+- DeepSeek (independent reviewer) records **G-X: GATE_PASS — INDEPENDENT
+  REVIEW**:
+  - no DB/Redis/Docker/Node runtime — PASS;
+  - non-pure-CLI (web + API surface) — PASS;
+  - no live Cloud commercial surface — PASS (auth stubbed, monitoring no-op,
+    commercialFunnel dead, admin/billing/feedback not routed);
+  - Keychain-only — PASS;
+  - tier/promotion-manifest compliance — PASS (8 manifests; product-ui marks
+    21 Cloud-surface files defer after correction `f35efc9`, including the
+    Cloud service layer pcosService/threadService/aboutMeService/lib-api-client
+    and the billing/feedback pages).
+- Disclosure (not a blocker): the 21 deferred Cloud-surface files remain in
+  packages/product-ui as neutralized provenance only; they must be rewritten
+  or dropped before any Phase 1 use (recorded in the manifest).
+- G-X is an engineering Gate only. Phase 0 remains NOT_PASSED (G-B deferrals
+  outstanding: OD-P0-B-LOCAL-01). This is not Phase 0 PASS, not Owner product
+  acceptance, and not release authorization.
 
 ## LOCAL-P0-CAP implementation record (2026-11-23)
 
