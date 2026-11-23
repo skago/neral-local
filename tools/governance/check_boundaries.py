@@ -200,6 +200,7 @@ def main() -> int:
             "feat: add LOCAL-P0-CAP dataset and validator",
             "feat: add LOCAL-P0-CAP measurement harness",
             "test: finalize LOCAL-P0-CAP evidence candidate",
+            "fix: correct LOCAL-P0-CAP capacity PoC",
         }
         for subject in history:
             if subject and subject not in allowed:

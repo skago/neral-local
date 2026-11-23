@@ -22,6 +22,7 @@ import os
 import random
 import re
 import shutil
+import tempfile
 import signal
 import statistics
 import subprocess
@@ -141,12 +142,14 @@ def rebuild_indexes(vault: Path) -> dict:
             "rebuild_s": round(time.monotonic() - t0, 3)}
 
 
-def measure_cold_start(vault: Path, workspace: Path, runs: int = 10) -> dict:
+def measure_cold_start(vault: Path, workspace: Path, rt_base: Path,
+                       runs: int = 10) -> dict:
     samples = []
     ready_samples = []
     for i in range(runs + 1):  # run 0 is a discarded warmup
-        runtime = workspace / "rt-cold" / f"{vault.parent.name}-{i}"
-        runtime = workspace / "rt-cold" / f"{vault.parent.name}-{i}"
+        # runtime roots must stay short: the AF_UNIX control socket binds a
+        # ~104-char sun_path, so deep evidence-dir paths cannot host a Core
+        runtime = rt_base / "cold" / f"{vault.parent.name}-{i}"
         shutil.rmtree(runtime, ignore_errors=True)
         (vault / "indexes" / "threads.json").unlink(missing_ok=True)
         t0 = time.perf_counter()
@@ -187,8 +190,9 @@ def measure_cold_start(vault: Path, workspace: Path, runs: int = 10) -> dict:
             "warmup_discarded": True}
 
 
-def measure_queries(vault: Path, workspace: Path, reps: int = 100) -> dict:
-    runtime = workspace / "rt-query" / vault.parent.name
+def measure_queries(vault: Path, workspace: Path, rt_base: Path,
+                    reps: int = 100) -> dict:
+    runtime = rt_base / "query" / vault.parent.name
     shutil.rmtree(runtime, ignore_errors=True)
     proc = start_core(vault, runtime)
     try:
@@ -221,9 +225,10 @@ def measure_queries(vault: Path, workspace: Path, reps: int = 100) -> dict:
         shutil.rmtree(runtime, ignore_errors=True)
 
 
-def run_backup(vault: Path, workspace: Path, timed_memory: bool = False) -> dict:
+def run_backup(vault: Path, workspace: Path, rt_base: Path,
+               timed_memory: bool = False) -> dict:
     """One `neral backup` CLI run (stopped-Core d-readonly seam)."""
-    runtime = workspace / "rt-backup" / vault.parent.name
+    runtime = rt_base / "backup" / vault.parent.name
     runtime.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "NERAL_RUNTIME_ROOT": str(runtime),
            "NERAL_VAULT_ROOT": str(vault), "NERAL_NO_OPEN": "1",
@@ -514,6 +519,9 @@ def main(argv: list[str]) -> int:
         return 0
 
     run_id = time.strftime("%Y%m%dT%H%M%SZ")
+    # runtime roots live in a SHORT temp base: the AF_UNIX control
+    # socket binds a ~104-char sun_path and the evidence dir is deeper
+    rt_base = Path(tempfile.mkdtemp(prefix="cap-rt-"))
     run_dir = Path(args.out) if args.out else (
         REPO / f"docs/evidence/phase0/CAP/{run_id}")
     workspace = Path(args.workspace) if args.workspace else run_dir / "datasets"
@@ -557,7 +565,7 @@ def main(argv: list[str]) -> int:
     cap02_samples: dict[str, list[float]] = {}
     cap02_stats: dict[str, dict] = {}
     for scale in SCALES:
-        result = measure_cold_start(vault_path(workspace, scale), workspace)
+        result = measure_cold_start(vault_path(workspace, scale), workspace, rt_base)
         cap02_samples[scale] = result["home_api_s"]["runs"]
         cap02_stats[scale] = result["home_api_s"]
         timings.joinpath(f"cap02-{scale}.json").write_text(json.dumps(result))
@@ -597,7 +605,7 @@ def main(argv: list[str]) -> int:
     list_stats: dict[str, dict] = {}
     detail_stats: dict[str, dict] = {}
     for scale in SCALES:
-        result = measure_queries(vault_path(workspace, scale), workspace)
+        result = measure_queries(vault_path(workspace, scale), workspace, rt_base)
         list_stats[scale] = result["list"]
         detail_stats[scale] = result["detail"]
         timings.joinpath(f"cap0405-{scale}.json").write_text(json.dumps(result))
@@ -617,13 +625,13 @@ def main(argv: list[str]) -> int:
     s2_backup_peak = None
     for i in range(3):
         timed = i == 2  # last S2 run carries the memory probe
-        receipt = run_backup(vault_path(workspace, "S2"), workspace,
+        receipt = run_backup(vault_path(workspace, "S2"), workspace, rt_base,
                              timed_memory=timed)
         cap06_stats.setdefault("S2", {"runs": []})["runs"].append(
             receipt["backup_s"])
         if timed:
             s2_backup_peak = receipt["peak_rss_mb"]
-    s3_backup = run_backup(vault_path(workspace, "S3"), workspace,
+    s3_backup = run_backup(vault_path(workspace, "S3"), workspace, rt_base,
                            timed_memory=True)
     cap06_stats["S3"] = {"runs": [s3_backup["backup_s"]]}
     timings.joinpath("cap06-S2.json").write_text(json.dumps(cap06_stats["S2"]))
@@ -742,6 +750,7 @@ def main(argv: list[str]) -> int:
     print(json.dumps({"run_dir": str(run_dir), "verdict": verdict,
                       "derive_errors": derive_errors, "summary": summary},
                      indent=2))
+    shutil.rmtree(rt_base, ignore_errors=True)
     return 0
 
 
