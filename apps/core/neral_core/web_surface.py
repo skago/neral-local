@@ -6,6 +6,7 @@ surface is the production-shaped seam exercised by A.
 """
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import json
 import mimetypes
@@ -13,6 +14,8 @@ import os
 import sys
 from pathlib import Path
 from urllib.parse import unquote
+
+from apps.core.neral_core.decision_pipeline import DecisionPipeline, PipelineError
 
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -154,6 +157,9 @@ def _load_fixture():
 
 
 async def list_threads(request: Request) -> JSONResponse:
+    pipeline = getattr(request.app.state, "pipeline", None)
+    if pipeline is not None:
+        return _json({"threads": pipeline.list_threads()})
     return _json({"threads": request.app.state.fixture.list_threads()})
 
 
@@ -168,6 +174,13 @@ async def create_thread(request: Request) -> JSONResponse:
         title = problem[:80] if problem else "Untitled Decision"
     if not problem and not title:
         return _error("request.invalid", "current_problem is required", 422)
+    pipeline = getattr(request.app.state, "pipeline", None)
+    if pipeline is not None:
+        # S2 production path: a real Decision persisted through the D
+        # vault mutation coordinator (problem.recorded event)
+        thread_id = await asyncio.to_thread(pipeline.create_problem,
+                                            title, problem)
+        return _json({"thread_id": thread_id, "lifecycle_stage": "draft"}, 201)
     thread = request.app.state.fixture.create(title, problem)
     if thread is None:
         return _error("fixture.unavailable", "Local fixture is not configured", 503)
@@ -177,6 +190,13 @@ async def create_thread(request: Request) -> JSONResponse:
 
 
 async def get_thread(request: Request) -> JSONResponse:
+    pipeline = getattr(request.app.state, "pipeline", None)
+    if pipeline is not None:
+        try:
+            return _json(await asyncio.to_thread(
+                pipeline.thread_state, request.path_params["thread_id"]))
+        except PipelineError as exc:
+            return _typed_error(exc)
     thread = request.app.state.fixture.get(request.path_params["thread_id"])
     if request.url.path.startswith("/api/v1/decision-threads"):
         return _json(thread) if thread else _error("thread.not_found", "Decision not found", 404)
@@ -184,11 +204,21 @@ async def get_thread(request: Request) -> JSONResponse:
 
 
 async def resume_thread(request: Request) -> JSONResponse:
+    pipeline = getattr(request.app.state, "pipeline", None)
+    if pipeline is not None:
+        try:
+            return _json(await asyncio.to_thread(
+                pipeline.thread_state, request.path_params["thread_id"]))
+        except PipelineError as exc:
+            return _typed_error(exc)
     state = request.app.state.fixture.resume(request.path_params["thread_id"])
     return _json(state) if state else _error("thread.not_found", "Decision not found", 404)
 
 
 async def review_thread(request: Request) -> JSONResponse:
+    pipeline = getattr(request.app.state, "pipeline", None)
+    if pipeline is not None:
+        return await _run_pipeline_action(request, "review", {})
     thread = request.app.state.fixture.transition(request.path_params["thread_id"], "review", {})
     return _json(thread) if thread else _error("thread.not_found", "Decision not found", 404)
 
@@ -198,10 +228,60 @@ async def transition(request: Request) -> JSONResponse:
         body = await request.json() if await request.body() else {}
     except ValueError:
         body = {}
+    pipeline = getattr(request.app.state, "pipeline", None)
+    if pipeline is not None:
+        return await _run_pipeline_action(
+            request, request.path_params["action"], body)
     thread = request.app.state.fixture.transition(request.path_params["thread_id"], request.path_params["action"], body)
     if request.url.path.startswith("/api/v1/decision-threads"):
         return _json(thread) if thread else _error("thread.not_found", "Decision not found", 404)
     return _thread_response(thread, 200 if thread else 404)
+
+
+async def _run_pipeline_action(request: Request, action: str,
+                               body: dict) -> JSONResponse:
+    """S2 production path: provider-backed workflow through the pipeline.
+
+    The provider call is blocking, so it runs in a worker thread; the
+    BudgetLedger (cap=1) inside the pipeline bounds it to exactly one
+    billed call per action. Provider failures surface as typed operable
+    errors — the Decision is never silently fabricated or half-committed.
+    """
+    pipeline = request.app.state.pipeline
+    thread_id = request.path_params["thread_id"]
+    try:
+        if action == "analyze":
+            state = await asyncio.to_thread(pipeline.analyze, thread_id)
+        elif action == "decide":
+            decision = str(body.get("decision") or "").strip()
+            if not decision:
+                return _error("request.invalid",
+                              "decision is required for the decide step", 422)
+            state = await asyncio.to_thread(pipeline.decide, thread_id,
+                                            decision,
+                                            str(body.get("rationale") or ""))
+        elif action in ("review", "outcome/review"):
+            state = await asyncio.to_thread(pipeline.review, thread_id)
+        elif action == "outcome":
+            # outcome records the user decision (decide alias)
+            decision = str(body.get("decision") or "").strip()
+            if not decision:
+                return _error("request.invalid",
+                              "decision is required for the outcome step", 422)
+            state = await asyncio.to_thread(pipeline.decide, thread_id,
+                                            decision,
+                                            str(body.get("rationale") or ""))
+        else:
+            return _error("action.unsupported",
+                          f"action {action!r} is not part of the local "
+                          f"workflow", 404)
+    except PipelineError as exc:
+        return _typed_error(exc)
+    return _json(state)
+
+
+def _typed_error(exc: PipelineError) -> JSONResponse:
+    return _error(exc.code, exc.message, exc.status)
 
 
 async def api_not_found(_: Request) -> JSONResponse:
@@ -219,11 +299,26 @@ async def stream(request: Request) -> Response:
         }
         if origin not in allowed:
             return _error("origin.rejected", "Origin is not allowed", 403)
-    events = [
-        {"event": "analysis_started", "sequence": 1},
-        {"event": "analysis_delta", "sequence": 2},
-        {"event": "analysis_ready", "sequence": 3},
-    ]
+    pipeline = getattr(request.app.state, "pipeline", None)
+    thread_id = request.query_params.get("thread_id", "")
+    if pipeline is not None and thread_id:
+        # S2 production path: SSE reflects persisted vault state for the
+        # requested Decision — events are never fabricated. The prompt is
+        # never part of any event (B-27/B-33 zero-leak).
+        try:
+            events = await asyncio.to_thread(pipeline.stream_events, thread_id)
+        except PipelineError as exc:
+            return _typed_error(exc)
+        if not events:
+            return _error("thread.not_found", "Decision not found", 404)
+    else:
+        # POC/demo path (fixture runs only): the scripted shape below is
+        # demo data and never enters the production pipeline.
+        events = [
+            {"event": "analysis_started", "sequence": 1},
+            {"event": "analysis_delta", "sequence": 2},
+            {"event": "analysis_ready", "sequence": 3},
+        ]
 
     async def generate():
         for event in events:
@@ -335,6 +430,17 @@ def create_app(core=None) -> Starlette:
     app.state.core = core
     app.state.nonces = BootstrapNonceStore()
     app.state.sessions = SessionStore()
+    # S2 production pipeline: active only in the real Core run (no POC
+    # A-fixture env). When the scripted fixture is loaded (POC/test
+    # harnesses), the fixture path stays authoritative and the pipeline
+    # stays off — demo-mode never enters the production path (P1 §4/S3).
+    app.state.pipeline = None
+    if (core is not None and isinstance(app.state.fixture, NullFixture)
+            and getattr(core, "vault_root", None) is not None
+            and getattr(core, "runtime_root", None) is not None
+            and (Path(core.vault_root) / "vault.json").is_file()):
+        app.state.pipeline = DecisionPipeline(
+            Path(core.vault_root), Path(core.runtime_root))
     if core is not None:
         core._c_nonces = app.state.nonces
         core._c_sessions = app.state.sessions

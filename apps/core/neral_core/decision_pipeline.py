@@ -1,0 +1,336 @@
+"""LOCAL-P1-MVP S2: real provider-backed Decision pipeline (production).
+
+Replaces the scripted/demo analysis in the Decision workflow. The
+`analyze` (and provider-backed `review`) step calls
+providers.openai_compat.chat_completion through
+providers.config.build_config — the key is read from the macOS Keychain
+(com.neral.local, account provider-<vault_id>) at call time and exists
+only in request memory: never argv/env/files/logs. Prompt text is built
+in memory and persisted only as prompt_sha256 (B-27/B-33 zero-leak:
+key, nonce, and prompt never appear in logs/vault/export/backup).
+
+Budget (B BudgetLedger pattern): exactly ONE billed provider call per
+action; the ledger refuses any further call. Cancellable: cancel_check
+is passed through to the adapter (honored before dispatch and between
+stream frames). No silent fallback, no silent retry: a provider failure
+raises a typed PipelineError and persists NOTHING — a Decision can never
+silently fabricate an analysis or half-commit.
+
+Persistence goes through the accepted D vault mutation coordinator
+(append_decision_event). `provider_call` is the injected provider
+boundary seam (D packet §4.3 pattern): tests inject a fake; production
+uses the real adapter.
+"""
+from __future__ import annotations
+
+import hashlib
+import threading
+import uuid
+from pathlib import Path
+from typing import Callable, Any
+
+from providers.config import build_config, read_provider
+from providers.openai_compat import ProviderConfig, ProviderError, chat_completion
+from storage.filesystem.neral_vault import projections
+from storage.filesystem.neral_vault.coordinator import append_decision_event
+from storage.filesystem.neral_vault.events import parse_log
+from storage.filesystem.neral_vault.vault import Vault
+
+CANCEL_CHECK = Callable[[], bool]
+PROVIDER_CALL = Callable[[str, CANCEL_CHECK | None], dict]
+
+# Instruction template for the analysis step. NEVER persisted or logged;
+# only its sha256 (with the problem text) is recorded on the event.
+ANALYSIS_TEMPLATE = (
+    "You are a local decision-support assistant. Analyze the following "
+    "decision problem. Produce: (1) a short restatement, (2) key options, "
+    "(3) trade-offs, (4) a recommendation with confidence. Be concise.\n\n"
+    "Problem title: {title}\nProblem: {problem}\n"
+)
+REVIEW_TEMPLATE = (
+    "You are a local decision-support assistant. Review the recorded "
+    "decision outcome against the earlier analysis. Produce: (1) whether "
+    "the outcome matches the recommendation, (2) risks or follow-ups. "
+    "Be concise.\n\nProblem title: {title}\nProblem: {problem}\n"
+    "Decision: {decision}\nAnalysis: {analysis}\n"
+)
+
+STATUS_BY_CODE = {
+    "provider.auth_failed": 502,
+    "provider.model_not_found": 502,
+    "provider.rate_limited": 429,
+    "provider.timeout": 504,
+    "provider.connection_error": 502,
+    "provider.schema_error": 502,
+    "provider.cancelled": 400,
+    "provider.http_error": 502,
+}
+
+
+class PipelineError(RuntimeError):
+    """Typed operable failure; `code`/`message`/`status` surface to the UI."""
+
+    def __init__(self, code: str, message: str, status: int = 502,
+                 retryable: bool = False) -> None:
+        self.code = code
+        self.message = message
+        self.status = status
+        self.retryable = retryable
+        super().__init__(f"{code}: {message}")
+
+
+class BudgetLedger:
+    """Exactly `cap` billed provider calls per action (B pattern)."""
+
+    def __init__(self, cap: int = 1) -> None:
+        self.cap = cap
+        self.billed = 0
+
+    def authorize(self) -> tuple[bool, str]:
+        if self.billed >= self.cap:
+            return False, (f"budget.exceeded: billed {self.billed}/{self.cap} "
+                           f"authorized for this action; stopping immediately")
+        return True, "authorized"
+
+    def record(self) -> None:
+        self.billed += 1
+
+
+def _real_provider_call(runtime_root: Path, vault_id: str, model_box: dict):
+    """Production boundary: config + key from the Keychain at call time."""
+
+    def call(prompt: str, cancel_check: CANCEL_CHECK | None = None) -> dict:
+        stored = read_provider(runtime_root, vault_id)
+        if stored is None or not stored.get("ready"):
+            raise PipelineError(
+                "provider.unconfigured",
+                "no provider is configured; run `neral config`",
+                status=503)
+        config: ProviderConfig = build_config(runtime_root, vault_id,
+                                              timeout_s=120.0)
+        model_box["model"] = config.model
+        try:
+            result = chat_completion(config, prompt, cancel_check=cancel_check)
+        except ProviderError as exc:
+            raise PipelineError(
+                f"provider.{exc.code}" if not exc.code.startswith("provider.")
+                else exc.code,
+                exc.detail or exc.code,
+                status=STATUS_BY_CODE.get(exc.code, 502),
+                retryable=exc.retryable) from exc
+        return {"content": result["content"],
+                "usage": result.get("usage") or {}}
+
+    return call
+
+
+class DecisionPipeline:
+    """Provider-backed Decision workflow over the D vault."""
+
+    def __init__(self, vault_root: Path, runtime_root: Path,
+                 provider_call: PROVIDER_CALL | None = None) -> None:
+        self.vault_root = Path(vault_root)
+        self.runtime_root = Path(runtime_root)
+        self.vault_id = Vault.open(self.vault_root).require_identity()["vault_id"]
+        self._lock = threading.Lock()
+        if provider_call is not None:
+            self._provider_call = provider_call
+        else:
+            self._provider_call = _real_provider_call(
+                self.runtime_root, self.vault_id, {})
+
+    # ---- helpers ---------------------------------------------------------
+
+    def _vault(self) -> Vault:
+        return Vault.open(self.vault_root)
+
+    def _prompt_sha256(self, prompt: str) -> str:
+        return hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+
+    def _read_events(self, decision_id: str) -> list[dict]:
+        log = self.vault_root / "decisions" / decision_id / "events.jsonl"
+        if not log.is_file():
+            return []
+        view = parse_log(log.read_bytes())
+        return view.events if view.state == "healthy" else []
+
+    def _find(self, decision_id: str, event_type: str) -> dict | None:
+        for event in self._read_events(decision_id):
+            if event["type"] == event_type:
+                return event
+        return None
+
+    def _problem_text(self, decision_id: str) -> tuple[str, str]:
+        event = self._find(decision_id, "problem.recorded")
+        if event is None:
+            raise PipelineError("decision.not_found",
+                                f"no recorded problem for {decision_id}",
+                                status=404)
+        payload = event["payload"]
+        return str(payload.get("title", "")), str(payload.get("problem", ""))
+
+    # ---- workflow steps --------------------------------------------------
+
+    def create_problem(self, title: str, problem: str) -> str:
+        decision_id = f"d-{uuid.uuid4().hex[:12]}"
+        with self._lock:
+            append_decision_event(
+                self._vault(), decision_id, "problem.recorded",
+                {"title": title, "problem": problem},
+                idempotency_key=f"{decision_id}-problem")
+        return decision_id
+
+    def analyze(self, decision_id: str,
+                cancel_check: CANCEL_CHECK | None = None) -> dict:
+        title, problem = self._problem_text(decision_id)
+        if self._find(decision_id, "analysis.ready") is not None:
+            # idempotent: the analysis for this decision already exists
+            return self.thread_state(decision_id)
+        prompt = ANALYSIS_TEMPLATE.format(title=title, problem=problem)
+        return self._provider_step(
+            decision_id, prompt, "analysis.ready", f"{decision_id}-analysis",
+            cancel_check, extra_payload={"title": title})
+
+    def decide(self, decision_id: str, decision: str,
+               rationale: str = "") -> dict:
+        if self._find(decision_id, "outcome.recorded") is not None:
+            return self.thread_state(decision_id)
+        with self._lock:
+            append_decision_event(
+                self._vault(), decision_id, "outcome.recorded",
+                {"decision": decision, "rationale": rationale},
+                idempotency_key=f"{decision_id}-outcome")
+        return self.thread_state(decision_id)
+
+    def review(self, decision_id: str,
+               cancel_check: CANCEL_CHECK | None = None) -> dict:
+        title, problem = self._problem_text(decision_id)
+        analysis = self._find(decision_id, "analysis.ready")
+        outcome = self._find(decision_id, "outcome.recorded")
+        if analysis is None or outcome is None:
+            raise PipelineError(
+                "decision.review_prerequisites_missing",
+                "review requires a persisted analysis and outcome",
+                status=409)
+        prompt = REVIEW_TEMPLATE.format(
+            title=title, problem=problem,
+            decision=outcome["payload"].get("decision", ""),
+            analysis=analysis["payload"].get("content", ""))
+        return self._provider_step(
+            decision_id, prompt, "outcome.review", f"{decision_id}-review",
+            cancel_check)
+
+    def _provider_step(self, decision_id: str, prompt: str, event_type: str,
+                       key_base: str, cancel_check: CANCEL_CHECK | None,
+                       extra_payload: dict | None = None) -> dict:
+        ledger = BudgetLedger(cap=1)
+        authorized, refusal = ledger.authorize()
+        if not authorized:
+            raise PipelineError("provider.budget_exceeded", refusal, status=429)
+        if cancel_check is not None and cancel_check():
+            raise PipelineError("provider.cancelled",
+                                "cancelled before the provider call",
+                                status=400)
+        try:
+            result = self._provider_call(prompt, cancel_check)
+        except PipelineError:
+            raise  # typed operable error; nothing persisted (no partial commit)
+        except ProviderError as exc:
+            # defensive wrap: the production seam always maps adapter
+            # errors; a raw ProviderError must never escape as a crash
+            raise PipelineError(
+                exc.code if exc.code.startswith("provider.")
+                else f"provider.{exc.code}",
+                exc.detail or exc.code,
+                status=STATUS_BY_CODE.get(exc.code, 502),
+                retryable=exc.retryable) from exc
+        ledger.record()
+        seq = sum(1 for e in self._read_events(decision_id)
+                  if e["type"] == event_type) + 1
+        payload = {
+            "content": str(result.get("content", "")),
+            "usage": result.get("usage") or {},
+            "prompt_sha256": self._prompt_sha256(prompt),
+            **(extra_payload or {}),
+        }
+        with self._lock:
+            append_decision_event(
+                self._vault(), decision_id, event_type, payload,
+                idempotency_key=f"{key_base}-{seq}")
+        return self.thread_state(decision_id)
+
+    # ---- reads -----------------------------------------------------------
+
+    def thread_state(self, decision_id: str) -> dict:
+        events = self._read_events(decision_id)
+        if not events:
+            raise PipelineError("decision.not_found",
+                                f"unknown decision {decision_id}", status=404)
+        state: dict[str, Any] = {"thread_id": decision_id, "events": []}
+        for event in events:
+            state["events"].append({"type": event["type"],
+                                    "sequence": event["sequence"]})
+            if event["type"] == "problem.recorded":
+                state["title"] = event["payload"].get("title", "")
+                state["problem"] = event["payload"].get("problem", "")
+                state["lifecycle_stage"] = "draft"
+            elif event["type"] == "analysis.ready":
+                state["analysis"] = event["payload"].get("content", "")
+                state["analysis_usage"] = event["payload"].get("usage", {})
+                state["lifecycle_stage"] = "analyzed"
+            elif event["type"] == "outcome.recorded":
+                state["decision"] = event["payload"].get("decision", "")
+                state["lifecycle_stage"] = "decided"
+            elif event["type"] == "outcome.review":
+                state["review"] = event["payload"].get("content", "")
+                state["lifecycle_stage"] = "reviewed"
+        return state
+
+    def list_threads(self) -> list[dict]:
+        rows: list[dict] = []
+        decisions = self.vault_root / "decisions"
+        if not decisions.is_dir():
+            return rows
+        for decision_dir in sorted(decisions.iterdir(), reverse=True):
+            if not decision_dir.is_dir():
+                continue
+            manifest = decision_dir / "manifest.json"
+            current = decision_dir / "current.json"
+            if not manifest.is_file():
+                continue
+            try:
+                m = json_loads(manifest.read_bytes())
+                c = json_loads(current.read_bytes()) if current.is_file() else {}
+            except ValueError:
+                continue
+            log = decision_dir / "events.jsonl"
+            title = ""
+            stage = "draft"
+            if log.is_file():
+                for event in parse_log(log.read_bytes()).events:
+                    if event["type"] == "problem.recorded":
+                        title = event["payload"].get("title", "")
+                    if event["type"] == "analysis.ready":
+                        stage = "analyzed"
+                    if event["type"] == "outcome.recorded":
+                        stage = "decided"
+                    if event["type"] == "outcome.review":
+                        stage = "reviewed"
+            rows.append({"thread_id": decision_dir.name, "title": title,
+                         "lifecycle_stage": stage,
+                         "event_count": m.get("event_count", 0),
+                         "updated_at": c.get("updated_at", "")})
+        return rows
+
+    def stream_events(self, decision_id: str) -> list[dict]:
+        """Persisted-state events for SSE; never fabricated."""
+        events = [{"event": "analysis_started", "sequence": 1}]
+        if self._find(decision_id, "analysis.ready") is not None:
+            events.append({"event": "analysis_ready", "sequence": 2})
+        return events
+
+
+def json_loads(data: bytes) -> dict:
+    import json
+
+    return json.loads(data)

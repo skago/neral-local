@@ -211,6 +211,7 @@ def main() -> int:
             "chore: record G-X engineering gate",
             "chore: add LOCAL-P1-MVP sharding plan",
             "chore: record LOCAL-P1-MVP preflight",
+            "feat: add LOCAL-P1-MVP provider pipeline",
         }
         for subject in history:
             if subject and subject not in allowed:
