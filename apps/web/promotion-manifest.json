@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "module": "apps/web",
+  "tier": "production-shaped",
+  "source/licenses": {
+    "provenance": "local Vite shell authored in this repository (entry, bootstrap, i18n, local-api client, Next-compat shims); no Cloud history, keys, or private configuration",
+    "license": "Apache-2.0 (repo LICENSE, OD-6)",
+    "spdx": "Apache-2.0",
+    "cloud_private_history_or_keys": "none"
+  },
+  "ownership_transfer": {
+    "kind": "local-native",
+    "source_sha": null,
+    "target_sha": "42d18dc",
+    "reviewer": null,
+    "note": "No cloud→local transfer for the shell itself: apps/web was built locally in LOCAL-P0-A to host the extracted product-ui bundle against the local API. The single Cloud-derived artifact inside this module is the web-analytics no-op shim, marked defer in file_decisions (provenance tracked via the Cloud source; it exists only to satisfy the @web-analytics import of the extracted product root)."
+  },
+  "tests": [
+    "tests/runtime/test_c_web_surface.py (static bundle served by the one E Core, same-origin)",
+    "tests/runtime/test_c_security.py browser legs (webkit + chrome-real)",
+    "poc/phase0/A-web journeys: e2e_journey.mjs, e2e_locales.mjs, e2e_resilience.mjs, visual_capture/compare"
+  ],
+  "reviewer": "DeepSeek (independent reviewer — G-A engineering pass recorded da6cbed; A waivers A-16/PR-5 recorded)",
+  "decision": "promote",
+  "evidence": {
+    "gate_criteria": {
+      "quality": "PASS — A route/i18n/E2E/visual matrix green; typecheck via tsc in the A pipeline; no debug bypasses",
+      "license_source": "PASS — Apache-2.0 shell; package.json dependencies empty (build-time Node only); shim provenance recorded here",
+      "security": "PASS — same-origin only; C security headers/CSP verified against the built bundle (C evidence); no Cloud endpoints wired",
+      "architecture": "PASS — static bundle served by the one E Core; local-api.ts targets 127.0.0.1 local routes only; no DB/Redis/Docker/Node runtime, no Cloud Auth/Billing/Admin/Monitoring",
+      "maintainability": "PASS — module README; shim surface (branding/next-*/web-analytics) is explicit and minimal",
+      "performance_capacity": "PASS — bundle served within G-CAP cold-start budget (first Home API 200 included in CAP-02 S2 p95 1.69s)"
+    },
+    "file_decisions": [
+      {
+        "path": "src/shims/web-analytics.ts",
+        "decision": "defer",
+        "reason": "No-op shim neutralizing the Cloud web-analytics SDK (G-X scan: 'web-analytics shim no-op'). Cloud monitoring/analytics must never be promoted into the local product; the shim exists solely to satisfy the extracted product root's @web-analytics import and stays inert."
+      }
+    ],
+    "runs": [
+      "docs/evidence/phase0/A-web/20261122T134029Z (G-A evidence set)",
+      "docs/evidence/phase0/C-security/20261122T235850Z (browser legs, leak 0)"
+    ]
+  }
+}

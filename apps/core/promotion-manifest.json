@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "module": "apps/core",
+  "tier": "production-shaped",
+  "source/licenses": {
+    "provenance": "local-native (authored in this repository; no Cloud history, keys, or private configuration)",
+    "license": "Apache-2.0 (repo LICENSE, OD-6)",
+    "spdx": "Apache-2.0",
+    "cloud_private_history_or_keys": "none"
+  },
+  "ownership_transfer": {
+    "kind": "local-native",
+    "source_sha": null,
+    "target_sha": "42d18dc",
+    "reviewer": null,
+    "note": "No cloud→local transfer: the Core (uvicorn/Starlette same-origin surface, control socket, lifecycle, security defaults, recovery) was implemented locally across D/E/A/C/B/CAP."
+  },
+  "tests": [
+    "tests/runtime/test_c_security.py + test_redaction.py (nonce/session/CSRF/Host/Origin/redaction)",
+    "poc/phase0/E-runtime matrix (119 mandatory subcases: signals, barriers, stale identity, leases, redaction)",
+    "poc/phase0/C-security browser hostile suite + cross-port/restart matrix",
+    "poc/phase0/CAP cap_harness probes (cold start, recovery fast path, degradation samples)"
+  ],
+  "reviewer": "DeepSeek (independent reviewer — E REMEDIATION-02 result review PASS, G-E engineering gate, C scan records in docs/governance/PROGRAM_STATE.md)",
+  "decision": "promote",
+  "evidence": {
+    "gate_criteria": {
+      "quality": "PASS — 125 pytest green at the CAP candidate; E-09 exit-4 contract proven; recovery-before-listen fast path is byte-identity with full-path fallback (E-14/E-15 invariant unchanged)",
+      "license_source": "PASS — Apache-2.0, local-native; dependencies exactly uvicorn+starlette pinned",
+      "security": "PASS — C security defaults frozen (nonce bootstrap, session store, Host 421, DNS-rebinding dual layer, leak hits 0 in C evidence); no --insecure production switches",
+      "architecture": "PASS — no DB/Redis/Docker/Node runtime; loopback-only bind; typed control protocol with version negotiation",
+      "maintainability": "PASS — module README; independent reviews recorded; disclosure trail for Safari-real and web_surface allow-set shape in PROGRAM_STATE",
+      "performance_capacity": "PASS — G-CAP GATE PASS: S2 cold start p95 1.69s ≤3s (OD-P0-CAP-01 M4 Pro proxy), 10k-decision recovery fast path measured"
+    },
+    "runs": [
+      "docs/evidence/phase0/E-runtime/20261122T015943Z (G-E PASS)",
+      "docs/evidence/phase0/C-security/20261122T235850Z (38 REQUIRED PASS, C-08/C-40 leak 0)",
+      "docs/evidence/phase0/CAP/20261123T150726Z (G-CAP evidence, 11/11 PASS)"
+    ]
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "module": "packages/contracts",
+  "tier": "production-shaped",
+  "source/licenses": {
+    "provenance": "local-native (authored in this repository; no Cloud history, keys, or private configuration)",
+    "license": "Apache-2.0 (repo LICENSE, OD-6)",
+    "spdx": "Apache-2.0",
+    "cloud_private_history_or_keys": "none"
+  },
+  "ownership_transfer": {
+    "kind": "local-native",
+    "source_sha": null,
+    "target_sha": "42d18dc",
+    "reviewer": null,
+    "note": "No cloud→local transfer: runtime_contracts.py (exit codes, protocol versions, envelope schemas) and the JSON Schema set were authored locally from LOCAL-BOOT-01 onward."
+  },
+  "tests": [
+    "tools/governance/validate_schemas.py (positive/negative schema fixtures, 30+ cases, all enforced every make check)",
+    "tests/governance (boundaries/structure enforcement consume the contract constants)",
+    "Fail-closed validators across D/E/A/C/B/CAP consume runtime_contracts (exit codes, protocol version, socket names)"
+  ],
+  "reviewer": "DeepSeek (independent reviewer — BOOT-01 R2 governance-seal review PASS and per-PoC preflights recorded in docs/governance/PROGRAM_STATE.md)",
+  "decision": "promote",
+  "evidence": {
+    "gate_criteria": {
+      "quality": "PASS — schema validation is part of make check and has rejected real malformed evidence historically (e.g. R1 envelope findings); contract constants are single-source for all PoCs",
+      "license_source": "PASS — Apache-2.0, local-native",
+      "security": "PASS — schemas carry no secrets; envelope schema enforces hash presence and shape (evidence integrity)",
+      "architecture": "PASS — pure data contracts (Python constants + JSON Schema); zero runtime dependencies; no Cloud Auth/Billing/Quota/Admin/Monitoring",
+      "maintainability": "PASS — README + schema directory; single compatibility surface (COMPATIBILITY_MATRIX references the contract versions)",
+      "performance_capacity": "PASS — no runtime hot path (import-time constants); G-CAP scenarios unaffected"
+    },
+    "runs": [
+      "docs/evidence/runs/LOCAL-BOOT-01-R2/2026-11-21T172342Z (governance seal review PASS)",
+      "docs/evidence/phase0/CAP/20261123T150726Z (latest validator chain consuming these contracts, PASS)"
+    ]
+  }
+}

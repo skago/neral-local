@@ -1,0 +1,124 @@
+{
+  "schema_version": 1,
+  "module": "packages/product-ui",
+  "tier": "production-shaped",
+  "source/licenses": {
+    "provenance": "Extracted from the Cloud repository (web-saas-template @ a710122a2ca8e75c4d1f22e8e9176b7f182785cd) in LOCAL-P0-A. Per-file source_path/source_sha256/target_sha256/change_kind records live in packages/product-ui/extraction-manifest.json (the authoritative provenance inventory; not duplicated here). Local-authored additions (i18n catalog keys, locale persistence key, api client transport composition) are recorded there as change_kind=edited entries.",
+    "license": "Local repository distribution: Apache-2.0 (repo LICENSE, OD-6). Extracted files carry the Cloud source license of origin (recorded per-file as 'see Cloud source' in extraction-manifest.json); no Cloud private history, keys, or secrets were copied.",
+    "spdx": "Apache-2.0 (local-authored files); extracted files: LicenseRef-See-Cloud-Source (per extraction-manifest.json)",
+    "cloud_private_history_or_keys": "none (hash-only provenance; no Cloud chat content, credentials, or private configuration)"
+  },
+  "ownership_transfer": {
+    "kind": "cloud→local",
+    "source_repository": "web-saas-template",
+    "source_commit": "a710122a2ca8e75c4d1f22e8e9176b7f182785cd",
+    "target_sha": "42d18dc",
+    "per_file_record": "packages/product-ui/extraction-manifest.json",
+    "reviewer": "ZCode performed the extraction (hash-verified per file); DeepSeek independently reviewed the A/C evidence and the G-X hard-boundary scan (docs/governance/PROGRAM_STATE.md)",
+    "note": "Local holds the frozen candidate snapshot; per plan §8 the Cloud repo remains the upstream Owner of extracted provenance. Files in file_decisions with decision=defer are neutralized Cloud commercial-surface code retained as provenance only — they must be rewritten or dropped before any Phase 1 use, never promoted."
+  },
+  "tests": [
+    "poc/phase0/A-web: i18n scan, locale journeys, E2E journey/resilience, visual capture + comparator",
+    "tests/runtime/test_c_web_surface.py (bundle served same-origin by the one E Core)",
+    "G-X hard-boundary scan (DeepSeek, 2026-11-23): stub/no-op/dead/not-routed status of the Cloud commercial surface"
+  ],
+  "reviewer": "DeepSeek (independent reviewer — G-A engineering pass da6cbed, C evidence review, G-X hard-boundary scan; records in docs/governance/PROGRAM_STATE.md)",
+  "decision": "promote",
+  "evidence": {
+    "gate_criteria": {
+      "quality": "PASS for the local product surfaces — A matrix green (routes/i18n/E2E/visual); the deferred Cloud-surface files are excluded from this verdict by the G-X scan findings (stubbed/no-op/dead/not-routed), not counted as quality evidence",
+      "license_source": "PASS — per-file provenance hash inventory complete (extraction-manifest.json); no Cloud private history/keys; license fields recorded per file",
+      "security": "PASS — C hostile suite against the built surface passed (38 REQUIRED, leak 0); Cloud auth stubbed to unauthenticated; analytics/sentry no-op; no Cloud endpoints reachable from the local bundle",
+      "architecture": "PASS — UI consumes the local same-origin API only (Home/Decision/Outcome/Settings); demo-mode surfaces are local synthetic data; admin/billing routes absent from the local shell",
+      "maintainability": "PASS — extraction manifest gives file-level rebuild provenance; G-X scan gives an explicit rewrite/defer backlog for the neutralized surface",
+      "performance_capacity": "PASS — surface served within the G-CAP budget (CAP-02 includes first Home API 200; S2 p95 1.69s ≤3s)"
+    },
+    "file_decisions": [
+      {
+        "path": "src/product-web/context/PcosAuthContext.tsx",
+        "decision": "defer",
+        "reason": "Cloud auth identity surface, neutralized: stubbed to permanently unauthenticated (G-X scan). Cloud Auth must never promote into the local product; rewrite required only if a local auth model is ever specified."
+      },
+      {
+        "path": "src/product-web/lib/auth/session.ts",
+        "decision": "defer",
+        "reason": "Cloud session token machinery, reduced to a local-synthetic stub (getAccessToken returns 'local-synthetic'); part of the Cloud auth surface — provenance only."
+      },
+      {
+        "path": "src/product-web/lib/auth/sessionLifecycle.ts",
+        "decision": "defer",
+        "reason": "Cloud session lifecycle handling; inert locally (no local session model); Cloud auth surface — provenance only."
+      },
+      {
+        "path": "src/product-web/lib/auth/errorPolicy.ts",
+        "decision": "defer",
+        "reason": "Cloud auth error policy (401/refresh semantics); no local bearer tokens exist — Cloud auth surface, provenance only."
+      },
+      {
+        "path": "src/product-web/lib/analytics/commercialFunnel.ts",
+        "decision": "defer",
+        "reason": "Cloud billing-funnel analytics (PB-01D checkout enums, pending-return markers); dead code — not imported anywhere in the local bundle (G-X scan: 'dead / not imported'). Cloud Billing surface — provenance only, never promote."
+      },
+      {
+        "path": "src/platform/runtime/web/lib/monitoring/sentry.ts",
+        "decision": "defer",
+        "reason": "Cloud monitoring integration, neutralized to a no-op stub (reportNetworkFailure/reportRenderFailure do nothing). Cloud Monitoring surface — provenance only."
+      },
+      {
+        "path": "src/product-web/components/admin/PlatformOperationsPage.tsx",
+        "decision": "defer",
+        "reason": "Cloud admin console page; not routed in the local shell (G-X scan). Cloud Admin surface — provenance only."
+      },
+      {
+        "path": "src/product-web/components/admin/PromptAdminPage.tsx",
+        "decision": "defer",
+        "reason": "Cloud prompt-admin console page; not routed locally. Cloud Admin surface — provenance only."
+      },
+      {
+        "path": "src/product-web/components/admin/prompt/PromptDatasetManager.tsx",
+        "decision": "defer",
+        "reason": "Cloud admin prompt-dataset tooling; not routed locally. Cloud Admin surface — provenance only."
+      },
+      {
+        "path": "src/product-web/components/admin/prompt/PromptHumanReview.tsx",
+        "decision": "defer",
+        "reason": "Cloud admin prompt-review tooling; not routed locally. Cloud Admin surface — provenance only."
+      },
+      {
+        "path": "src/product-web/components/admin/prompt/PromptNavigation.tsx",
+        "decision": "defer",
+        "reason": "Cloud admin navigation; not routed locally. Cloud Admin surface — provenance only."
+      },
+      {
+        "path": "src/product-web/components/admin/prompt/PromptRegressionRunner.tsx",
+        "decision": "defer",
+        "reason": "Cloud admin regression tooling; not routed locally. Cloud Admin surface — provenance only."
+      },
+      {
+        "path": "src/product-web/components/admin/prompt/PromptVersionCompare.tsx",
+        "decision": "defer",
+        "reason": "Cloud admin prompt-version tooling; not routed locally. Cloud Admin surface — provenance only."
+      },
+      {
+        "path": "src/product-web/components/admin/prompt/PromptVersionEditor.tsx",
+        "decision": "defer",
+        "reason": "Cloud admin prompt-version tooling; not routed locally. Cloud Admin surface — provenance only."
+      },
+      {
+        "path": "src/product-web/components/admin/prompt/PromptVersionList.tsx",
+        "decision": "defer",
+        "reason": "Cloud admin prompt-version tooling; not routed locally. Cloud Admin surface — provenance only."
+      }
+    ],
+    "notes": [
+      "Billing portal: no billing-portal file was extracted into this package. The only billing references are neutral strings (i18n catalog keys and a SettingsPage 409 handler that surfaces an external-portal hint); they carry no Cloud code path and stay inside the promoted local Settings surface.",
+      "platform/runtime/web/lib/monitoring/requestId.ts is a neutral request-id utility on the promoted local transport path (imported by the local-api client composition); it is not a Cloud monitoring integration.",
+      "Promoted local product surfaces: Home, Decision workspace, Outcome/history, About-me, Settings (localApi), public/legal/feedback pages, demo-mode surfaces, PcosApp error boundary, i18n stack, theme components — all over the local same-origin API per the G-X scan."
+    ],
+    "runs": [
+      "docs/evidence/phase0/A-web/20261122T134029Z (G-A evidence set)",
+      "docs/evidence/phase0/C-security/20261122T235850Z (hostile suite against the built surface)",
+      "docs/governance/PROGRAM_STATE.md §G-X hard-boundary scan record (2026-11-23)"
+    ]
+  }
+}

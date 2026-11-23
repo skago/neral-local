@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "module": "providers",
+  "tier": "production-shaped",
+  "source/licenses": {
+    "provenance": "local-native (authored in this repository; no Cloud history, keys, or private configuration)",
+    "license": "Apache-2.0 (repo LICENSE, OD-6)",
+    "spdx": "Apache-2.0",
+    "cloud_private_history_or_keys": "none"
+  },
+  "ownership_transfer": {
+    "kind": "local-native",
+    "source_sha": null,
+    "target_sha": "42d18dc",
+    "reviewer": null,
+    "note": "No cloud→local transfer: the OpenAI-compatible adapter (BYOK) and Keychain-backed provider config were implemented locally in LOCAL-P0-B under OD-P0-B-LOCAL-01."
+  },
+  "tests": [
+    "tests/runtime/test_b_provider.py (fault suite 429/timeout/reset/partial/malformed/cancel through the ONE production adapter; B-33a sentinel; config round-trip no key material)",
+    "tests/runtime/test_b_byok_live.py (budget ledger cap=1, non-interactive refusal, uninitialized-Vault refusal, leak-scan discipline)",
+    "poc/phase0/B-release/byok_live_verify.py (live receipt: B-16/B-29..B-34, exactly one billed call)"
+  ],
+  "reviewer": "DeepSeek (independent reviewer — B milestone records in docs/governance/PROGRAM_STATE.md; Owner key entry performed interactively by the Owner)",
+  "decision": "promote",
+  "evidence": {
+    "gate_criteria": {
+      "quality": "PASS — adapter-level instrumentation (provider_call → error_mapping) proven by B-38b parity; typed error mapping is explicit and total; no silent fallback/retry",
+      "license_source": "PASS — Apache-2.0, local-native",
+      "security": "PASS — zero-leak contract B-27/B-33: key only via macOS Keychain (com.neral.local, provider-<vault_id>), never argv/env/files/logs; live receipt + independent disk scan hits 0; budget ledger refuses the second billed call",
+      "architecture": "PASS — one adapter type per provider class; no Cloud Auth/Billing/Quota/Admin/Monitoring; local Ollama (keyless) + openai-compat only",
+      "maintainability": "PASS — module README; B task packet §5.6 contract; live harness separated from evidence builder (receipt-consuming)",
+      "performance_capacity": "PASS — B-30 live success 51 tokens within the OD budget cap; fault paths bounded (B-35..B-38); no G-CAP scenario depends on provider latency"
+    },
+    "runs": [
+      "docs/evidence/phase0/B-release/20261123T130716Z (LOCAL_SELF_USE_PASS; byok-live-receipt.json bound)",
+      "docs/evidence/phase0/B-release/20261123T101440Z (earlier BLOCKED_GATES run, retained)"
+    ]
+  }
+}

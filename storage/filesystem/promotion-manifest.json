@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "module": "storage/filesystem",
+  "tier": "production-shaped",
+  "source/licenses": {
+    "provenance": "local-native (authored in this repository; no Cloud history, keys, or private configuration)",
+    "license": "Apache-2.0 (repo LICENSE, OD-6)",
+    "spdx": "Apache-2.0",
+    "cloud_private_history_or_keys": "none"
+  },
+  "ownership_transfer": {
+    "kind": "local-native",
+    "source_sha": null,
+    "target_sha": "42d18dc",
+    "reviewer": null,
+    "note": "No cloud→local transfer: the neral_vault package (canonical event chain, durable IO, projections, backup/restore, recovery, coordinator) was implemented locally in LOCAL-P0-D and hardened through E/B/CAP."
+  },
+  "tests": [
+    "tests/storage/filesystem (38 tests: leases, torn tail, ENOSPC, symlink containment, idempotency, crash matrix)",
+    "poc/phase0/D-vault matrix runner (D contract fault/recovery matrix)",
+    "poc/phase0/CAP probes: CAP-01 chain re-validation, CAP-03 rebuild, CAP-08 disk walk, CAP-09 append-only proof, CAP-11 degradation samples"
+  ],
+  "reviewer": "DeepSeek (independent reviewer — D result reviews incl. REMEDIATION-02 PASS and RCA records in docs/governance/PROGRAM_STATE.md)",
+  "decision": "promote",
+  "evidence": {
+    "gate_criteria": {
+      "quality": "PASS — G-D engineering gate accepted the D runtime; 38 storage tests green at the CAP candidate; fail-closed validators (D/CAP) enforce the contract",
+      "license_source": "PASS — Apache-2.0, local-native; no external storage dependencies",
+      "security": "PASS — Vault 0700/0600, symlink containment (resolved both sides), backup target-inside-Vault guard, streamed-hash manifest (no full-file residency)",
+      "architecture": "PASS — pure APFS/filesystem; content-addressed blobs; no DB/Redis/Docker/Node; single-writer lease per Vault",
+      "maintainability": "PASS — README + D/E/CAP test plans and contracts; recovery state machine documented in-module (packet §4.4 markers)",
+      "performance_capacity": "PASS — G-CAP GATE PASS: rebuild S2 5.76s ≤60s, 1MB append 13.6ms ≤500ms, 100MB blob streamed, projection/event ratio 0.021 ≤2×, zero duplicate blob copies"
+    },
+    "runs": [
+      "docs/evidence/phase0/D-vault/2026-11-21T080644Z (G-D PASS)",
+      "docs/evidence/phase0/CAP/20261123T150726Z (CAP-01/03/08/09/10/11 evidence, validator PASS)"
+    ]
+  }
+}

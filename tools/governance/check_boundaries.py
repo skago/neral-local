@@ -85,7 +85,8 @@ def main() -> int:
     for app in (ROOT / "apps").iterdir():
         if app.is_dir():
             visible = [p.name for p in app.iterdir() if p.name != ".gitkeep"]
-            allowed = {"README.md"}
+            # G-X: per-module promotion manifests live at each module root
+            allowed = {"README.md", "promotion-manifest.json"}
             if app.name in {"core", "cli"}:
                 # LOCAL-P0-E production-shaped packages
                 allowed |= {"neral_core", "neral_cli", "__init__.py"}
@@ -204,6 +205,7 @@ def main() -> int:
             "chore: seal LOCAL-P0-CAP capacity status",
             "chore: record G-CAP engineering gate",
             "chore: record G-X boundary scan",
+            "chore: add G-X promotion manifests",
         }
         for subject in history:
             if subject and subject not in allowed:

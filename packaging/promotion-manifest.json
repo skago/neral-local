@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "module": "packaging",
+  "tier": "production-shaped",
+  "source/licenses": {
+    "provenance": "local-native (authored in this repository; no Cloud history, keys, or private configuration)",
+    "license": "Apache-2.0 (repo LICENSE, OD-6)",
+    "spdx": "Apache-2.0",
+    "cloud_private_history_or_keys": "none"
+  },
+  "ownership_transfer": {
+    "kind": "local-native",
+    "source_sha": null,
+    "target_sha": "42d18dc",
+    "reviewer": null,
+    "note": "No cloud→local transfer: PyInstaller spec, build script, Homebrew formula template, and entry shim were implemented locally in LOCAL-P0-B."
+  },
+  "tests": [
+    "poc/phase0/B-release/lifecycle_harness.py (real brew: install → init → five-minute start → upgrade v1→v2 → failed-upgrade refusal → uninstall → reinstall, Vault preserved throughout)",
+    "packaging/build.py arm64 fail-closed assertions (uname -m, lipo/file), SHA256SUMS + SBOM generation",
+    "B-22 arch proxy (arm64-only Mach-O refuses x86_64)"
+  ],
+  "reviewer": "DeepSeek (independent reviewer — B milestone records; OD-P0-B-LOCAL-01 deferrals (PR-1 signing, PR-5 clean-Mac, PR-3 CI, B-25 brew audit) remain for the later milestone node)",
+  "decision": "promote",
+  "evidence": {
+    "gate_criteria": {
+      "quality": "PASS — full lifecycle chain green bound to the B local self-use candidate (five-minute total 3.66s ≤300s OD-1); build reproducible with version pinning",
+      "license_source": "PASS — Apache-2.0 formula; SBOM generated with sentinel/no-key checks (B-04)",
+      "security": "PASS — ad-hoc signing disclosed (Developer ID codesign/notarization/Gatekeeper = PR-1 DEFERRED per OD-P0-B-LOCAL-01, never simulated); packaged leak scan B-27 hits 0",
+      "architecture": "PASS — PyInstaller --onedir arm64; bundled runtime without user Node/Python; local test tap only (public tap PR-4-gated, not created)",
+      "maintainability": "PASS — formula template + harness render version/url/sha256; upgrade/rollback path proven; ADR record: PyInstaller chosen per packet §5.1",
+      "performance_capacity": "PASS — install 0.3s + start-to-interactive 3.36s (OD-1 ≤300s); no G-CAP scenario depends on packaging"
+    },
+    "runs": [
+      "docs/evidence/phase0/B-release/20261123T130716Z (LOCAL_SELF_USE_PASS)",
+      "docs/evidence/phase0/B-release/20261123T101440Z (BLOCKED_GATES predecessor, retained)"
+    ]
+  }
+}

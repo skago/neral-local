@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "module": "apps/cli",
+  "tier": "production-shaped",
+  "source/licenses": {
+    "provenance": "local-native (authored in this repository; no Cloud history, keys, or private configuration)",
+    "license": "Apache-2.0 (repo LICENSE, OD-6)",
+    "spdx": "Apache-2.0",
+    "cloud_private_history_or_keys": "none"
+  },
+  "ownership_transfer": {
+    "kind": "local-native",
+    "source_sha": null,
+    "target_sha": "42d18dc",
+    "reviewer": null,
+    "note": "No cloud→local transfer: the CLI (start/init/config/status/doctor/backup/export/logs/reset-session + unauthorized negatives) was implemented locally under OD-P0-E-INIT-01 and OD-P0-B-LOCAL-01."
+  },
+  "tests": [
+    "tests/runtime/test_b_init.py (production init, keychain, config refusals, unauthorized negatives)",
+    "poc/phase0/E-runtime matrix CLI legs (start exit codes 3/4/8, foreground SIGINT/SIGTERM 130/0, single-instance)",
+    "poc/phase0/B-release lifecycle harness CLI legs (init through brew-installed binary, reinstall re-bootstrap)"
+  ],
+  "reviewer": "DeepSeek (independent reviewer — E result review and engineering gates recorded in docs/governance/PROGRAM_STATE.md)",
+  "decision": "promote",
+  "evidence": {
+    "gate_criteria": {
+      "quality": "PASS — pytest green (125 passed at CAP candidate); key CLI paths covered by test_b_init.py and the E matrix; no POC-ONLY switches or debug bypasses in neral_cli",
+      "license_source": "PASS — Apache-2.0, local-native provenance, no Cloud imports",
+      "security": "PASS — C security defaults intact; config key entry is interactive getpass → macOS Keychain only (never argv/env/files/logs, B-27/B-33); non-tty stdin refuses fail-closed",
+      "architecture": "PASS — no DB/Redis/Docker/Node runtime; control socket + d-readonly seam only; no Cloud Auth/Billing/Quota/Admin/Monitoring dependencies",
+      "maintainability": "PASS — module README present; independent DeepSeek reviews recorded; unauthorized-command surface is an explicit contract (exit 2)",
+      "performance_capacity": "PASS — CLI legs inside G-CAP PASS (cold start S2 p95 1.69s ≤3s; backup via CLI 53.3s ≤120s)"
+    },
+    "runs": [
+      "docs/evidence/phase0/E-runtime/20261122T015943Z (G-E PASS)",
+      "docs/evidence/phase0/B-release/20261123T130716Z (LOCAL_SELF_USE_PASS)",
+      "docs/evidence/phase0/CAP/20261123T150726Z (G-CAP evidence, validator PASS)"
+    ]
+  }
+}
