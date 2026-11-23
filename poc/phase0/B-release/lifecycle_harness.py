@@ -28,15 +28,16 @@ REPO = Path(__file__).resolve().parents[3]
 FORMULA_TEMPLATE = REPO / "packaging/homebrew/neral-local.rb"
 V1 = "0.1.0-poc-b"
 V2 = "0.1.1-poc-b"
-TAP_NAME = "neral-local-tap"
+TAP_NAME = "neral-local/tap"  # brew taps need <user>/<repo>
 FORMULA = "neral-local"
 
 
-def run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
-    env = {**os.environ,
-           "NERAL_NO_OPEN": "1",
-           "PATH": os.environ.get("PATH", "/usr/bin:/bin:/usr/local/bin")}
-    result = subprocess.run(cmd, capture_output=True, text=True, env=env, **kw)
+def run(cmd: list[str], env: dict | None = None, **kw) -> subprocess.CompletedProcess:
+    merged = {**os.environ, "NERAL_NO_OPEN": "1",
+              "PATH": os.environ.get("PATH", "/usr/bin:/bin:/usr/local/bin")}
+    if env:
+        merged.update(env)
+    result = subprocess.run(cmd, capture_output=True, text=True, env=merged, **kw)
     return result
 
 
@@ -136,13 +137,30 @@ def main(argv: list[str]) -> int:
         _, v2_tar = build_version(V2, workdir)
         steps["build"] = {"v1_sha256": shasum(v1_tar), "v2_sha256": shasum(v2_tar)}
 
-        # 2) local test tap
-        tap_dir = Path.home() / ("Library/Homebrew/Library/Taps/" + TAP_NAME)
-        if tap_dir.exists():
-            shutil.rmtree(tap_dir)
-        (tap_dir / "Formula").mkdir(parents=True)
-        (tap_dir / "Formula" / f"{FORMULA}.rb").write_text(
+        # 2) local test tap: build a source git repo, then `brew tap` it
+        # so brew clones it locally (no GitHub round-trip)
+        tap_repo = workdir / "tap"
+        (tap_repo / "Formula").mkdir(parents=True)
+        (tap_repo / "Formula" / f"{FORMULA}.rb").write_text(
             formula_text(V1, v1_tar), encoding="utf-8")
+        for git_cmd in (
+                ["git", "init", "-q", "-b", "main"], ["git", "add", "."],
+                ["git", "-c", "user.name=neral-lifecycle",
+                 "-c", "user.email=lifecycle@neral.invalid",
+                 "commit", "-qm", "v1"]):
+            run(git_cmd, cwd=tap_repo)
+        brew_repo = Path(run(["brew", "--repository"]).stdout.strip())
+        # brew normalizes the clone dir to homebrew-<repo>
+        tap_dir = brew_repo / "Library/Taps" / "neral-local" / "homebrew-tap"
+        if tap_dir.parent.exists():
+            shutil.rmtree(tap_dir.parent)
+        tapped = run(["brew", "tap", TAP_NAME, str(tap_repo)])
+        steps["brew_tap"] = {"exit": tapped.returncode,
+                             "stderr": tapped.stderr[-300:]}
+        if tapped.returncode != 0:
+            receipt["fail_step"] = "brew_tap"
+            print(json.dumps(receipt, indent=2))
+            return 1
         steps["tap_created"] = str(tap_dir)
 
         # 3) brew install (timed: B-11 install leg) + init + start
@@ -197,9 +215,11 @@ def main(argv: list[str]) -> int:
             print(json.dumps(receipt, indent=2))
             return 1
 
-        # 5) failed upgrade (B-19): corrupt sha256 -> brew refuses; old
-        # version still runs; Vault intact
-        broken = (formula_text(V2, v2_tar)
+        # 5) failed upgrade (B-19): version bump with a corrupt sha256 on
+        # a nonexistent artifact -> brew refuses; old version still runs;
+        # Vault intact (bump is required: an already-installed version
+        # short-circuits without touching the archive)
+        broken = (formula_text("0.1.2-poc-b-broken", v2_tar)
                   .replace(shasum(v2_tar), "0" * 64))
         (tap_dir / "Formula" / f"{FORMULA}.rb").write_text(broken, encoding="utf-8")
         failed = brew("upgrade", "-v", f"{TAP_NAME}/{FORMULA}")

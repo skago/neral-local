@@ -10,7 +10,7 @@ class NeralLocal < Formula
   sha256 "REPLACE_WITH_SHA256"
   license "Apache-2.0"
 
-  depends_on macos: ">= :sonoma"
+  depends_on macos: :sequoia
   depends_on arch: :arm64
 
   def install
