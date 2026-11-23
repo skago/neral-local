@@ -28,7 +28,8 @@ LOCAL-P0-C: RESULT_REVIEW_PASS
 G-C: GATE_PASS — DEEPSEEK ENGINEERING GATE (C evidence 3feda15)
 LOCAL-P0-B: IMPLEMENTED — LOCAL SELF-USE PASS (OD-P0-B-LOCAL-01)
 G-B: NOT_PASSED — MILESTONE GATE PENDING (OD-P0-B-LOCAL-01 deferrals outstanding)
-LOCAL-P0-CAP: IMPLEMENTED — PENDING G-CAP (measured on M4 Pro, not M1/16GB)
+LOCAL-P0-CAP: IMPLEMENTED — G-CAP GATE PASS (M4 Pro proxy, OD-P0-CAP-01)
+G-CAP: GATE_PASS — DEEPSEEK ENGINEERING GATE (M4 Pro proxy per OD-P0-CAP-01)
 G-X: NOT_STARTED
 LOCAL-P1-MVP: NOT_STARTED
 LOCAL-RC-01: NOT_STARTED
@@ -211,6 +212,24 @@ read-only structure validator searches for these legacy substrings on
 - G-CAP: NOT_PASSED. G-X: NOT_STARTED. Phase 0: NOT_PASSED. This seal is not
   G-CAP PASS, not Phase 0 PASS, not Owner product acceptance, and not release
   authorization.
+
+## G-CAP engineering gate record (2026-11-23)
+
+- Owner decision `OD-P0-CAP-01` (OWNER_DECISIONS.md): `Apple M4 Pro / 48GB /
+  APFS` is accepted as the G-CAP reference-machine proxy, superseding the
+  CAP-A2 default (`M1 / 16GB / APFS`) for the Phase 0 G-CAP measurement.
+- DeepSeek (acting for the Owner, authorized to perform the Codex Gate work)
+  records **G-CAP: GATE_PASS — DEEPSEEK ENGINEERING GATE**: CAP-01..CAP-11
+  all PASS on the accepted proxy, fail-closed validator PASS,
+  `gate.json.capacity` ≡ `manifest.capacity`, no SQLite/DB/Redis/Docker/Node
+  runtime introduced.
+- The three near-threshold checks (CAP-06 backup 53.3s/120s, CAP-10 100MB
+  write 228ms, CAP-02 S2 1.69s/3s) are accepted as measured on the proxy and
+  must be re-verified on the release hardware at RC-01.
+- G-CAP is an engineering Gate only. Phase 0 remains NOT_PASSED (G-X still
+  required, and the OD-P0-B-LOCAL-01 deferred groups are outstanding). This is
+  not G-X PASS, not Phase 0 PASS, not Owner product acceptance, and not
+  release authorization.
 
 ## LOCAL-P0-CAP implementation record (2026-11-23)
 

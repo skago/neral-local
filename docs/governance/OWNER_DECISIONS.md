@@ -19,6 +19,7 @@
 | OD-P0-E-INIT-01 | Defer the complete production `neral init` contract from P0-E to P0-B after P0-C (see below) | APPROVED |
 | OD-P0-E-REMEDIATION-02 | Preserve the failed E corrective history and authorize a bounded second remediation (see below) | APPROVED |
 | OD-P0-B-LOCAL-01 | Local self-use scope for LOCAL-P0-B: defer signing (PR-1), clean-Mac (PR-5), CI (PR-3), and formula style/audit (B-25); run BYOK (PR-2) with the Owner's existing key | APPROVED |
+| OD-P0-CAP-01 | Accept Apple M4 Pro / 48GB / APFS as the G-CAP reference-machine proxy (CAP-A2 was M1/16GB) | APPROVED |
 
 `LOCAL-GOV-00` is approved by Owner on 2026-11-20 according to the governance
 document status. This file records decisions only; it contains no credentials or
@@ -197,3 +198,18 @@ Owner approved these exact clauses:
 This decision re-scopes LOCAL-P0-B for the Owner's local self-use only. It is
 not G-B PASS, not Phase 0 PASS, not Owner product acceptance, and not release
 authorization. G-B and the deferred items remain for the later milestone node.
+
+## OD-P0-CAP-01 — G-CAP reference-machine proxy (2026-11-23)
+
+Owner approved these exact clauses:
+
+1. Accept `Apple M4 Pro / 48GB / APFS` as the G-CAP reference-machine proxy,
+   superseding the CAP-A2 default (`Apple Silicon M1 / 16GB / APFS`) for the
+   Phase 0 G-CAP measurement.
+2. The M4 Pro measurements (`docs/evidence/phase0/CAP/20261123T150726Z/`) are
+   the authoritative G-CAP evidence. The near-threshold checks (CAP-06 backup
+   53.3s/120s, CAP-10 100MB write 228ms, CAP-02 S2 cold start 1.69s/3s) are
+   accepted as measured on the proxy and must be re-verified on the release
+   hardware at RC-01.
+3. This is a Phase 0 measurement-scope decision only — not G-X PASS, not
+   Phase 0 PASS, not Owner product acceptance, and not release authorization.

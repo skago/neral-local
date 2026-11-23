@@ -202,6 +202,7 @@ def main() -> int:
             "test: finalize LOCAL-P0-CAP evidence candidate",
             "fix: correct LOCAL-P0-CAP capacity PoC",
             "chore: seal LOCAL-P0-CAP capacity status",
+            "chore: record G-CAP engineering gate",
         }
         for subject in history:
             if subject and subject not in allowed:
