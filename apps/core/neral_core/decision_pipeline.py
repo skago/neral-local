@@ -36,6 +36,9 @@ from storage.filesystem.neral_vault.coordinator import append_decision_event
 from storage.filesystem.neral_vault.events import parse_log
 from storage.filesystem.neral_vault.vault import Vault
 
+import os
+import stat
+
 CANCEL_CHECK = Callable[[], bool]
 PROVIDER_CALL = Callable[[str, CANCEL_CHECK | None], dict]
 
@@ -346,18 +349,23 @@ class DecisionPipeline:
             log = decision_dir / "events.jsonl"
             title = ""
             stage = "draft"
+            outcome_summary = ""
             if log.is_file():
                 for event in parse_log(log.read_bytes()).events:
                     if event["type"] == "problem.recorded":
                         title = event["payload"].get("title", "")
                     if event["type"] == "analysis.ready":
-                        stage = "analyzed"
-                    if event["type"] == "outcome.recorded":
+                        stage = "analysis_ready"
+                    if event["type"] == "decision.recorded":
                         stage = "decided"
+                    if event["type"] == "outcome.recorded":
+                        stage = "outcome_recorded"
+                        outcome_summary = str(event["payload"].get("summary", ""))
                     if event["type"] == "outcome.review":
-                        stage = "reviewed"
+                        stage = "review_ready"
             rows.append({"thread_id": decision_dir.name, "title": title,
                          "phase": stage, "lifecycle_stage": stage,
+                         "outcome_summary": outcome_summary,
                          "event_count": m.get("event_count", 0),
                          "updated_at": c.get("updated_at", "")})
         return rows
@@ -368,6 +376,72 @@ class DecisionPipeline:
         if self._find(decision_id, "analysis.ready") is not None:
             events.append({"event": "analysis_ready", "sequence": 2})
         return events
+
+    # ---- S4: real doctor ---------------------------------------------------
+
+    def doctor(self) -> dict:
+        """Real `neral doctor` health for Settings (S4).
+
+        Vault integrity (identity readable, schema 1, log sample healthy),
+        provider config + key_present (the key itself NEVER leaves the
+        Keychain — only the boolean crosses this boundary), and observed
+        permissions vs the B-14 baseline (0700 vault / 0600 vault.json).
+        Zero-leak: no key material, no prompt, no nonce in the payload.
+        """
+        vault_ok = True
+        detail = ""
+        try:
+            identity = Vault.open(self.vault_root).require_identity()
+            if identity.get("schema_version") != 1:
+                vault_ok = False
+                detail = f"schema {identity.get('schema_version')}"
+        except Exception as exc:  # noqa: BLE001 — report, never crash Settings
+            vault_ok = False
+            detail = f"{type(exc).__name__}"
+        healthy_logs = True
+        decisions = self.vault_root / "decisions"
+        if decisions.is_dir():
+            for decision_dir in sorted(decisions.iterdir())[:50]:
+                log = decision_dir / "events.jsonl"
+                if log.is_file() and parse_log(log.read_bytes()).state != "healthy":
+                    healthy_logs = False
+                    break
+        vault_ok = vault_ok and healthy_logs
+
+        stored = read_provider(self.runtime_root, self.vault_id)
+        provider = {
+            "configured": stored is not None,
+            "provider_type": (stored or {}).get("provider_type"),
+            "base_url": (stored or {}).get("base_url"),
+            "model": (stored or {}).get("model"),
+            "key_present": bool((stored or {}).get("key_present")),
+            "ready": bool((stored or {}).get("ready")),
+        }
+        hint = None
+        if not provider["configured"]:
+            hint = "No provider configured. Run `neral config` to store your BYOK key in the macOS Keychain."
+        elif not provider["ready"]:
+            hint = "Provider key missing. Run `neral config` again to re-store the key."
+
+        def mode_of(path: Path) -> str:
+            return oct(stat.S_IMODE(path.stat().st_mode)) if path.exists() else "missing"
+
+        vault_json = self.vault_root / "vault.json"
+        permissions = {
+            "vault_root": mode_of(self.vault_root),
+            "vault_json": mode_of(vault_json),
+            "ok": (mode_of(self.vault_root) == "0o700"
+                   and mode_of(vault_json) == "0o600"),
+            "baseline": {"vault_root": "0o700", "vault_json": "0o600"},
+        }
+        return {
+            "healthy": vault_ok,
+            "vault": {"ok": vault_ok, "root": str(self.vault_root),
+                      "detail": detail},
+            "provider": provider,
+            "permissions": permissions,
+            "hint": hint,
+        }
 
 
 def json_loads(data: bytes) -> dict:

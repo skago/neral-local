@@ -110,6 +110,9 @@ function Home() {
                 <button onClick={() => navigate(`/workspace/${encodeURIComponent(thread.thread_id)}`)}>
                   <span className="thread-title">{thread.title || thread.title_preview || "Untitled Decision"}</span>
                   <span className="thread-phase">{thread.phase.replaceAll("_", " ")}</span>
+                  {thread.outcome_summary ? (
+                    <span className="thread-outcome">{thread.outcome_summary}</span>
+                  ) : null}
                 </button>
               </li>
             ))}
@@ -190,7 +193,19 @@ function Workspace({ id }: { id: string }) {
 }
 
 function Settings() {
-  const [data, setData] = useState<{ vault: string; provider: string; status: string } | null>(null);
+  const [data, setData] = useState<{
+    vault: string;
+    provider: string;
+    status: string;
+    hint?: string;
+    doctor?: {
+      healthy: boolean;
+      vault: { ok: boolean; root: string; detail: string };
+      provider: { configured: boolean; base_url?: string; model?: string; key_present: boolean; ready: boolean };
+      permissions: { vault_root: string; vault_json: string; ok: boolean; baseline: Record<string, string> };
+      hint?: string;
+    };
+  } | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
     localApi.settings().then(setData).catch((err) => setError(err instanceof Error ? err.message : "Unable to load settings"));
@@ -201,7 +216,15 @@ function Settings() {
         <p className="eyebrow">Local settings</p>
         <h1>Settings</h1>
         {error ? <ErrorNote message={error} /> : null}
-        {data ? <dl className="settings"><dt>Vault</dt><dd>{data.vault}</dd><dt>Provider</dt><dd>{data.provider}</dd><dt>Status</dt><dd>{data.status}</dd></dl> : <p className="muted">Loading…</p>}
+        {data ? (
+          <>
+            <dl className="settings"><dt>Vault</dt><dd>{data.vault}</dd><dt>Provider</dt><dd>{data.provider}</dd><dt>Status</dt><dd>{data.status}</dd></dl>
+            {data.doctor?.permissions ? (
+              <p className="muted">Permissions: vault {data.doctor.permissions.vault_root}, vault.json {data.doctor.permissions.vault_json}{data.doctor.permissions.ok ? " (baseline met)" : " (baseline 0700/0600 not met)"}</p>
+            ) : null}
+            {data.hint ? <p className="hint" role="note">{data.hint}</p> : null}
+          </>
+        ) : <p className="muted">Loading…</p>}
       </section>
     </Shell>
   );

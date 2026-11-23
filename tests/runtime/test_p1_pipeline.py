@@ -260,6 +260,67 @@ def test_web_surface_production_path_end_to_end(tmp_path, monkeypatch):
     assert "analysis_ready" in r.text
 
 
+def test_doctor_reports_vault_provider_permissions(tmp_path, monkeypatch):
+    import apps.core.neral_core.decision_pipeline as dp
+
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("Standup", PROBLEM)
+    pipeline.analyze(did)
+    pipeline.decide(did, "keep 10am")
+    pipeline.outcome(did, "standup stayed at 10am")
+
+    # unconfigured provider -> actionable hint, key never touched
+    report = pipeline.doctor()
+    assert report["healthy"] is True
+    assert report["provider"]["configured"] is False
+    assert report["provider"]["key_present"] is False
+    assert report["hint"] and "neral config" in report["hint"]
+    assert report["permissions"]["vault_root"] and report["permissions"]["vault_json"]
+    # zero-leak: the fake key sentinel never appears in the doctor payload
+    import json
+    assert FAKE_KEY not in json.dumps(report)
+
+    # configured provider (monkeypatched read_provider; key stays Keychain-side)
+    monkeypatch.setattr(dp, "read_provider", lambda rt, vid: {
+        "provider_type": "openai-compat", "base_url": "https://api.example.test",
+        "model": "test-model", "key_present": True, "ready": True})
+    report = pipeline.doctor()
+    assert report["provider"]["configured"] is True
+    assert report["provider"]["key_present"] is True
+    assert report["provider"]["ready"] is True
+    assert report["hint"] is None
+
+
+def test_list_threads_carries_outcome_summary(tmp_path):
+    # S4 MVP history subset: the Home list rows carry each completed
+    # decision's outcome summary (no separate History surface — that is
+    # the Phase 2 EXCLUDE HistoryPage)
+    pipeline, calls = make_pipeline(tmp_path)
+    done = pipeline.create_problem("Standup", PROBLEM)
+    pipeline.analyze(done)
+    pipeline.decide(done, "keep 10am")
+    pipeline.outcome(done, "standup stayed at 10am")
+    pending = pipeline.create_problem("Hiring", "hire or not")
+    rows = {r["thread_id"]: r for r in pipeline.list_threads()}
+    assert rows[done]["phase"] == "outcome_recorded"
+    assert rows[done]["outcome_summary"] == "standup stayed at 10am"
+    assert rows[pending]["outcome_summary"] == ""
+    assert rows[pending]["phase"] == "draft"
+
+
+def test_settings_endpoint_real_doctor(tmp_path):
+    client, headers, state = _bootstrap_client(tmp_path)
+    r = client.get("/api/local/settings")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] in ("ready", "action needed", "vault unhealthy")
+    assert body["hint"] and "neral config" in body["hint"]
+    assert body["doctor"]["provider"]["configured"] is False
+    assert body["doctor"]["permissions"]["vault_root"]
+    # zero-leak: the settings payload never contains key material
+    assert FAKE_KEY not in r.text
+
+
 def test_web_surface_fixture_path_unaffected(tmp_path, monkeypatch):
     # POC harness path: fixture env set -> pipeline stays off
     fixture = Path(__file__).resolve().parents[2] / "poc/phase0/A-web/fixture.py"

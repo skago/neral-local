@@ -29,7 +29,13 @@ def files() -> list[Path]:
         for name in names:
             path = Path(base) / name
             rel = path.relative_to(ROOT)
-            if str(rel).startswith("docs/evidence/runs/"):
+            # Raw evidence runs are gitignored (repo policy) and may hold
+            # hundreds of thousands of dataset files (CAP S0..S3): boundary
+            # rules target the product tree, not raw run contents. Skip the
+            # whole evidence root (extends the original docs/evidence/runs/
+            # skip; prune the directory so os.walk never descends).
+            if str(rel) == "docs/evidence" or str(rel).startswith("docs/evidence/"):
+                dirs[:] = []
                 continue
             if path.is_symlink():
                 result.append(path)
@@ -215,6 +221,7 @@ def main() -> int:
             "chore: record LOCAL-P1-MVP S2 review",
             "feat: add LOCAL-P1-MVP real workspace",
             "chore: record LOCAL-P1-MVP S3 review",
+            "feat: add LOCAL-P1-MVP settings history",
         }
         for subject in history:
             if subject and subject not in allowed:

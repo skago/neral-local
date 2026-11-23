@@ -4,6 +4,7 @@ export type ThreadSummary = {
   title_preview?: string;
   phase: string;
   updated_at: string;
+  outcome_summary?: string;
   archived?: boolean;
 };
 
@@ -94,6 +95,9 @@ export const localApi = {
         title: typeof row.title === "string" ? row.title : "",
         phase: typeof row.phase === "string" ? row.phase : "draft",
         updated_at: typeof row.updated_at === "string" ? row.updated_at : "",
+        outcome_summary: typeof row.outcome_summary === "string" && row.outcome_summary
+          ? row.outcome_summary
+          : undefined,
       })),
     };
   },
@@ -123,5 +127,18 @@ export const localApi = {
   outcome: (id: string, summary: string) =>
     mutateThread(`/api/v1/threads/${encodeURIComponent(id)}/outcome`, { summary }),
   review: (id: string) => mutateThread(`/api/v1/threads/${encodeURIComponent(id)}/review`),
-  settings: () => request<{ vault: string; provider: string; status: string }>("/api/local/settings"),
+  settings: () =>
+    request<{
+      vault: string;
+      provider: string;
+      status: string;
+      hint?: string;
+      doctor?: {
+        healthy: boolean;
+        vault: { ok: boolean; root: string; detail: string };
+        provider: { configured: boolean; provider_type?: string; base_url?: string; model?: string; key_present: boolean; ready: boolean };
+        permissions: { vault_root: string; vault_json: string; ok: boolean; baseline: Record<string, string> };
+        hint?: string;
+      };
+    }>("/api/local/settings"),
 };

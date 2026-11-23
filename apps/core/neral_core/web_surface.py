@@ -75,11 +75,34 @@ async def health(_: Request) -> JSONResponse:
     return _json({"ok": True, "runtime": "local", "surface": "a-static"})
 
 
-async def settings(_: Request) -> JSONResponse:
+async def settings(request: Request) -> JSONResponse:
+    pipeline = getattr(request.app.state, "pipeline", None)
+    if pipeline is None:
+        # POC/fixture path: static synthetic payload (never production)
+        return _json({
+            "vault": "local",
+            "provider": "not-configured",
+            "status": "local-synthetic",
+        })
+    # S4 production path: real doctor health. Zero-leak: the provider key
+    # never leaves the Keychain (only key_present crosses), and no prompt
+    # or nonce appears in the payload.
+    doctor = await asyncio.to_thread(pipeline.doctor)
+    provider = doctor["provider"]
+    provider_label = "not configured"
+    if provider["configured"]:
+        provider_label = (f"{provider['model'] or 'unknown model'} via "
+                          f"{provider['base_url'] or 'unknown endpoint'}"
+                          + (" (key present)" if provider["key_present"]
+                             else " (key missing)"))
+    status = "ready" if (doctor["healthy"] and provider["ready"]) else (
+        "vault unhealthy" if not doctor["healthy"] else "action needed")
     return _json({
-        "vault": "local",
-        "provider": "not-configured",
-        "status": "local-synthetic",
+        "vault": f"{doctor['vault']['root']} ({'healthy' if doctor['healthy'] else 'unhealthy'})",
+        "provider": provider_label,
+        "status": status,
+        "doctor": doctor,
+        "hint": doctor["hint"],
     })
 
 
