@@ -233,7 +233,7 @@ package scan. Without PR-5 the whole block stays `BLOCKED`.
 ## 8. Evidence contract
 
 ```text
-docs/evidence/phase0/B-packaging/<run-id>/
+docs/evidence/phase0/B-release/<run-id>/
   manifest.json
   evidence-index.json
   artifact-manifest.json        # version, arch, files, sha256, sizes
