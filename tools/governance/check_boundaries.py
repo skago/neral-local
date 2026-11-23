@@ -189,6 +189,10 @@ def main() -> int:
             "chore: record LOCAL-P0-C and B gates",
             "fix: correct LOCAL-P0-B packaging PoC",
             "chore: record LOCAL-P0-B local self-use directive",
+            # OD-P0-B-LOCAL-01 local self-use continuation subjects
+            "feat: add LOCAL-P0-B deferred gate semantics",
+            "feat: add LOCAL-P0-B byok live verification",
+            "test: finalize LOCAL-P0-B byok evidence",
         }
         for subject in history:
             if subject and subject not in allowed:

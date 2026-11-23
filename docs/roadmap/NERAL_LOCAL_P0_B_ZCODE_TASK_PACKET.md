@@ -68,6 +68,34 @@ provider configuration entry, and installation experience.
   the milestone engineering node per the Owner directive; this packet does not
   claim `G-B`, Phase 0 PASS, Owner product acceptance, or release.
 
+### 3.1 Local self-use DEFERRED semantics (OD-P0-B-LOCAL-01)
+
+Owner decision `OD-P0-B-LOCAL-01` (2026-11-23, OWNER_DECISIONS.md — the OD
+remains authoritative over this summary) adds a DEFERRED status for the
+local self-use scope only:
+
+- DEFERRED (not BLOCKED, and never fabricated as PASS) applies to exactly:
+  - signing / notarization / Gatekeeper — PR-1 (B-05/B-06/B-07);
+  - clean-Mac protocol — PR-5 (B-02/B-11/B-23 and the §7 clean-Mac run);
+  - CI runner legs — PR-3 (the CI leg of B-01, disclosed in the B-01
+    observed note);
+  - formula style/audit — B-25 (`brew audit --strict`/`style`/`test`).
+- A deferred check reports `DEFERRED` with a machine-checkable
+  `deferred_reason` naming `OD-P0-B-LOCAL-01` and its gate; the manifest
+  carries `od_reference: OD-P0-B-LOCAL-01`. The validator
+  (`poc/phase0/B-release/evidence_runner.py`) rejects DEFERRED outside this
+  set, DEFERRED without the OD+gate reason, simulated PASS on a deferred
+  check, and BLOCKED where the OD defers.
+- DEFERRED is a deferral to the later milestone node, not a waiver: B-11
+  remains never-waivable, and no deferred check may ever count as PASS.
+- The local self-use verdict `LOCAL_SELF_USE_PASS` requires every
+  non-deferred check to PASS (BYOK PR-2 group included, run live per the
+  OD) and carries no BLOCKED check; verdict `PASS` (milestone shape)
+  additionally requires zero deferrals.
+- G-B and the deferred items remain for the later milestone node; the local
+  self-use verdict is not G-B PASS, not Phase 0 PASS, and not release
+  authorization.
+
 ## 4. Scope and product surface
 
 In scope:
@@ -177,7 +205,10 @@ observation only. Ollama model download excluded and disclosed.
 
 Classes: B-01..B-38 `REQUIRED`; B-11b `OBSERVATIONAL`; B-11 and B-33 never
 waivable; B-33 is a derived aggregate (top level counts 1; B-33a/B-33b are
-subcases).
+subcases). Under OD-P0-B-LOCAL-01 the four deferred groups (§3.1) report
+`DEFERRED` with OD+gate reasons in the local self-use scope — never PASS,
+never simulated; every other PR-gated check stays honestly BLOCKED when its
+gate is absent.
 
 | ID | Case | Expected | Gate |
 |---|---|---|---|
@@ -228,7 +259,10 @@ new macOS user, network available. Steps per plan §8.9: install → init →
 start → interactive ≤300 s → doctor → synthetic Decision + Outcome + deep-link
 refresh → upgrade → repeat → failed upgrade → uninstall → reinstall. Record
 `command -v node`, system-Python non-use via PATH sanitization + process tree +
-package scan. Without PR-5 the whole block stays `BLOCKED`.
+package scan. Without PR-5 the whole block stays `BLOCKED`; under
+OD-P0-B-LOCAL-01 (§3.1) the clean-Mac run (B-02/B-11/B-23 and this §7 block)
+is `DEFERRED` for the local self-use scope and moves to the later milestone
+node — never PASS, never simulated.
 
 ## 8. Evidence contract
 
@@ -255,7 +289,9 @@ docs/evidence/phase0/B-release/<run-id>/
 - Fail-closed validator `poc/phase0/B-release/evidence_runner.py` enforces:
   exact B-01..B-38 inventory; PASS only with real observed evidence; PR-gated
   checks must be `BLOCKED` (never PASS/simulated) with machine-checkable
-  reasons; B-33 aggregate derivation rule; artifact hash/size match;
+  reasons; OD-P0-B-LOCAL-01 DEFERRED semantics (§3.1) — deferred set,
+  OD+gate reason, no simulated PASS, no BLOCKED-where-deferred, B-01 CI-leg
+  note; B-33 aggregate derivation rule; artifact hash/size match;
   manifest/index candidate agreement; no post-evidence commit.
 - Raw runs are gitignored (repo policy); accepted-sealing is a later task.
 - Every attempted run is retained; failed runs disclosed, never deleted.
