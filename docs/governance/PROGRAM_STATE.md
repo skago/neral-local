@@ -28,7 +28,8 @@ LOCAL-P0-C: RESULT_REVIEW_PASS
 G-C: GATE_PASS — DEEPSEEK ENGINEERING GATE (C evidence 3feda15)
 LOCAL-P0-B: IMPLEMENTED — LOCAL SELF-USE PASS (OD-P0-B-LOCAL-01)
 G-B: NOT_PASSED — MILESTONE GATE PENDING (OD-P0-B-LOCAL-01 deferrals outstanding)
-LOCAL-P0-CAP/X: NOT_STARTED
+LOCAL-P0-CAP: IMPLEMENTING
+G-X: NOT_STARTED
 LOCAL-P1-MVP: NOT_STARTED
 LOCAL-RC-01: NOT_STARTED
 OD-1/2/4/5/6: APPROVED
@@ -165,6 +166,18 @@ single `LOCAL-P0-E:` line inside the Status block above.
 - G-B: NOT_PASSED. Phase 0: NOT_PASSED. This seal is not G-B PASS, not
   Phase 0 PASS, not Owner product acceptance, and not release
   authorization.
+
+## LOCAL-P0-CAP start record (2026-11-23)
+
+- Owner approved the LOCAL-P0-CAP task packet (2026-11-23). DeepSeek preflight
+  `LOCAL-P0-CAP TASK PACKET PREFLIGHT PASS` (thresholds OD-2/CAP-A1..A6;
+  G-CAP is a blocking Gate, no downgrade/sign-off; CAP-A6 no
+  SQLite/DB/Redis/Docker/Node runtime; fail-closed verdict, script-derived).
+- Branch `poc/cap-capacity` created from `4f9e1df` (B local self-use candidate
+  `f3766bd` + governance seal `1c9a616` + CAP task packet).
+- Task packet: `docs/roadmap/NERAL_LOCAL_P0_CAP_ZCODE_TASK_PACKET.md`.
+- G-CAP: NOT_PASSED. Phase 0: NOT_PASSED. This record is not G-CAP PASS, not
+  Owner product acceptance, and not release authorization.
 
 ## LOCAL-P0-C implementation record and Owner review-deferral directive (2026-11-23)
 

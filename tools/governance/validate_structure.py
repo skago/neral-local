@@ -106,7 +106,7 @@ def main() -> int:
         # PROGRAM_STATE substring is retained on poc/bootstrap; the D branch
         # requires exactly the reviewed D transition states. Arbitrary states
         # are never accepted.
-        if branch not in {"main", "poc/bootstrap", "poc/d-vault", "poc/e-runtime", "poc/a-static-ui", "poc/c-localhost-security", "poc/b-packaging"}:
+        if branch not in {"main", "poc/bootstrap", "poc/d-vault", "poc/e-runtime", "poc/a-static-ui", "poc/c-localhost-security", "poc/b-packaging", "poc/cap-capacity"}:
             errors.append(f"unexpected branch: {branch}")
         program_state = (ROOT / "docs/governance/PROGRAM_STATE.md").read_text(encoding="utf-8")
         if branch == "poc/b-packaging":
@@ -141,6 +141,14 @@ def main() -> int:
                 errors.append("PROGRAM_STATE lacks the Codex engineering-gate record on poc/d-vault")
             if "LOCAL-BOOT-01: IMPLEMENTED_PENDING_REVIEW" not in program_state:
                 errors.append("PROGRAM_STATE lost the retained Bootstrap history states")
+        elif branch == "poc/cap-capacity":
+            if "LOCAL-P0-CAP: IMPLEMENTING" not in program_state:
+                errors.append("PROGRAM_STATE lacks an authorized LOCAL-P0-CAP state on poc/cap-capacity")
+            if "OD-P0-B-LOCAL-01" not in program_state:
+                errors.append("PROGRAM_STATE lacks the canonical OD-P0-B-LOCAL-01 record")
+            for stale in ("LOCAL-P0-CAP/X: NOT_STARTED",):
+                if stale in program_state:
+                    errors.append(f"PROGRAM_STATE carries stale state {stale}")
         elif "LOCAL-BOOT-01: IMPLEMENTED_PENDING_REVIEW" not in program_state:
             errors.append("PROGRAM_STATE lacks candidate state")
     except RuntimeError as exc:
