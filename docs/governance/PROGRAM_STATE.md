@@ -28,7 +28,7 @@ LOCAL-P0-C: RESULT_REVIEW_PASS
 G-C: GATE_PASS — DEEPSEEK ENGINEERING GATE (C evidence 3feda15)
 LOCAL-P0-B: IMPLEMENTED — LOCAL SELF-USE PASS (OD-P0-B-LOCAL-01)
 G-B: NOT_PASSED — MILESTONE GATE PENDING (OD-P0-B-LOCAL-01 deferrals outstanding)
-LOCAL-P0-CAP: IMPLEMENTED — EVIDENCE RUN PENDING (binding the finalize commit)
+LOCAL-P0-CAP: IMPLEMENTED — PENDING G-CAP (measured on M4 Pro, not M1/16GB)
 G-X: NOT_STARTED
 LOCAL-P1-MVP: NOT_STARTED
 LOCAL-RC-01: NOT_STARTED
@@ -179,6 +179,38 @@ read-only structure validator searches for these legacy substrings on
 - Task packet: `docs/roadmap/NERAL_LOCAL_P0_CAP_ZCODE_TASK_PACKET.md`.
 - G-CAP: NOT_PASSED. Phase 0: NOT_PASSED. This record is not G-CAP PASS, not
   Owner product acceptance, and not release authorization.
+
+## LOCAL-P0-CAP governance seal (2026-11-23)
+
+- DeepSeek (acting for the Owner) independently verified the run:
+  **CAP-01..CAP-11 all PASS** (PoC engineering measurement), verdict `PASS`,
+  fail-closed validator PASS, `gate.json.capacity` ≡ `manifest.capacity`.
+- Candidate: `0d1bcd3fc3050577e1f73c7bffb63c7a4a785c5e`
+  (`fix: correct LOCAL-P0-CAP capacity PoC`), branch `poc/cap-capacity`, no
+  commit after evidence.
+- Evidence run: `docs/evidence/phase0/CAP/20261123T150726Z/` (gitignored,
+  retained). manifest SHA-256
+  `5dbc01cb247e8fba9fb7775458aade25274bc9fffd573b14fe54b241cee2812e`;
+  evidence-index SHA-256
+  `8f044087dbfa535c9b02ee82435e5628181f7ec57f6aca29194b0896fc9581d6`;
+  gate.json SHA-256
+  `d8b1daffd4b6959fa58df82603541f80c6ef2ada18bc62f36162e4924bc38029`.
+- **G-CAP: NOT_PASSED — reference-machine deviation.** Measured on
+  `Apple M4 Pro / 48GB / APFS`, not the CAP-A2 reference `Apple Silicon M1 /
+  16GB / APFS`. M1/16GB absolute numbers will differ; the near-threshold
+  checks (CAP-06 backup 53.3s vs ≤120s, CAP-10 100MB write 228ms, CAP-02 S2
+  1.69s vs ≤3s) must be re-measured on the reference machine, or the deviation
+  accepted by the Owner, before G-CAP can be claimed. The manifest's
+  `matches_reference_class: true` is loose (Apple-Silicon/APFS only); its
+  `spec_note` field discloses the M1/16GB reference.
+- Capacity-driven product fixes (contract-preserving, disclosed): backup
+  streamed 8MiB hashing + string iteration; recovery byte-identity fast path
+  with full classify-or-recover fallback (E-14/E-15 unchanged); CAP harness
+  short runtime root (AF_UNIX `sun_path`). Failed run `20261123T145549Z`
+  retained and disclosed.
+- G-CAP: NOT_PASSED. G-X: NOT_STARTED. Phase 0: NOT_PASSED. This seal is not
+  G-CAP PASS, not Phase 0 PASS, not Owner product acceptance, and not release
+  authorization.
 
 ## LOCAL-P0-CAP implementation record (2026-11-23)
 

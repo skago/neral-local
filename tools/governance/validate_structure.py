@@ -142,7 +142,8 @@ def main() -> int:
             if "LOCAL-BOOT-01: IMPLEMENTED_PENDING_REVIEW" not in program_state:
                 errors.append("PROGRAM_STATE lost the retained Bootstrap history states")
         elif branch == "poc/cap-capacity":
-            if "LOCAL-P0-CAP: IMPLEMENTING" not in program_state:
+            cap_states = ("LOCAL-P0-CAP: IMPLEMENTING", "LOCAL-P0-CAP: IMPLEMENTED")
+            if not any(s in program_state for s in cap_states):
                 errors.append("PROGRAM_STATE lacks an authorized LOCAL-P0-CAP state on poc/cap-capacity")
             if "OD-P0-B-LOCAL-01" not in program_state:
                 errors.append("PROGRAM_STATE lacks the canonical OD-P0-B-LOCAL-01 record")
