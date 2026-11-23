@@ -193,6 +193,7 @@ def main() -> int:
             "feat: add LOCAL-P0-B deferred gate semantics",
             "feat: add LOCAL-P0-B byok live verification",
             "test: finalize LOCAL-P0-B byok evidence",
+            "chore: seal LOCAL-P0-B local self-use status",
         }
         for subject in history:
             if subject and subject not in allowed:

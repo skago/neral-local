@@ -26,7 +26,7 @@ LOCAL-BOOT-01: IMPLEMENTED_PENDING_REVIEW — superseded by the corrective above
 LOCAL-P0-A: GATE_PASS — DEEPSEEK G-A ENGINEERING PASS (recorded da6cbed, waivers A-16/PR-5)
 LOCAL-P0-C: RESULT_REVIEW_PASS
 G-C: GATE_PASS — DEEPSEEK ENGINEERING GATE (C evidence 3feda15)
-LOCAL-P0-B: IMPLEMENTED — LOCAL SELF-USE RUN PENDING (OD-P0-B-LOCAL-01)
+LOCAL-P0-B: IMPLEMENTED — LOCAL SELF-USE PASS (OD-P0-B-LOCAL-01)
 G-B: NOT_PASSED — MILESTONE GATE PENDING (OD-P0-B-LOCAL-01 deferrals outstanding)
 LOCAL-P0-CAP/X: NOT_STARTED
 LOCAL-P1-MVP: NOT_STARTED
@@ -135,6 +135,36 @@ single `LOCAL-P0-E:` line inside the Status block above.
 - G-B: NOT_PASSED. Phase 0: NOT_PASSED. The LOCAL_SELF_USE_PASS verdict
   (if the run validates) is a local self-use verdict only — not G-B
   PASS, not Owner product acceptance, and not release authorization.
+
+## LOCAL-P0-B local self-use governance seal (2026-11-23)
+
+- DeepSeek (acting for the Owner) independently verified the run and
+  records **LOCAL_SELF_USE_PASS** — a local self-use verdict only.
+- Candidate: `f3766bd2c66be7e37ad8fa9acd877b4adcad0d80`
+  (`test: finalize LOCAL-P0-B byok evidence`), branch `poc/b-packaging`,
+  no commit after the evidence run.
+- Evidence run: `docs/evidence/phase0/B-release/20261123T130716Z/`
+  (gitignored, retained). Verdict `LOCAL_SELF_USE_PASS`:
+  31 PASS / 7 DEFERRED / 0 BLOCKED / 0 FAIL.
+  - manifest SHA-256 `abc8f736041da5c454202a019e59bccbbb623d92b21a22de8e299278162941e3`
+  - evidence-index SHA-256 `a8605423ee6c693d1672de18770e7edb1317d9cd901c96df54596c1b0324296e`
+  - byok-live-receipt SHA-256 `606c43efa7701a406816a7aa5b2aface3516ea972ad419ca4621e4c379f7aea1`
+- BYOK live run (OD-P0-B-LOCAL-01): exactly one billed completion (B-30,
+  51 tokens) through the production adapter against
+  `https://api.deepseek.com` (model `deepseek-flash`); the key is read only
+  from the macOS Keychain at call time; B-27/B-33b zero-leak 0 hits; call
+  ledger 1 billed + 3 control-plane calls.
+- Fail-closed validator PASS; governance checks (check_boundaries,
+  validate_structure, validate_schemas, scan_secrets) PASS.
+- Disclosure (cosmetic, not a security issue): the byok receipt field
+  `key_in_provider_json` is named/valued confusingly — it reports `true`
+  when the literal substring `key` is ABSENT from provider.json. Actual
+  zero-leak is independently confirmed by the B-33b byte-level scan
+  (0 hits) and B-27/scan_secrets; the `neral config` receipt reports the
+  same field as `false` (the correct convention).
+- G-B: NOT_PASSED. Phase 0: NOT_PASSED. This seal is not G-B PASS, not
+  Phase 0 PASS, not Owner product acceptance, and not release
+  authorization.
 
 ## LOCAL-P0-C implementation record and Owner review-deferral directive (2026-11-23)
 
