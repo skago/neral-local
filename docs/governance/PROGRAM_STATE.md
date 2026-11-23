@@ -30,7 +30,7 @@ LOCAL-P0-B: IMPLEMENTED — LOCAL SELF-USE PASS (OD-P0-B-LOCAL-01)
 G-B: NOT_PASSED — MILESTONE GATE PENDING (OD-P0-B-LOCAL-01 deferrals outstanding)
 LOCAL-P0-CAP: IMPLEMENTED — G-CAP GATE PASS (M4 Pro proxy, OD-P0-CAP-01)
 G-CAP: GATE_PASS — DEEPSEEK ENGINEERING GATE (M4 Pro proxy per OD-P0-CAP-01)
-G-X: NOT_PASSED — promotion-manifest.json pending (hard boundaries scanned PASS)
+G-X: NOT_PASSED — promotion-manifest correction required (Cloud service layer under-marked)
 LOCAL-P1-MVP: NOT_STARTED
 LOCAL-RC-01: NOT_STARTED
 OD-1/2/4/5/6: APPROVED
@@ -254,6 +254,30 @@ read-only structure validator searches for these legacy substrings on
   produce these artifacts.
 - G-X: NOT_PASSED. Phase 0: NOT_PASSED. This scan is not G-X PASS, not Phase 0
   PASS, not Owner product acceptance, and not release authorization.
+
+## G-X promotion-manifest review record (2026-11-23)
+
+- DeepSeek reviewed the 8 `promotion-manifest.json` artifacts (commit
+  `4ddd41a`). Structural: all 8 present with the plan §8 fields; the 6
+  local-native modules (apps/cli, apps/core, storage/filesystem, providers,
+  packaging, packages/contracts) `promote` (correct); apps/web `promote` +
+  web-analytics shim `defer` (correct).
+- RETURN FOR CORRECTION — `packages/product-ui` under-marks the Cloud
+  commercial surface. It defers 15 files (auth context, auth lib,
+  commercialFunnel, sentry, 9 admin pages) but omits the Cloud service layer
+  and billing/feedback surfaces:
+  - `services/pcosService.ts` (billing/admin/quota/usage/feedback/data-control
+    client with ~100 `/api/...` endpoints, incl. createBillingPortal);
+  - `services/threadService.ts`, `services/aboutMeService.ts` (Cloud clients);
+  - `lib/api/client.ts` (Cloud authenticated transport: token/workspace/demo
+    guard, `NEXT_PUBLIC_API_URL`);
+  - `components/settings/SettingsPage.tsx` (calls createBillingPortal);
+  - `components/feedback/FeedbackPage.tsx` (calls createFeedback).
+- The manifest note "no billing-portal file was extracted" is inaccurate:
+  `pcosService.createBillingPortal` is a real `/api/billing/portal` client.
+- G-X: NOT_PASSED (promotion-manifest correction required). Phase 0:
+  NOT_PASSED. This is a review return, not G-X PASS, not Owner acceptance,
+  and not release authorization.
 
 ## LOCAL-P0-CAP implementation record (2026-11-23)
 
