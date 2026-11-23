@@ -203,6 +203,7 @@ def main() -> int:
             "fix: correct LOCAL-P0-CAP capacity PoC",
             "chore: seal LOCAL-P0-CAP capacity status",
             "chore: record G-CAP engineering gate",
+            "chore: record G-X boundary scan",
         }
         for subject in history:
             if subject and subject not in allowed:

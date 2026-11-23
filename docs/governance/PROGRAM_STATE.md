@@ -30,7 +30,7 @@ LOCAL-P0-B: IMPLEMENTED — LOCAL SELF-USE PASS (OD-P0-B-LOCAL-01)
 G-B: NOT_PASSED — MILESTONE GATE PENDING (OD-P0-B-LOCAL-01 deferrals outstanding)
 LOCAL-P0-CAP: IMPLEMENTED — G-CAP GATE PASS (M4 Pro proxy, OD-P0-CAP-01)
 G-CAP: GATE_PASS — DEEPSEEK ENGINEERING GATE (M4 Pro proxy per OD-P0-CAP-01)
-G-X: NOT_STARTED
+G-X: NOT_PASSED — promotion-manifest.json pending (hard boundaries scanned PASS)
 LOCAL-P1-MVP: NOT_STARTED
 LOCAL-RC-01: NOT_STARTED
 OD-1/2/4/5/6: APPROVED
@@ -230,6 +230,30 @@ read-only structure validator searches for these legacy substrings on
   required, and the OD-P0-B-LOCAL-01 deferred groups are outstanding). This is
   not G-X PASS, not Phase 0 PASS, not Owner product acceptance, and not
   release authorization.
+
+## G-X hard-boundary scan record (2026-11-23)
+
+- DeepSeek (independent reviewer) ran the G-X hard-boundary scan:
+  - no DB/Redis/Docker/Node runtime — PASS (pyproject deps exactly uvicorn +
+    starlette pinned; package.json deps empty; no Dockerfile/docker-compose/
+    .gitmodules/*.sqlite/*.db; Node is build-time only for the static web);
+  - non-pure-CLI — PASS (apps/core uvicorn/Starlette web + API surface,
+    apps/cli, apps/web static);
+  - no live Cloud commercial surface — PASS (PcosAuthContext stubbed to
+    unauthenticated; Sentry/web-analytics no-op stubs; commercialFunnel.ts
+    dead / not imported; admin pages + billing portal not routed; local
+    Settings uses localApi; Home/Workspace are demo-mode). The extracted
+    Cloud-surface code remains as provenance and must be marked `defer` /
+    `rewrite` in promotion-manifest.json;
+  - Keychain-only — PASS (key via com.neral.local only; never argv/env/files/
+    logs, B-27/B-33).
+- G-X is BLOCKED on `promotion-manifest.json`: the per-module
+  promotion-manifest.json (module / tier / source / licenses /
+  ownership_transfer / tests / reviewer / decision / evidence) is not yet
+  produced (only the product-ui extraction-manifest.json exists). ZCode must
+  produce these artifacts.
+- G-X: NOT_PASSED. Phase 0: NOT_PASSED. This scan is not G-X PASS, not Phase 0
+  PASS, not Owner product acceptance, and not release authorization.
 
 ## LOCAL-P0-CAP implementation record (2026-11-23)
 
