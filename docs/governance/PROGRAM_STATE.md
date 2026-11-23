@@ -317,6 +317,16 @@ read-only structure validator searches for these legacy substrings on
   persisted only as `prompt_sha256` (zero-leak); D coordinator persistence;
   `web_surface.py` production/fixture path separation correct; 129 tests pass
   (5 Keychain-only env failures, not code). Commit `c5fc111`.
+- S3 review (DeepSeek): PASS — App.tsx dispatch switched to local Home/Workspace
+  (demo surfaces unreachable); `thread_state` reconciled to `phase` +
+  structured fields (analysis.summary/decision.choice/outcome.summary/
+  review.summary), `submitted` step removed, decide/outcome separated; local-api
+  CSRF + route alignment. Commit `7325f47`.
+- Disclosure: apps/web carries 36 pre-existing tsc errors (bootstrap.ts,
+  vite.config.ts node types, product-ui next-intl/@web-ui/branding/
+  @web-analytics aliases in the 21 deferred Cloud-surface files) — none in S3
+  files; typecheck-not-green is a disclosed quality-gate gap, deferred (fix
+  with the Cloud-surface rewrite/drop before Phase 1 completes).
 - MVP Gate: NOT_PASSED. Phase 0: NOT_PASSED. This record is not Owner product
   acceptance and not release authorization.
 
