@@ -10,6 +10,7 @@ import importlib.util
 import json
 import mimetypes
 import os
+import sys
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -25,7 +26,12 @@ from starlette.routing import Route
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-WEB_DIST = REPO_ROOT / "apps" / "web" / "dist"
+# Frozen (B packaging): static assets are bundled by PyInstaller into
+# _MEIPASS/web; source runs resolve the repo path as before.
+if getattr(sys, "frozen", False):
+    WEB_DIST = Path(getattr(sys, "_MEIPASS", "")) / "web"
+else:
+    WEB_DIST = REPO_ROOT / "apps" / "web" / "dist"
 
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
