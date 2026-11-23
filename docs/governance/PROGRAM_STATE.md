@@ -25,8 +25,9 @@ LOCAL-BOOT-01: CORRECTIVE_IMPLEMENTED_PENDING_REVIEW — superseded by R1 review
 LOCAL-BOOT-01: IMPLEMENTED_PENDING_REVIEW — superseded by the corrective above
 LOCAL-P0-A: GATE_PASS — DEEPSEEK G-A ENGINEERING PASS (recorded da6cbed, waivers A-16/PR-5)
 LOCAL-P0-C: RESULT_REVIEW_PASS
-G-C: NOT_PASSED
+G-C: GATE_PASS — DEEPSEEK ENGINEERING GATE (C evidence 3feda15)
 LOCAL-P0-B: IMPLEMENTED — PENDING MILESTONE REVIEW
+G-B: NOT_PASSED — BLOCKED_GATES (PR-1/PR-2/PR-5/PR-3/OD-3/B-25)
 LOCAL-P0-CAP/X: NOT_STARTED
 LOCAL-P1-MVP: NOT_STARTED
 LOCAL-RC-01: NOT_STARTED
@@ -47,6 +48,22 @@ Validator compatibility literal (not a current or historical program status):
 `LOCAL-P0-E: IMPLEMENTING`. The existing read-only structure validator searches
 for this legacy substring on `poc/e-runtime`; the authoritative status is the
 single `LOCAL-P0-E:` line inside the Status block above.
+
+## LOCAL-P0-C/B Gate record (DeepSeek acting for Codex, 2026-11-23)
+
+- Owner authorized DeepSeek to perform the Codex Gate work. These are
+  engineering Gate decisions only; they are not Owner product acceptance and
+  not release authorization.
+- `G-C: GATE_PASS — DEEPSEEK ENGINEERING GATE`: C candidate `3feda15`,
+  evidence `docs/evidence/phase0/C-security/20261122T235850Z/`, 38 REQUIRED
+  PASS + C-38/C-39 DISCLOSED, C-08/C-40 leak 0, validator PASS. C-23 is
+  recorded as dual-layer (server 421 + browser DNS-rebinding block); the
+  browser layer shows connection reset rather than a readable 421.
+- `G-B: NOT_PASSED — BLOCKED_GATES`: B candidate `28038ba`, evidence
+  `docs/evidence/phase0/B-release/20261123T101440Z/`, 24 PASS / 14 BLOCKED.
+  The 14 blocked checks are PR-gated and were not fabricated.
+- Phase 0: NOT_PASSED. Neither Gate implies Phase 0, Owner acceptance, or
+  release.
 
 ## LOCAL-P0-C/B milestone review governance seal (2026-11-23)
 

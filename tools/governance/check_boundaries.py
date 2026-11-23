@@ -186,6 +186,7 @@ def main() -> int:
             "test: finalize LOCAL-P0-B evidence candidate",
             "chore: seal LOCAL-P0-C/B milestone status",
             "chore: fix LOCAL-P0-B state validator",
+            "chore: record LOCAL-P0-C and B gates",
             "fix: correct LOCAL-P0-B packaging PoC",
         }
         for subject in history:
