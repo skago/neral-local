@@ -131,7 +131,7 @@ def _add_large_objects(vault: Vault) -> None:
     """S3 additions: one 1MB event + one 100MB streamed attachment."""
     # 1MB event: 1MB payload inline in the canonical log + its blob copy
     decision = vault.ensure_decision("d-large-event")
-    view = parse_log((decision / "events.jsonl").read_bytes())
+    view = vault.read_log("d-large-event")
     payload = {"kind": "large_event",
                "fill": random.Random("s3-large-event")
                .randbytes(S3_LARGE_EVENT_BYTES // 2).hex()}
@@ -153,7 +153,7 @@ def _add_large_objects(vault: Vault) -> None:
     # 100MB attachment: streamed once into its digest blob; the event
     # payload only references it (never inlined).
     decision2 = vault.ensure_decision("d-large-attachment")
-    view2 = parse_log((decision2 / "events.jsonl").read_bytes())
+    view2 = vault.read_log("d-large-attachment")
     staging = decision2 / "attachments" / ".staging"
     staging.mkdir(parents=True, exist_ok=True)
     tmp = staging / "payload.bin"

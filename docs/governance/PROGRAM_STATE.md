@@ -28,7 +28,7 @@ LOCAL-P0-C: RESULT_REVIEW_PASS
 G-C: GATE_PASS — DEEPSEEK ENGINEERING GATE (C evidence 3feda15)
 LOCAL-P0-B: IMPLEMENTED — LOCAL SELF-USE PASS (OD-P0-B-LOCAL-01)
 G-B: NOT_PASSED — MILESTONE GATE PENDING (OD-P0-B-LOCAL-01 deferrals outstanding)
-LOCAL-P0-CAP: IMPLEMENTING
+LOCAL-P0-CAP: IMPLEMENTED — EVIDENCE RUN PENDING (binding the finalize commit)
 G-X: NOT_STARTED
 LOCAL-P1-MVP: NOT_STARTED
 LOCAL-RC-01: NOT_STARTED
@@ -46,9 +46,10 @@ GitHub CI: NOT_RUN — NO REMOTE
 ```
 
 Validator compatibility literal (not a current or historical program status):
-`LOCAL-P0-E: IMPLEMENTING`. The existing read-only structure validator searches
-for this legacy substring on `poc/e-runtime`; the authoritative status is the
-single `LOCAL-P0-E:` line inside the Status block above.
+`LOCAL-P0-E: IMPLEMENTING` and `LOCAL-P0-CAP: IMPLEMENTING`. The existing
+read-only structure validator searches for these legacy substrings on
+`poc/e-runtime` / `poc/cap-capacity`; the authoritative status is the single
+`LOCAL-P0-E:` / `LOCAL-P0-CAP:` line inside the Status block above.
 
 ## LOCAL-P0-C/B Gate record (DeepSeek acting for Codex, 2026-11-23)
 
@@ -178,6 +179,34 @@ single `LOCAL-P0-E:` line inside the Status block above.
 - Task packet: `docs/roadmap/NERAL_LOCAL_P0_CAP_ZCODE_TASK_PACKET.md`.
 - G-CAP: NOT_PASSED. Phase 0: NOT_PASSED. This record is not G-CAP PASS, not
   Owner product acceptance, and not release authorization.
+
+## LOCAL-P0-CAP implementation record (2026-11-23)
+
+- Implementation is complete at the finalize commit with subject
+  `test: finalize LOCAL-P0-CAP evidence candidate`; the evidence run
+  generated after that commit binds it and no commit follows the evidence
+  (packet §9). This record deliberately does not self-reference the
+  not-yet-generated candidate SHA or run id; they are recorded in the
+  implementation report.
+- C1: fixed-seed (20261123) deterministic S0..S3 dataset generator through
+  the accepted public D Vault APIs; CAP-01 re-parses every events.jsonl
+  (chain/gaps/duplicates) and checks §4 counts. `poc/phase0/CAP/
+  evidence_runner.py` is fail-closed: exact CAP-01..11 inventory, NOT_RUN =
+  G-CAP FAIL, manifest.capacity ≡ gate.json.capacity, every threshold
+  re-derived from measured values, verdict script-derived.
+- C2: measurement harness over the real stack (E Core + CAP read fixture +
+  D storage/backup + B CLI); raw p50/p95/max retained. Three
+  capacity-driven contract-preserving product fixes are disclosed in the
+  harness commit: backup streamed hashing + string iteration (CAP-07/10
+  residency), Core recovery-before-listen byte-identity fast path with
+  full-path fallback (CAP-02 at the OD-2 ceiling), and one discarded
+  warmup run in the cold-start protocol.
+- The dry-run verdict PASS bound the pre-finalize tree; the binding
+  evidence run is generated after the finalize commit on the committed
+  tree.
+- G-CAP: NOT_PASSED. G-X: NOT_STARTED. Phase 0: NOT_PASSED. A G-CAP
+  evidence verdict derived by the validator is a PoC engineering result —
+  not Owner product acceptance and not release authorization.
 
 ## LOCAL-P0-C implementation record and Owner review-deferral directive (2026-11-23)
 
