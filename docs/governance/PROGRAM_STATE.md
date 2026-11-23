@@ -3,7 +3,7 @@
 | Item | Value |
 |---|---|
 | Program | Neral Local |
-| Current task | LOCAL-P0-E-REMEDIATION-02 final governance result |
+| Current task | LOCAL-P0-B packaging PoC (branch `poc/b-packaging`) |
 | Cloud base | a710122a2ca8e75c4d1f22e8e9176b7f182785cd |
 | Public remote | NOT_CREATED |
 | Public release | NOT_CREATED |
@@ -23,8 +23,11 @@ LOCAL-BOOT-01: CORRECTIVE_R2_IMPLEMENTED_PENDING_REVIEW — superseded by engine
 LOCAL-BOOT-01-R2-GOV-SEAL: REVIEWED — PASS
 LOCAL-BOOT-01: CORRECTIVE_IMPLEMENTED_PENDING_REVIEW — superseded by R1 review FAIL
 LOCAL-BOOT-01: IMPLEMENTED_PENDING_REVIEW — superseded by the corrective above
-LOCAL-P0-A: IMPLEMENTING
-LOCAL-P0-C/B/CAP/X: NOT_STARTED
+LOCAL-P0-A: GATE_PASS — DEEPSEEK G-A ENGINEERING PASS (recorded da6cbed, waivers A-16/PR-5)
+LOCAL-P0-C: IMPLEMENTED — REVIEW DEFERRED TO MILESTONE NODE (Owner directive 2026-11-23)
+G-C: NOT_PASSED
+LOCAL-P0-B: IMPLEMENTING
+LOCAL-P0-CAP/X: NOT_STARTED
 LOCAL-P1-MVP: NOT_STARTED
 LOCAL-RC-01: NOT_STARTED
 OD-1/2/4/5/6: APPROVED
@@ -44,6 +47,37 @@ Validator compatibility literal (not a current or historical program status):
 `LOCAL-P0-E: IMPLEMENTING`. The existing read-only structure validator searches
 for this legacy substring on `poc/e-runtime`; the authoritative status is the
 single `LOCAL-P0-E:` line inside the Status block above.
+
+## LOCAL-P0-C implementation record and Owner review-deferral directive (2026-11-23)
+
+- Owner directive (2026-11-23): DeepSeek/Codex reviews are deferred until
+  milestone engineering nodes (G-gates). ZCode continues packet-first; this
+  record exists so the later milestone review has the full binding. The
+  directive applies to its stated scope only and sets no precedent.
+- C candidate `3feda15` (test: finalize LOCAL-P0-C evidence candidate),
+  branch `poc/c-localhost-security`, zero commits after the candidate.
+- C evidence run `docs/evidence/phase0/C-security/20261122T235850Z/`
+  (gitignored per repo policy, retained): 38 REQUIRED PASS + C-38/C-39
+  DISCLOSED; C-08/C-40 leak hits 0; `evidence_runner.py` validation PASS;
+  manifest SHA-256
+  `84a7a4caf56780598b7fb88cdcaca959bcebb7b9d3921e19d84fd302099b9647`;
+  evidence-index SHA-256
+  `d14727660b55effeeb10a9b5a2693797484c7316ec84d741a06ddfa6dd159f24`.
+- Disclosed for the later review: Safari-real not exercised (webkit +
+  chrome-real only; `summaries.browser_matrix.safari_real: NOT_RUN`);
+  `web_surface.stream()` Origin allow-set lacks the `<instance>.localhost`
+  shape (fail-closed over-blocking; same-origin GETs carry no Origin so the
+  real UI is unaffected); C-26/C-28 are pytest-referenced rather than live
+  probes; commit `3157563` missed its check_boundaries allowlist entry,
+  transiently failing boundaries at that single commit, self-healed by
+  `3feda15`; evidence layout follows the accepted D/E adaptation precedent
+  with the fail-closed validator as the binding contract.
+- DNS rebinding is evidenced as a dual-layer defense: server 421 for
+  `Host: evil.test` plus Chromium/WebKit engine-level DNS-rebinding blocking
+  (all status codes, including 200, produce ERR_EMPTY_RESPONSE/network-lost
+  from evil.test).
+- G-C: NOT_PASSED. Phase 0: NOT_PASSED. This record is not Owner acceptance,
+  not a Gate decision, and not a release authorization.
 
 ## Historical reviewed-FAIL — LOCAL-P0-E remediation record (REMEDIATION-02)
 

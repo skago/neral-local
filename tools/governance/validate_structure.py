@@ -106,10 +106,18 @@ def main() -> int:
         # PROGRAM_STATE substring is retained on poc/bootstrap; the D branch
         # requires exactly the reviewed D transition states. Arbitrary states
         # are never accepted.
-        if branch not in {"main", "poc/bootstrap", "poc/d-vault", "poc/e-runtime", "poc/a-static-ui", "poc/c-localhost-security"}:
+        if branch not in {"main", "poc/bootstrap", "poc/d-vault", "poc/e-runtime", "poc/a-static-ui", "poc/c-localhost-security", "poc/b-packaging"}:
             errors.append(f"unexpected branch: {branch}")
         program_state = (ROOT / "docs/governance/PROGRAM_STATE.md").read_text(encoding="utf-8")
-        if branch == "poc/d-vault":
+        if branch == "poc/b-packaging":
+            if "LOCAL-P0-B: IMPLEMENTING" not in program_state:
+                errors.append("PROGRAM_STATE lacks an authorized LOCAL-P0-B state on poc/b-packaging")
+            if "OD-P0-E-INIT-01" not in program_state:
+                errors.append("PROGRAM_STATE lacks the canonical OD-P0-E-INIT-01 record")
+            for stale in ("LOCAL-P0-C/B/CAP/X: NOT_STARTED",):
+                if stale in program_state:
+                    errors.append(f"PROGRAM_STATE carries stale state {stale}")
+        elif branch == "poc/d-vault":
             d_states = (
                 "LOCAL-P0-D: IMPLEMENTING",
                 "LOCAL-P0-D: REMEDIATION_IMPLEMENTED_PENDING_REVIEW",

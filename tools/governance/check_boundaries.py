@@ -176,6 +176,15 @@ def main() -> int:
             "test: add LOCAL-P0-C leak scan",
             "test: finalize LOCAL-P0-C evidence candidate",
             "chore: record LOCAL-P0-A G-A gate",
+            "chore: add LOCAL-P0-B task packet",
+            "feat: add LOCAL-P0-B init and keychain",
+            "feat: add LOCAL-P0-B packaging build",
+            "feat: add LOCAL-P0-B byok and fault endpoint",
+            "feat: add LOCAL-P0-B tap lifecycle",
+            "test: add LOCAL-P0-B build evidence",
+            "test: add LOCAL-P0-B clean mac harness",
+            "test: finalize LOCAL-P0-B evidence candidate",
+            "fix: correct LOCAL-P0-B packaging PoC",
         }
         for subject in history:
             if subject and subject not in allowed:
