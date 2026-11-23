@@ -108,12 +108,42 @@
         "path": "src/product-web/components/admin/prompt/PromptVersionList.tsx",
         "decision": "defer",
         "reason": "Cloud admin prompt-version tooling; not routed locally. Cloud Admin surface — provenance only."
+      },
+      {
+        "path": "src/product-web/services/pcosService.ts",
+        "decision": "defer",
+        "reason": "Cloud API client (billing/admin/quota/usage/feedback/data-control; dozens of /api/... endpoints incl. createBillingPortal) — provenance only, never promote."
+      },
+      {
+        "path": "src/product-web/services/threadService.ts",
+        "decision": "defer",
+        "reason": "Cloud decision-thread client; the local app consumes local-api.ts, not this — provenance only."
+      },
+      {
+        "path": "src/product-web/services/aboutMeService.ts",
+        "decision": "defer",
+        "reason": "Cloud patterns/about-me client — provenance only."
+      },
+      {
+        "path": "src/product-web/lib/api/client.ts",
+        "decision": "defer",
+        "reason": "Cloud authenticated transport (token/workspace/demo guard, NEXT_PUBLIC_API_URL base) — provenance only."
+      },
+      {
+        "path": "src/product-web/components/settings/SettingsPage.tsx",
+        "decision": "defer",
+        "reason": "Calls pcosService.createBillingPortal (Cloud billing) alongside local paths — Cloud billing coupling; provenance only until rewritten to pure localApi."
+      },
+      {
+        "path": "src/product-web/components/feedback/FeedbackPage.tsx",
+        "decision": "defer",
+        "reason": "Calls pcosService.createFeedback/listFeedback (Cloud feedback backend) — provenance only."
       }
     ],
     "notes": [
-      "Billing portal: no billing-portal file was extracted into this package. The only billing references are neutral strings (i18n catalog keys and a SettingsPage 409 handler that surfaces an external-portal hint); they carry no Cloud code path and stay inside the promoted local Settings surface.",
+      "Billing client correction (supersedes the earlier inaccurate note): pcosService.createBillingPortal IS a real /api/billing/portal Cloud client extracted into this package, and SettingsPage (its local caller) is deferred with it. The billing client and its Cloud call sites exist and are deferred — never promoted; a local Settings rewrite must drop the createBillingPortal path before any Phase 1 use.",
       "platform/runtime/web/lib/monitoring/requestId.ts is a neutral request-id utility on the promoted local transport path (imported by the local-api client composition); it is not a Cloud monitoring integration.",
-      "Promoted local product surfaces: Home, Decision workspace, Outcome/history, About-me, Settings (localApi), public/legal/feedback pages, demo-mode surfaces, PcosApp error boundary, i18n stack, theme components — all over the local same-origin API per the G-X scan."
+      "Promoted local product surfaces: Home, Decision workspace, Outcome/history, About-me (demo-mode data), public/legal pages, demo-mode surfaces, PcosApp error boundary, i18n stack, theme components — over the local same-origin API. Settings and Feedback are deferred per file_decisions above (rewrite required to drop Cloud billing/feedback calls)."
     ],
     "runs": [
       "docs/evidence/phase0/A-web/20261122T134029Z (G-A evidence set)",
