@@ -26,13 +26,13 @@ LOCAL-BOOT-01: IMPLEMENTED_PENDING_REVIEW — superseded by the corrective above
 LOCAL-P0-A: GATE_PASS — DEEPSEEK G-A ENGINEERING PASS (recorded da6cbed, waivers A-16/PR-5)
 LOCAL-P0-C: RESULT_REVIEW_PASS
 G-C: GATE_PASS — DEEPSEEK ENGINEERING GATE (C evidence 3feda15)
-LOCAL-P0-B: IMPLEMENTED — PENDING MILESTONE REVIEW
-G-B: NOT_PASSED — BLOCKED_GATES (PR-1/PR-2/PR-5/PR-3/OD-3/B-25)
+LOCAL-P0-B: IMPLEMENTED — LOCAL SELF-USE RUN PENDING (OD-P0-B-LOCAL-01)
+G-B: NOT_PASSED — MILESTONE GATE PENDING (OD-P0-B-LOCAL-01 deferrals outstanding)
 LOCAL-P0-CAP/X: NOT_STARTED
 LOCAL-P1-MVP: NOT_STARTED
 LOCAL-RC-01: NOT_STARTED
 OD-1/2/4/5/6: APPROVED
-OD-3: DEFERRED_TO_P0_B
+OD-3: DEFERRED_TO_P0_B — authorized under the OD-P0-B-LOCAL-01 budget cap
 OD-BOOT-GIT-01: APPROVED — corrective Git contract
 OD-BOOT-GIT-02: APPROVED — R2 corrective Git contract
 OD-BOOT-GIT-03: APPROVED — governance seal contract
@@ -100,6 +100,41 @@ single `LOCAL-P0-E:` line inside the Status block above.
 - G-B remains NOT_PASSED (milestone Gate). This directive is not G-B PASS,
   not Phase 0 PASS, not Owner product acceptance, and not release
   authorization.
+
+## LOCAL-P0-B local self-use implementation record (2026-11-23)
+
+- Implementation for the OD-P0-B-LOCAL-01 local self-use scope is
+  complete at the finalize commit with subject
+  `test: finalize LOCAL-P0-B byok evidence`; the evidence run generated
+  after that commit binds it and no commit follows the evidence (packet
+  §10). This record deliberately does not self-reference the not-yet-
+  generated candidate SHA or run id; they are recorded in the
+  implementation report.
+- Deferred-gate semantics: `poc/phase0/B-release/evidence_runner.py`
+  treats DEFERRED as a first-class status for exactly the four OD groups
+  (PR-1 B-05/B-06/B-07; PR-5 B-02/B-11/B-23 + §7 clean-Mac run; the
+  PR-3 CI leg of B-01 via an exact observed note; B-25 formula
+  style/audit). Deferred checks must carry a machine-checkable
+  deferred_reason naming OD-P0-B-LOCAL-01 and the gate plus a manifest
+  od_reference; simulated PASS, DEFERRED outside the OD set,
+  BLOCKED-where-deferred, and PASS-over-deferrals verdicts are rejected.
+  Legacy BLOCKED_GATES runs remain valid. Task packet §3.1/§6/§7/§8
+  document the semantics; the OD stays authoritative.
+- BYOK live verification: interactive `neral config` (hidden getpass
+  prompt; key straight to the macOS Keychain, service com.neral.local,
+  account provider-<vault_id>; non-tty stdin refuses fail-closed) plus
+  `poc/phase0/B-release/byok_live_verify.py` running B-16/B-29..B-34
+  through the production adapter with a BudgetLedger capped at exactly
+  one billed completion (B-30); B-29/B-31/B-32 are non-billed
+  control-plane probes; B-34 proves the second billed call is refused
+  without making it; B-33b scans every run surface against the
+  Keychain-read key bytes. `build_evidence.py` consumes the receipt
+  (--byok-receipt) and never re-runs the live call. The harness was
+  dry-run against a localhost OpenAI-compatible stub with zero
+  real-endpoint calls before the authorized live run.
+- G-B: NOT_PASSED. Phase 0: NOT_PASSED. The LOCAL_SELF_USE_PASS verdict
+  (if the run validates) is a local self-use verdict only — not G-B
+  PASS, not Owner product acceptance, and not release authorization.
 
 ## LOCAL-P0-C implementation record and Owner review-deferral directive (2026-11-23)
 
