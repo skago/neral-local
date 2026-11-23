@@ -24,9 +24,9 @@ LOCAL-BOOT-01-R2-GOV-SEAL: REVIEWED — PASS
 LOCAL-BOOT-01: CORRECTIVE_IMPLEMENTED_PENDING_REVIEW — superseded by R1 review FAIL
 LOCAL-BOOT-01: IMPLEMENTED_PENDING_REVIEW — superseded by the corrective above
 LOCAL-P0-A: GATE_PASS — DEEPSEEK G-A ENGINEERING PASS (recorded da6cbed, waivers A-16/PR-5)
-LOCAL-P0-C: IMPLEMENTED — REVIEW DEFERRED TO MILESTONE NODE (Owner directive 2026-11-23)
+LOCAL-P0-C: RESULT_REVIEW_PASS
 G-C: NOT_PASSED
-LOCAL-P0-B: IMPLEMENTING
+LOCAL-P0-B: IMPLEMENTED — PENDING MILESTONE REVIEW
 LOCAL-P0-CAP/X: NOT_STARTED
 LOCAL-P1-MVP: NOT_STARTED
 LOCAL-RC-01: NOT_STARTED
@@ -47,6 +47,22 @@ Validator compatibility literal (not a current or historical program status):
 `LOCAL-P0-E: IMPLEMENTING`. The existing read-only structure validator searches
 for this legacy substring on `poc/e-runtime`; the authoritative status is the
 single `LOCAL-P0-E:` line inside the Status block above.
+
+## LOCAL-P0-C/B milestone review governance seal (2026-11-23)
+
+- Owner authorized this governance-only seal after the B/C evidence freeze. It
+  records milestone review outcomes; it does not modify any candidate or
+  evidence and does not create a Gate PASS.
+- `LOCAL-P0-C RESULT REVIEW PASS` (DeepSeek): candidate
+  `3feda1545e4ebe7af8b7ffb8d4575bf964471dfd`, evidence
+  `docs/evidence/phase0/C-security/20261122T235850Z/`, 38 REQUIRED PASS +
+  C-38/C-39 DISCLOSED, validator PASS.
+- `LOCAL-P0-B MILESTONE REVIEW: IMPLEMENTED — BLOCKED_GATES` (DeepSeek):
+  candidate `28038baad4ddcd97cdefa7be156a7a8cca84030b`, evidence
+  `docs/evidence/phase0/B-release/20261123T101440Z/`, 24 PASS / 14 BLOCKED,
+  verdict `BLOCKED_GATES`, validator PASS.
+- G-C: NOT_PASSED. G-B: NOT_PASSED. Phase 0: NOT_PASSED. This is not Owner
+  product acceptance, not a Gate PASS, and not a release authorization.
 
 ## LOCAL-P0-C implementation record and Owner review-deferral directive (2026-11-23)
 

@@ -184,6 +184,7 @@ def main() -> int:
             "test: add LOCAL-P0-B build evidence",
             "test: add LOCAL-P0-B clean mac harness",
             "test: finalize LOCAL-P0-B evidence candidate",
+            "chore: seal LOCAL-P0-C/B milestone status",
             "fix: correct LOCAL-P0-B packaging PoC",
         }
         for subject in history:
