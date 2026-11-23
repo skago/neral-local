@@ -28,7 +28,7 @@ LEAK_CHECKS = {"B-13", "B-27", "B-33"}
 # check id -> gates that must hold for a PASS
 GATES = {
     "B-05": ["PR-1"], "B-06": ["PR-1"], "B-07": ["PR-1"],
-    "B-02": ["PR-5"], "B-11": ["PR-5"],
+    "B-02": ["PR-5"], "B-11": ["PR-5"], "B-23": ["PR-5"],
     "B-16": ["PR-2"],
     "B-29": ["PR-2"], "B-30": ["PR-2", "OD-3"], "B-31": ["PR-2"],
     "B-32": ["PR-2"], "B-33": ["PR-2"], "B-33b": ["PR-2"],
@@ -167,7 +167,8 @@ def self_test() -> int:
                 if cid in ("B-16", "B-29", "B-30", "B-31", "B-32", "B-33",
                            "B-34"):
                     status = "PASS" if pr2 else "BLOCKED"
-                elif cid in ("B-05", "B-06", "B-07", "B-02", "B-11"):
+                elif cid in ("B-05", "B-06", "B-07", "B-02", "B-11",
+                             "B-23"):
                     status = "BLOCKED"  # PR-1/PR-5 missing
                 else:
                     status = "PASS"

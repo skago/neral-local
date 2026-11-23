@@ -150,7 +150,8 @@ def main() -> int:
                                  "ls ~/Library/LaunchAgents 2>/dev/null | "
                                  "grep -i neral; true"],
                                 capture_output=True, text=True)
-        procs = subprocess.run(["pgrep", "-fl", "neral-local"],
+        # exact binary name only: -f matches this harness's own zsh -c
+        procs = subprocess.run(["pgrep", "-x", "neral"],
                                capture_output=True, text=True)
         return {"ok": not launch.stdout.strip() and not procs.stdout.strip(),
                 "launchctl": launch.stdout.strip()[:200],
@@ -233,7 +234,7 @@ def main() -> int:
         result = subprocess.run(
             [sys.executable, "-m", "pytest",
              "tests/runtime/test_b_provider.py",
-             "-v", "-q"], cwd=REPO, capture_output=True, text=True,
+             "-v"], cwd=REPO, capture_output=True, text=True,
             env={**os.environ, "PYTHONPATH": str(REPO)})
         mapping = {
             "B-35": ["test_rate_limited_mapped_and_not_silently_retried"],
