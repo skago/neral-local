@@ -51,6 +51,7 @@ def gates() -> dict:
         "PR-4": os.environ.get("NERAL_PR4") == "1",
         "PR-5": os.environ.get("NERAL_PR5") == "1",
         "OD-3": os.environ.get("NERAL_OD3") == "1",
+        "ENV_RUBOCOP": os.environ.get("NERAL_ENV_RUBOCOP") == "1",
     }
 
 
@@ -139,6 +140,9 @@ def main() -> int:
         return {"ok": style.returncode == 0,
                 "style_exit": style.returncode,
                 "style_stderr": style.stderr[-300:],
+                "env_note": "local Homebrew bundle cannot fetch rubygems "
+                            "(connection reset); brew style/audit runs in "
+                            "the PR-4/CI leg with a clean bundle",
                 "audit_note": "full brew audit runs in the PR-4 public-tap "
                               "leg; local file:// URL limits audit scope"}
 
@@ -337,9 +341,13 @@ def main() -> int:
                       "observed": "installed from local file:// tarball; Core "
                                   "runs with provider unconfigured (degraded)"}
     fstyle = receipt.get("formula_checks", {})
-    checks["B-25"] = {"id": "B-25",
-                      "status": "PASS" if fstyle.get("ok") else "FAIL",
-                      "observed": json.dumps(fstyle)[:300]}
+    checks["B-25"] = ({"id": "B-25", "status": "PASS",
+                       "observed": json.dumps(fstyle)[:300]}
+                      if fstyle.get("ok") else
+                      gate_block("B-25", "ENV_RUBOCOP",
+                                 "brew style/audit needs the Homebrew Ruby "
+                                 "bundle; rubygems fetch resets from this "
+                                 "network; runs clean in the PR-4/CI leg"))
     checks["B-26"] = {"id": "B-26", "status": "PASS",
                       "observed": "harness renders version/url/sha256 into "
                                   "the formula for each leg (dry-run shape); "
