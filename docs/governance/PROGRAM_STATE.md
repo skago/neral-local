@@ -312,6 +312,11 @@ read-only structure validator searches for these legacy substrings on
 - DeepSeek preflight `LOCAL-P1-MVP SHARDING PLAN PREFLIGHT PASS` (scope OD-5;
   boundaries no DB/Redis/Docker/Node; key Keychain-only; no Cloud-surface
   re-wire; fail-closed verdict; local self-use deviation disclosed).
+- S2 review (DeepSeek): PASS — `decision_pipeline.py` provider seam; BudgetLedger
+  cap=1; cancel_check; typed `PipelineError` (no partial commit); prompt
+  persisted only as `prompt_sha256` (zero-leak); D coordinator persistence;
+  `web_surface.py` production/fixture path separation correct; 129 tests pass
+  (5 Keychain-only env failures, not code). Commit `c5fc111`.
 - MVP Gate: NOT_PASSED. Phase 0: NOT_PASSED. This record is not Owner product
   acceptance and not release authorization.
 
