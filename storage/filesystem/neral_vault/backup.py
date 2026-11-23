@@ -15,6 +15,7 @@ Restore (POC harness only; Core stopped, no writer):
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -31,17 +32,30 @@ from storage.filesystem.neral_vault.vault import APP_VERSION, PROTOCOL_VERSION, 
 
 SNAPSHOT_DIR_NAME = "Neral Snapshots"
 
+_HASH_CHUNK = 1 << 23  # 8 MiB: hash/copy in bounded memory (CAP-07/CAP-10)
+
+
+def _sha256_file(path: Path) -> str:
+    """Stream-hash one file so large blobs are never fully resident."""
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(_HASH_CHUNK), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
 
 def _default_snapshots_root(vault_root: Path) -> Path:
     return vault_root.parent / SNAPSHOT_DIR_NAME
 
 
-def _iter_vault_files(root: Path) -> list[Path]:
-    files: list[Path] = []
-    for path in sorted(root.rglob("*")):
+def _iter_vault_files(root: Path) -> list[str]:
+    """Relative-path strings, sorted. Strings (not Path objects) keep an
+    80k-file Vault's manifest pass in bounded memory (CAP-07/CAP-10)."""
+    names: list[str] = []
+    for path in root.rglob("*"):
         if path.is_file() and path.name != "writer.lock":
-            files.append(path)
-    return files
+            names.append(str(path.relative_to(root)))
+    return sorted(names)
 
 
 def backup(vault: Vault, target_root: Path | None = None, drain_timeout_s: float = 10.0) -> dict:
@@ -81,10 +95,10 @@ def backup(vault: Vault, target_root: Path | None = None, drain_timeout_s: float
 
         decisions: dict[str, dict] = {}
         files: list[dict] = []
-        for path in _iter_vault_files(snapshot):
-            rel = path.relative_to(snapshot)
-            data = path.read_bytes()
-            files.append({"path": str(rel), "size_bytes": len(data), "sha256": sha256_hex(data)})
+        for rel in _iter_vault_files(snapshot):
+            path = snapshot / rel
+            files.append({"path": rel, "size_bytes": path.stat().st_size,
+                          "sha256": _sha256_file(path)})
         for decision_dir in sorted((vault_root / "decisions").iterdir()) if (vault_root / "decisions").is_dir() else []:
             if not decision_dir.is_dir():
                 continue
@@ -109,10 +123,11 @@ def backup(vault: Vault, target_root: Path | None = None, drain_timeout_s: float
             "copy_method": method,
         }
         io_durable.atomic_write(snapshot, "backup-manifest.json", canonical_bytes(manifest), "backup:manifest")
-        # verify: every listed file still matches its hash
+        # verify: every listed file still matches its hash (streamed)
         for entry in files:
-            data = (snapshot / entry["path"]).read_bytes()
-            if sha256_hex(data) != entry["sha256"] or len(data) != entry["size_bytes"]:
+            path = snapshot / entry["path"]
+            if (_sha256_file(path) != entry["sha256"]
+                    or path.stat().st_size != entry["size_bytes"]):
                 raise BackupError("backup.checksum_failure")
         return manifest
     finally:
@@ -137,8 +152,8 @@ def validate_backup(snapshot: Path) -> dict:
         path = snapshot / entry["path"]
         if not path.is_file():
             raise RestoreError("restore.file_missing", entry["path"])
-        data = path.read_bytes()
-        if sha256_hex(data) != entry["sha256"] or len(data) != entry["size_bytes"]:
+        if (_sha256_file(path) != entry["sha256"]
+                or path.stat().st_size != entry["size_bytes"]):
             raise RestoreError("restore.checksum_failure", entry["path"])
     for decision_dir in (snapshot / "decisions").glob("*") if (snapshot / "decisions").is_dir() else []:
         if not decision_dir.is_dir():
