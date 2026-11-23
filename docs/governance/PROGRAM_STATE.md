@@ -309,6 +309,9 @@ read-only structure validator searches for these legacy substrings on
   Decision workspace, S4 Settings + Outcome/history, S5 milestone gate.
 - Phase 1 scope is OD-5 (Home/Decision/Outcome/Settings); the 21 deferred
   Cloud-surface files stay out of the production path.
+- DeepSeek preflight `LOCAL-P1-MVP SHARDING PLAN PREFLIGHT PASS` (scope OD-5;
+  boundaries no DB/Redis/Docker/Node; key Keychain-only; no Cloud-surface
+  re-wire; fail-closed verdict; local self-use deviation disclosed).
 - MVP Gate: NOT_PASSED. Phase 0: NOT_PASSED. This record is not Owner product
   acceptance and not release authorization.
 
