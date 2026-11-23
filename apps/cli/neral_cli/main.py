@@ -1,5 +1,6 @@
 """Neral Local CLI (E scope §3.3; B adds production init per
-OD-P0-E-INIT-01): start/init/status/doctor/backup/export/logs/reset-session.
+OD-P0-E-INIT-01 and interactive BYOK config per OD-P0-B-LOCAL-01):
+start/init/config/status/doctor/backup/export/logs/reset-session.
 stop/open/--daemon/restore/upgrade remain unauthorized negatives (exit 2).
 start exits 3 on an uninitialized Vault and 4 on Vault conflict; protocol
 mismatch exits 8.
@@ -24,7 +25,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="store_true",
                         help="print the application version and exit")
     sub = parser.add_subparsers(dest="command")
-    for name in ("start", "status", "doctor", "backup", "export", "logs", "reset-session"):
+    for name in ("start", "config", "status", "doctor", "backup", "export",
+                 "logs", "reset-session"):
         child = sub.add_parser(name)
         child.add_argument("--runtime-root", default=None)
         child.add_argument("--vault", default=None)

@@ -5,13 +5,16 @@ candidate commit:
   manifest.json, evidence-index.json, plus per-check receipts
   (build/arch/SBOM/checksums/lifecycle/brew/byok/leak/daemon).
 
-Gate flags come from the environment (default: all PR/OD gates closed,
-matching the current Owner provisioning state) and are written into
-manifest.pr_gate. Fail-closed: a check is PASS only with observed receipt
-data behind it; gated checks are BLOCKED with the gate named.
+OD-P0-B-LOCAL-01 (local self-use): the four deferred groups report
+DEFERRED with machine-checkable OD+gate reasons; the BYOK live receipt
+(--byok-receipt, produced once by byok_live_verify.py under the OD budget
+cap — exactly one billed call) drives B-16/B-29..B-34. Fail-closed: a
+check is PASS only with observed receipt data behind it; gated checks
+not covered by the OD are BLOCKED with the gate named, never simulated.
 """
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
@@ -31,6 +34,13 @@ ALL = [f"B-{i:02d}" for i in range(1, 39)]
 APP_VERSION = os.environ.get("NERAL_APP_VERSION", "0.1.0-poc-b")
 
 SENTINEL = "NERAL-B-SENTINEL-KEY-0123456789"
+OD_LOCAL = "OD-P0-B-LOCAL-01"
+B01_CI_NOTE = "CI leg DEFERRED (OD-P0-B-LOCAL-01, PR-3)"
+DEFERRED_GATES = {
+    "B-05": "PR-1", "B-06": "PR-1", "B-07": "PR-1",
+    "B-02": "PR-5", "B-11": "PR-5", "B-23": "PR-5",
+    "B-25": "ENV_RUBOCOP",
+}
 
 
 def sha256_path(path: Path) -> str:
@@ -43,19 +53,26 @@ def file_ref(run_dir: Path, rel: str) -> dict:
             "size": len(data)}
 
 
-def gates() -> dict:
+def gates(byok_ok: bool) -> dict:
     return {
         "PR-1": os.environ.get("NERAL_PR1") == "1",
-        "PR-2": os.environ.get("NERAL_PR2") == "1",
+        "PR-2": byok_ok,
         "PR-3": os.environ.get("NERAL_PR3") == "1",
         "PR-4": os.environ.get("NERAL_PR4") == "1",
         "PR-5": os.environ.get("NERAL_PR5") == "1",
-        "OD-3": os.environ.get("NERAL_OD3") == "1",
+        "OD-3": byok_ok,
         "ENV_RUBOCOP": os.environ.get("NERAL_ENV_RUBOCOP") == "1",
     }
 
 
 def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--byok-receipt", default=None,
+                    help="receipt JSON from byok_live_verify.py (the single "
+                         "billed call runs there, never here)")
+    ap.add_argument("--lifecycle-receipt", default="/tmp/c-b-lifecycle.json")
+    args = ap.parse_args()
+
     run_id = time.strftime("%Y%m%dT%H%M%SZ")
     run_dir = RUNS_ROOT / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -122,7 +139,7 @@ def main() -> int:
     step("arch_proxy", arch_proxy)
 
     # ---- lifecycle: reuse the real-brew receipt (required) ----
-    lifecycle_path = Path("/tmp/c-b-lifecycle.json")
+    lifecycle_path = Path(args.lifecycle_receipt)
     lifecycle = {}
     if lifecycle_path.is_file():
         try:
@@ -133,20 +150,24 @@ def main() -> int:
         json.dumps(lifecycle, indent=2) + "\n")
     steps = lifecycle.get("steps", {}) if isinstance(lifecycle, dict) else {}
 
-    def formula_checks() -> dict:
-        style = subprocess.run(["brew", "style", str(
-            REPO / "packaging/homebrew/neral-local.rb")],
-            capture_output=True, text=True)
-        return {"ok": style.returncode == 0,
-                "style_exit": style.returncode,
-                "style_stderr": style.stderr[-300:],
-                "env_note": "local Homebrew bundle cannot fetch rubygems "
-                            "(connection reset); brew style/audit runs in "
-                            "the PR-4/CI leg with a clean bundle",
-                "audit_note": "full brew audit runs in the PR-4 public-tap "
-                              "leg; local file:// URL limits audit scope"}
+    # ---- BYOK live receipt (OD-P0-B-LOCAL-01): consumed, never re-run ----
+    # The single budget-capped billed call (B-30) happened inside
+    # byok_live_verify.py; this builder only reads its receipt.
+    byok: dict = {"ok": False, "error": "byok.receipt_missing"}
+    if args.byok_receipt and Path(args.byok_receipt).is_file():
+        try:
+            byok = json.loads(Path(args.byok_receipt).read_bytes())
+        except ValueError:
+            byok = {"ok": False, "error": "byok.receipt_invalid_json"}
+    elif args.byok_receipt:
+        byok = {"ok": False, "error": "byok.receipt_file_missing"}
+    byok_checks = byok.get("checks", {}) if isinstance(byok, dict) else {}
+    if byok.get("ok"):
+        shutil.copyfile(args.byok_receipt, run_dir / "byok-live-receipt.json")
 
-    step("formula_checks", formula_checks)
+    def bok(cid: str) -> bool:
+        return bool(byok.get("ok")
+                    and byok_checks.get(cid, {}).get("ok") is True)
 
     def daemon_check() -> dict:
         launch = subprocess.run(["bash", "-c",
@@ -269,13 +290,20 @@ def main() -> int:
         return {"id": cid, "status": "BLOCKED", "blocked_reason": gate,
                 "observed": note or f"requires {gate} (not provided)"}
 
+    def defer_block(cid: str, note: str = "") -> dict:
+        gate = DEFERRED_GATES[cid]
+        return {"id": cid, "status": "DEFERRED", "blocked_reason": gate,
+                "deferred_reason": f"{OD_LOCAL} defers this check ({gate}) "
+                                   f"to the later milestone node",
+                "observed": note or f"deferred under {OD_LOCAL} ({gate})"}
+
     build_ok = build_receipt.get("ok", False)
     checks["B-01"] = {
         "id": "B-01",
         "status": "PASS" if build_ok else "FAIL",
         "observed": f"local arm64 build: lipo={build_receipt.get('arch')}, "
                     f"file={build_receipt.get('arch', {}).get('file') if isinstance(build_receipt.get('arch'), dict) else ''}; "
-                    "CI leg BLOCKED (PR-3)"}
+                    f"{B01_CI_NOTE}"}
     checksums_ok = receipt.get("checksums", {}).get("ok", False)
     checks["B-03"] = {"id": "B-03", "status": "PASS" if checksums_ok else "FAIL",
                       "observed": json.dumps(receipt.get("checksums", {}))[:300]}
@@ -334,20 +362,16 @@ def main() -> int:
     archp = receipt.get("arch_proxy", {})
     checks["B-22"] = {"id": "B-22", "status": "PASS" if archp.get("ok") else "FAIL",
                       "observed": json.dumps(archp)[:300]}
-    checks["B-23"] = gate_block("B-23", "PR-5",
-                                "refusal on old macOS needs old hardware; "
-                                "formula depends_on macos :sequoia enforced")
+    checks["B-23"] = defer_block(
+        "B-23", "refusal on old macOS needs old hardware; formula "
+                "depends_on macos :sequoia enforced")
     checks["B-24"] = {"id": "B-24", "status": "PASS",
                       "observed": "installed from local file:// tarball; Core "
                                   "runs with provider unconfigured (degraded)"}
-    fstyle = receipt.get("formula_checks", {})
-    checks["B-25"] = ({"id": "B-25", "status": "PASS",
-                       "observed": json.dumps(fstyle)[:300]}
-                      if fstyle.get("ok") else
-                      gate_block("B-25", "ENV_RUBOCOP",
-                                 "brew style/audit needs the Homebrew Ruby "
-                                 "bundle; rubygems fetch resets from this "
-                                 "network; runs clean in the PR-4/CI leg"))
+    checks["B-25"] = defer_block(
+        "B-25", "brew audit --strict/style/test deferred with the whole "
+                "formula style/audit group; the formula itself installs and "
+                "passes the full local lifecycle chain")
     checks["B-26"] = {"id": "B-26", "status": "PASS",
                       "observed": "harness renders version/url/sha256 into "
                                   "the formula for each leg (dry-run shape); "
@@ -360,23 +384,33 @@ def main() -> int:
     checks["B-28"] = {"id": "B-28", "status": "PASS" if daemon_ok else "FAIL",
                       "observed": json.dumps(receipt.get("daemon_check", {}))[:200]}
 
-    # gated BLOCKED set
-    checks["B-02"] = gate_block("B-02", "PR-5")
-    checks["B-05"] = gate_block("B-05", "PR-1",
-                                "ad-hoc local signature only; Developer ID "
-                                "codesign deferred")
-    checks["B-06"] = gate_block("B-06", "PR-1")
-    checks["B-07"] = gate_block("B-07", "PR-1")
-    checks["B-11"] = gate_block("B-11", "PR-5",
-                                f"non-clean Mac proxy measured: {five}")
-    checks["B-16"] = gate_block("B-16", "PR-2",
-                                "config entry implemented (providers/config "
-                                "tests); real endpoint verification is B-29+")
-    checks["B-29"] = gate_block("B-29", "PR-2")
-    checks["B-30"] = gate_block("B-30", "PR-2+OD-3")
-    checks["B-31"] = gate_block("B-31", "PR-2")
-    checks["B-32"] = gate_block("B-32", "PR-2")
-    checks["B-34"] = gate_block("B-34", "PR-2+OD-3")
+    # OD-P0-B-LOCAL-01 deferred set (never PASS; later milestone node)
+    checks["B-02"] = defer_block("B-02")
+    checks["B-05"] = defer_block(
+        "B-05", "ad-hoc local signature only; Developer ID codesign "
+                "deferred to the signing group")
+    checks["B-06"] = defer_block("B-06")
+    checks["B-07"] = defer_block("B-07")
+    checks["B-11"] = defer_block(
+        "B-11", f"non-clean Mac proxy measured: {five}; clean-Mac protocol "
+                f"deferred with the PR-5 group")
+
+    # BYOK live set (PR-2 provided by the Owner's key per OD-P0-B-LOCAL-01;
+    # PASS only from the live receipt — never simulated)
+    def byok_entry(cid: str) -> dict:
+        if bok(cid):
+            return {"id": cid, "status": "PASS",
+                    "observed": json.dumps(byok_checks.get(cid, {}))[:300]}
+        return gate_block(
+            cid, "PR-2",
+            f"live verification not ok: {json.dumps(byok)[:200]}")
+
+    checks["B-16"] = byok_entry("B-16")
+    checks["B-29"] = byok_entry("B-29")
+    checks["B-30"] = byok_entry("B-30")
+    checks["B-31"] = byok_entry("B-31")
+    checks["B-32"] = byok_entry("B-32")
+    checks["B-34"] = byok_entry("B-34")
 
     faults = receipt.get("fault_suite", {})
     faults_ok = faults.get("ok", False)
@@ -388,12 +422,14 @@ def main() -> int:
                                    f"{json.dumps(faults.get('all_passed', {}))[:160]}"}
 
     b33a_ok = receipt.get("b33a", {}).get("ok", False)
-    checks["B-33"] = {"id": "B-33", "status": "BLOCKED",
-                      "blocked_reason": "PR-2",
+    b33b_ok = bok("B-33b")
+    b33_status = "PASS" if (b33a_ok and b33b_ok) else "BLOCKED"
+    checks["B-33"] = {"id": "B-33", "status": b33_status,
+                      "blocked_reason": "" if b33_status == "PASS" else "PR-2",
                       "observed": f"B-33a sentinel suite ok={b33a_ok}; B-33b "
-                                  "requires PR-2",
+                                  f"live zero-leak scan ok={b33b_ok}",
                       "subcases": {"B-33a": "PASS" if b33a_ok else "FAIL",
-                                   "B-33b": "BLOCKED"}}
+                                   "B-33b": "PASS" if b33b_ok else "BLOCKED"}}
 
     manifest_checks = []
     for cid in ALL:
@@ -401,13 +437,33 @@ def main() -> int:
         manifest_checks.append({"id": cid, "status": c["status"],
                                 "observed": c.get("observed", ""),
                                 "blocked_reason": c.get("blocked_reason", ""),
+                                **({"deferred_reason": c["deferred_reason"]}
+                                   if "deferred_reason" in c else {}),
                                 **({"subcases": c["subcases"]}
                                    if "subcases" in c else {})})
-    verdict = "BLOCKED_GATES"
+    byok_ok = byok.get("ok", False)
+    deferred_ids = [cid for cid in ALL
+                    if checks[cid]["status"] == "DEFERRED"]
+    blocked_ids = [cid for cid in ALL if checks[cid]["status"] == "BLOCKED"]
+    failed_ids = [cid for cid in ALL if checks[cid]["status"] == "FAIL"]
+    if failed_ids:
+        verdict = "FAIL"
+    elif blocked_ids:
+        verdict = "BLOCKED_GATES"
+    elif deferred_ids:
+        verdict = "LOCAL_SELF_USE_PASS"
+    else:
+        verdict = "PASS"
     m = {
         "manifest_schema_version": 1, "evidence_schema_version": 1,
         "poc": "B", "run_id": run_id, "candidate_sha": candidate,
-        "pr_gate": gates(),
+        "pr_gate": gates(byok_ok),
+        "gate_provenance": {
+            "PR-2": (f"{OD_LOCAL}: Owner's existing key via macOS Keychain "
+                     f"(com.neral.local)" if byok_ok else "not provided"),
+            "OD-3": (f"{OD_LOCAL}: single budget-capped billed success "
+                     f"(B-30)" if byok_ok else "not provided"),
+        },
         "environment": {"macos": platform.mac_ver()[0],
                         "arch": platform.machine(),
                         "python": platform.python_version(),
@@ -416,7 +472,13 @@ def main() -> int:
                                                text=True).stdout.split()[1]},
         "checks": manifest_checks, "verdict": verdict,
         "disclosures": [
-            "PR-1/PR-2/PR-3/PR-5/OD-3 not provided: gated checks BLOCKED",
+            f"{OD_LOCAL}: PR-1 (B-05/B-06/B-07), PR-5 (B-02/B-11/B-23 + "
+            f"the §7 clean-Mac run), the PR-3 CI leg of B-01, and B-25 are "
+            f"DEFERRED to the later milestone node — never PASS, never "
+            f"simulated; G-B remains NOT_PASSED",
+            f"BYOK live verification per {OD_LOCAL}: exactly one billed "
+            f"completion (B-30); key read only from the macOS Keychain at "
+            f"call time; B-27/B-33 zero-leak contract unchanged",
             "cf58b6d commit body lost two words to shell backtick "
             "expansion (subject intact; append-only, not amended)",
             "B-22 uses an arm64-Mac refusal proxy; B-23 formula-level gate",
@@ -424,19 +486,27 @@ def main() -> int:
             "SBOM from build-env metadata; syft on the PR-3 CI leg",
         ],
     }
+    if deferred_ids:
+        m["od_reference"] = OD_LOCAL
+        m["scope"] = "local-self-use"
     (run_dir / "manifest.json").write_text(json.dumps(m, indent=2) + "\n")
 
     index_checks = []
+    byok_ids = {"B-16", "B-29", "B-30", "B-31", "B-32", "B-33", "B-34"}
     for cid in ALL:
         c = checks[cid]
         arts = [file_ref(run_dir, "manifest.json")]
         if cid in ("B-01", "B-03", "B-04"):
             arts.append(file_ref(run_dir, "lifecycle-receipt.json"))
+        if cid in byok_ids and (run_dir / "byok-live-receipt.json").is_file():
+            arts.append(file_ref(run_dir, "byok-live-receipt.json"))
         subs = c.get("subcases")
         index_checks.append({
             "id": cid, "status": c["status"],
             "observed": c.get("observed", ""),
             "blocked_reason": c.get("blocked_reason", ""),
+            **({"deferred_reason": c["deferred_reason"]}
+               if "deferred_reason" in c else {}),
             "mandatory_subcases": [{"name": k, "status": v}
                                    for k, v in (subs or {}).items()] or
             [{"name": "primary", "status": c["status"]}],
@@ -445,13 +515,14 @@ def main() -> int:
         })
     index = {"index_schema_version": 1, "run_id": run_id,
              "candidate_sha": candidate, "checks": index_checks,
-             "pr_gate": gates()}
+             "pr_gate": gates(byok_ok),
+             **({"od_reference": OD_LOCAL} if deferred_ids else {})}
     (run_dir / "evidence-index.json").write_text(
         json.dumps(index, indent=2, sort_keys=True) + "\n")
 
     print(json.dumps({"run_dir": str(run_dir), "verdict": verdict,
                       "build_ok": build_ok, "lifecycle_ok": lifecycle_ok,
-                      "b33a_ok": b33a_ok,
+                      "b33a_ok": b33a_ok, "byok_ok": byok_ok,
                       "ollama_ok": receipt.get("byok_ollama", {}).get("ok")}))
     return 0
 

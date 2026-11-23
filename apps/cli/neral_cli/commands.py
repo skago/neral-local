@@ -48,6 +48,8 @@ def dispatch(command: str, args) -> int:
         return _start(args, root, sock)
     if command == "init":
         return _init(args, root)
+    if command == "config":
+        return _config(args, root)
     if command in ("status", "doctor", "reset-session"):
         if not _core_running(root):
             print(json.dumps({"ok": False, "error": "runtime.not_running"}))
@@ -179,6 +181,88 @@ def _init(args, root: Path) -> int:
     _apply_vault_permissions(vault_root)
     receipt.update({"ok": True, "already_initialized": False,
                     "vault_id": vault.identity["vault_id"], **probe})
+    print(json.dumps(receipt))
+    return rc.EXIT_OK
+
+
+def _config(args, root: Path) -> int:
+    """LOCAL-P0-B §B2/OD-P0-B-LOCAL-01: interactive BYOK provider entry.
+
+    Prompts for provider type, base_url, and model; the API key is read
+    with a hidden prompt (getpass) and goes straight to the macOS
+    Keychain (service com.neral.local, account provider-<vault_id>) —
+    never argv, env, files, or logs. provider.json carries endpoint/
+    model/type only. Refuses non-interactive stdin (fail-closed: no key
+    can enter through pipes/CI) and an uninitialized Vault.
+    """
+    import getpass
+
+    from providers.config import (
+        PROVIDER_TYPES, configure_provider, key_account, read_provider,
+    )
+
+    vault_arg = (getattr(args, "vault", None)
+                 or os.environ.get("NERAL_VAULT_ROOT"))
+    vault_root = Path(vault_arg) if vault_arg else _default_vault()
+    vault_id = _vault_id(vault_root)
+    receipt = {"ok": False, "command": "config"}
+    if vault_id is None:
+        receipt["error"] = "runtime.vault_uninitialized"
+        print(json.dumps(receipt))
+        return rc.EXIT_VAULT_UNINITIALIZED
+    receipt["vault_root"] = _redact_home(vault_root)
+    if not sys.stdin.isatty():
+        receipt["error"] = "config.interactive_required"
+        receipt["detail"] = ("the API key may only be typed at a hidden "
+                             "interactive prompt; pipes/CI are refused")
+        print(json.dumps(receipt))
+        return rc.EXIT_RUNTIME_ERROR
+
+    provider_type = (input("Provider type [openai-compat]: ").strip()
+                     or "openai-compat")
+    if provider_type not in PROVIDER_TYPES:
+        receipt["error"] = "config.provider_type_unsupported"
+        receipt["detail"] = provider_type
+        print(json.dumps(receipt))
+        return rc.EXIT_RUNTIME_ERROR
+    base_url = input("Base URL (e.g. https://api.deepseek.com): ").strip()
+    model = input("Model (e.g. deepseek-chat): ").strip()
+    if not base_url or not model:
+        receipt["error"] = "config.fields_required"
+        print(json.dumps(receipt))
+        return rc.EXIT_RUNTIME_ERROR
+
+    api_key = None
+    if provider_type == "openai-compat":
+        key = getpass.getpass(
+            "API key (input hidden; stored only in the macOS Keychain): ")
+        if not key:
+            receipt["error"] = "config.key_required"
+            print(json.dumps(receipt))
+            return rc.EXIT_RUNTIME_ERROR
+        api_key = key.encode()
+        key = None  # drop the only text copy; bytes go to the Keychain
+    try:
+        configure_provider(root, vault_id, provider_type=provider_type,
+                           base_url=base_url, model=model, api_key=api_key)
+    except OSError as exc:
+        receipt["error"] = "config.store_failed"
+        receipt["detail"] = str(exc)
+        print(json.dumps(receipt))
+        return rc.EXIT_RUNTIME_ERROR
+    finally:
+        api_key = None
+
+    view = read_provider(root, vault_id) or {}
+    receipt.update({
+        "ok": True, "vault_id": vault_id,
+        "provider": {"provider_type": provider_type,
+                     "base_url": base_url, "model": model},
+        "key_present": view.get("key_present", False),
+        "key_storage": f"macOS Keychain com.neral.local "
+                       f"(account {key_account(vault_id)})",
+        "key_in_provider_json": False,
+    })
     print(json.dumps(receipt))
     return rc.EXIT_OK
 
