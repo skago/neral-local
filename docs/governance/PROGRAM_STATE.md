@@ -353,6 +353,12 @@ read-only structure validator searches for these legacy substrings on
 - Phase 0: NOT_PASSED (G-B). Phase 1 MVP Gate: GATE_PASS (engineering
   milestone only). This is not Owner product acceptance and not release
   authorization.
+- S6 review (DeepSeek, post-gate addition OD-P1-LOCAL-02): PASS — visual
+  onboarding (loopback-only bind + Host 421, CSRF session+token, exact
+  loopback Origin, Sec-Fetch same-origin, JSON content-type, no access logs;
+  key → Keychain via configure_provider, never echoed/logged, response
+  boolean-only); no-subcommand `neral` and `neral setup` open the onboarding
+  flow. Commit `e5d8900`.
 - MVP Gate: NOT_PASSED. Phase 0: NOT_PASSED. This record is not Owner product
   acceptance and not release authorization.
 
