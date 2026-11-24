@@ -22,6 +22,7 @@
 | OD-P0-CAP-01 | Accept Apple M4 Pro / 48GB / APFS as the G-CAP reference-machine proxy (CAP-A2 was M1/16GB) | APPROVED |
 | OD-P1-LOCAL-01 | Proceed to LOCAL-P1-MVP under the local self-use line; G-B deferrals → LOCAL-RC-01 (Phase 0 stays NOT_PASSED as a disclosed deviation) | APPROVED |
 | OD-P1-LOCAL-02 | Add a visual loopback onboarding surface for init/config/start (single entry point; key → Keychain, loopback-only) | APPROVED |
+| OD-P1-LOCAL-03 | Add a macOS menu-bar launcher as the visual entry point for onboarding/start (Swift .app, launches the CLI) | APPROVED |
 
 `LOCAL-GOV-00` is approved by Owner on 2026-11-20 according to the governance
 document status. This file records decisions only; it contains no credentials or
@@ -251,3 +252,16 @@ Owner approved these exact clauses:
    (B-27/B-33) is unchanged.
 4. This adds MVP slice S6 (onboarding); it is not a release requirement and
    not a Gate change.
+
+## OD-P1-LOCAL-03 — menu-bar launcher (2026-11-24)
+
+Owner approved these exact clauses:
+
+1. Add a macOS menu-bar launcher as the visual entry point for the
+   onboarding / start flow (a menu-bar icon; the Owner does not need the CLI
+   command).
+2. The launcher is a packaging/launch artifact: a Swift `.app` built with
+   swiftc (no new Python dependency). "Setup / Start" launches the existing
+   no-subcommand `neral`; "Open" opens the Core page; "Quit" stops the Core.
+3. This adds MVP slice S7 (menu-bar launcher); it is not a release requirement
+   and not a Gate change.

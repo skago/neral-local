@@ -75,6 +75,9 @@ Each slice is implemented and independently reviewed before the next begins.
   for init / config / start — single entry point → browser → init (Vault dir)
   → config (provider, key → Keychain) → main app. Key entry loopback-only +
   CSRF/Host/Origin-guarded, never logged/echoed.
+- **S7 — Menu-bar launcher** (OD-P1-LOCAL-03): a Swift `.app` (swiftc-built)
+  menu-bar icon that launches the no-subcommand `neral` onboarding/start,
+  opens the Core page, and stops the Core. No new Python dependency.
 
 ## 5. Exit conditions
 
