@@ -19,3 +19,6 @@ docs/evidence/runs/
 docs/evidence/phase0/
 # LOCAL-P0-E raw evidence runs
 docs/evidence/phase0/E-runtime/
+
+# LOCAL-P1-MVP S7 menu-bar launcher build artifact
+packaging/menubar/NeralLocalMenuBar.app/
