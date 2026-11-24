@@ -321,6 +321,41 @@ def test_settings_endpoint_real_doctor(tmp_path):
     assert FAKE_KEY not in r.text
 
 
+def test_pipeline_uses_core_owning_vault_writer_lock(tmp_path):
+    # Real-Core regression: the Core already holds the writer lease on its
+    # OWNING Vault object; a fresh Vault.open inside the pipeline would
+    # raise LockError ("held by another Vault object in this process") and
+    # 500 every write. The pipeline must write through the owning object
+    # (acquire_writer is reentrant per object: depth++).
+    from storage.filesystem.neral_vault.errors import LockError
+    from storage.filesystem.neral_vault.vault import Vault as VaultCls
+
+    vault = VaultCls.create(tmp_path)
+    vault.acquire_writer()  # the Core holds the lease on the owning object
+    try:
+        # fresh open MUST fail while the Core owns the lease...
+        with pytest.raises(LockError):
+            VaultCls.open(vault.root).acquire_writer()
+        # ...but the pipeline with vault=<owning> writes through it
+        pipeline = DecisionPipeline(vault.root, tmp_path / "rt",
+                                    provider_call=lambda p, c=None: {
+                                        "content": "ok", "usage": {}},
+                                    vault=vault)
+        did = pipeline.create_problem("Standup", PROBLEM)
+        state = pipeline.analyze(did)
+        assert state["analysis"]["summary"] == "ok"
+        assert pipeline._find(did, "problem.recorded") is not None
+    finally:
+        vault.release_writer()
+
+    # standalone fallback (no vault object) still works after release
+    standalone = DecisionPipeline(vault.root, tmp_path / "rt",
+                                  provider_call=lambda p, c=None: {
+                                      "content": "ok2", "usage": {}})
+    did2 = standalone.create_problem("Second", PROBLEM)
+    assert standalone._find(did2, "problem.recorded") is not None
+
+
 def test_web_surface_fixture_path_unaffected(tmp_path, monkeypatch):
     # POC harness path: fixture env set -> pipeline stays off
     fixture = Path(__file__).resolve().parents[2] / "poc/phase0/A-web/fixture.py"

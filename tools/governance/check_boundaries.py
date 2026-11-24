@@ -226,6 +226,7 @@ def main() -> int:
             "chore: add LOCAL-P1-MVP visual onboarding scope",
             "feat: add LOCAL-P1-MVP visual onboarding",
             "chore: record LOCAL-P1-MVP S6 review",
+            "fix: correct LOCAL-P1-MVP core pipeline writer lock",
         }
         for subject in history:
             if subject and subject not in allowed:

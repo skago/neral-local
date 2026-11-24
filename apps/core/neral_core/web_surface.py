@@ -462,7 +462,8 @@ def create_app(core=None) -> Starlette:
             and getattr(core, "runtime_root", None) is not None
             and (Path(core.vault_root) / "vault.json").is_file()):
         app.state.pipeline = DecisionPipeline(
-            Path(core.vault_root), Path(core.runtime_root))
+            Path(core.vault_root), Path(core.runtime_root),
+            vault=getattr(core, "_vault", None))
     if core is not None:
         core._c_nonces = app.state.nonces
         core._c_sessions = app.state.sessions

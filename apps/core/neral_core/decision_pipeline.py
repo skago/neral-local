@@ -131,10 +131,18 @@ class DecisionPipeline:
     """Provider-backed Decision workflow over the D vault."""
 
     def __init__(self, vault_root: Path, runtime_root: Path,
-                 provider_call: PROVIDER_CALL | None = None) -> None:
+                 provider_call: PROVIDER_CALL | None = None,
+                 vault: Vault | None = None) -> None:
         self.vault_root = Path(vault_root)
         self.runtime_root = Path(runtime_root)
         self.vault_id = Vault.open(self.vault_root).require_identity()["vault_id"]
+        # When running inside the Core, writes MUST go through the Core's
+        # OWNING Vault object: acquire_writer is reentrant per object
+        # (depth++), so reusing the owner keeps the single-writer contract
+        # while a fresh Vault.open would raise LockError ("held by another
+        # Vault object in this process"). None (tests/standalone) falls
+        # back to opening per call.
+        self._vault_obj = vault
         self._lock = threading.Lock()
         if provider_call is not None:
             self._provider_call = provider_call
@@ -145,7 +153,8 @@ class DecisionPipeline:
     # ---- helpers ---------------------------------------------------------
 
     def _vault(self) -> Vault:
-        return Vault.open(self.vault_root)
+        return self._vault_obj if self._vault_obj is not None \
+            else Vault.open(self.vault_root)
 
     def _prompt_sha256(self, prompt: str) -> str:
         return hashlib.sha256(prompt.encode("utf-8")).hexdigest()
