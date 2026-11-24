@@ -223,6 +223,7 @@ def main() -> int:
             "chore: record LOCAL-P1-MVP S3 review",
             "feat: add LOCAL-P1-MVP settings history",
             "chore: record LOCAL-P1-MVP milestone gate",
+            "chore: add LOCAL-P1-MVP visual onboarding scope",
         }
         for subject in history:
             if subject and subject not in allowed:

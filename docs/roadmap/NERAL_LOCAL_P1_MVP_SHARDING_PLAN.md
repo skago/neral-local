@@ -71,6 +71,10 @@ Each slice is implemented and independently reviewed before the next begins.
   Cloud-surface Settings/Feedback must NOT be used (rewrite/drop first).
 - **S5 — Milestone gate**: MVP milestone review (per-slice reviews + the
   MVP Gate); no release claim.
+- **S6 — Visual onboarding** (OD-P1-LOCAL-02): a loopback web onboarding flow
+  for init / config / start — single entry point → browser → init (Vault dir)
+  → config (provider, key → Keychain) → main app. Key entry loopback-only +
+  CSRF/Host/Origin-guarded, never logged/echoed.
 
 ## 5. Exit conditions
 

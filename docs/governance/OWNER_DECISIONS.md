@@ -21,6 +21,7 @@
 | OD-P0-B-LOCAL-01 | Local self-use scope for LOCAL-P0-B: defer signing (PR-1), clean-Mac (PR-5), CI (PR-3), and formula style/audit (B-25); run BYOK (PR-2) with the Owner's existing key | APPROVED |
 | OD-P0-CAP-01 | Accept Apple M4 Pro / 48GB / APFS as the G-CAP reference-machine proxy (CAP-A2 was M1/16GB) | APPROVED |
 | OD-P1-LOCAL-01 | Proceed to LOCAL-P1-MVP under the local self-use line; G-B deferrals → LOCAL-RC-01 (Phase 0 stays NOT_PASSED as a disclosed deviation) | APPROVED |
+| OD-P1-LOCAL-02 | Add a visual loopback onboarding surface for init/config/start (single entry point; key → Keychain, loopback-only) | APPROVED |
 
 `LOCAL-GOV-00` is approved by Owner on 2026-11-20 according to the governance
 document status. This file records decisions only; it contains no credentials or
@@ -232,3 +233,21 @@ Owner approved these exact clauses:
    stays out of MVP.
 4. This is not Phase 0 PASS, not G-B PASS, not Owner product acceptance, and
    not release authorization.
+
+## OD-P1-LOCAL-02 — visual onboarding (init/config/start) (2026-11-24)
+
+Owner approved these exact clauses:
+
+1. Add a visual onboarding surface to the local self-use MVP: initialize the
+   Vault, configure the BYOK provider (key → macOS Keychain), and start —
+   through a loopback web page instead of three separate CLI commands.
+2. The entry point is a single command that opens the browser to the
+   onboarding page when the Vault is uninitialized or the provider is
+   unconfigured, then transitions to the main app (Home/Decision/Outcome/
+   Settings).
+3. Key entry through the onboarding page must be loopback-only,
+   CSRF/Host/Origin-guarded (C defaults), never logged/echoed, and stored
+   straight to the macOS Keychain (`com.neral.local`); the zero-leak contract
+   (B-27/B-33) is unchanged.
+4. This adds MVP slice S6 (onboarding); it is not a release requirement and
+   not a Gate change.
