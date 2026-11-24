@@ -50,6 +50,8 @@ def dispatch(command: str, args) -> int:
         return _init(args, root)
     if command == "config":
         return _config(args, root)
+    if command == "setup":
+        return _setup(args, root, sock)
     if command in ("status", "doctor", "reset-session"):
         if not _core_running(root):
             print(json.dumps({"ok": False, "error": "runtime.not_running"}))
@@ -130,43 +132,39 @@ def _no_open_requested() -> bool:
     return os.environ.get("NERAL_NO_OPEN") == "1"
 
 
-def _init(args, root: Path) -> int:
-    """LOCAL-P0-B §B-09: production init per OD-P0-E-INIT-01/OD-5.
+def init_vault_at(parent: Path, runtime_root: Path) -> tuple[int, dict]:
+    """Shared production init (CLI `neral init` and the S6 onboarding page).
 
-    Creates `<dir>/Neral` (default `~/Documents`), sets 0700/0600
-    permissions, and probes Keychain availability — without starting a Core
-    or storing any credential. Fail-closed ordering: Core-running refusal,
-    then idempotency check, then Keychain probe, then Vault creation; a
-    Keychain failure aborts before any Vault write.
+    Creates `<parent>/Neral` (OD-5), probes Keychain availability,
+    applies 0700/0600 — without starting a Core or storing any
+    credential. Fail-closed ordering: Core-running refusal, idempotency
+    check, Keychain probe, Vault creation. Returns (exit_code, receipt);
+    the receipt never carries key material.
     """
     from apps.core.neral_core import keychain as kc
 
-    parent = Path(getattr(args, "dir", None) or Path.home() / "Documents")
-    vault_root = parent / "Neral"
-    receipt = {"ok": False, "vault_root": _redact_home(vault_root)}
+    vault_root = Path(parent) / "Neral"
+    receipt = {"ok": False, "vault_root": _redact_home(vault_root),
+               "vault_root_resolved": str(vault_root)}
 
-    if _core_running(root):
+    if _core_running(runtime_root):
         receipt["error"] = "init.core_running"
-        print(json.dumps(receipt))
-        return rc.EXIT_VAULT_CONFLICT
+        return rc.EXIT_VAULT_CONFLICT, receipt
 
     if (vault_root / "vault.json").is_file():
         existing = _vault_id(vault_root)
         if existing is None:
             receipt["error"] = "init.vault_corrupt"
-            print(json.dumps(receipt))
-            return rc.EXIT_RUNTIME_ERROR
+            return rc.EXIT_RUNTIME_ERROR, receipt
         receipt.update({"ok": True, "already_initialized": True,
                         "vault_id": existing})
-        print(json.dumps(receipt))
-        return rc.EXIT_OK
+        return rc.EXIT_OK, receipt
 
     probe = kc.probe_keychain(f"pending-{os.getpid()}")
     if not probe.get("keychain_available"):
         receipt["error"] = "init.keychain_unavailable"
         receipt["detail"] = probe
-        print(json.dumps(receipt))
-        return rc.EXIT_RUNTIME_ERROR
+        return rc.EXIT_RUNTIME_ERROR, receipt
 
     from storage.filesystem.neral_vault.vault import Vault
 
@@ -175,14 +173,20 @@ def _init(args, root: Path) -> int:
     except OSError as exc:
         receipt["error"] = "init.vault_create_failed"
         receipt["detail"] = str(exc)
-        print(json.dumps(receipt))
-        return rc.EXIT_RUNTIME_ERROR
+        return rc.EXIT_RUNTIME_ERROR, receipt
 
     _apply_vault_permissions(vault_root)
     receipt.update({"ok": True, "already_initialized": False,
                     "vault_id": vault.identity["vault_id"], **probe})
+    return rc.EXIT_OK, receipt
+
+
+def _init(args, root: Path) -> int:
+    """LOCAL-P0-B §B-09: production init per OD-P0-E-INIT-01/OD-5."""
+    parent = Path(getattr(args, "dir", None) or Path.home() / "Documents")
+    code, receipt = init_vault_at(parent, root)
     print(json.dumps(receipt))
-    return rc.EXIT_OK
+    return code
 
 
 def _config(args, root: Path) -> int:
@@ -265,6 +269,37 @@ def _config(args, root: Path) -> int:
     })
     print(json.dumps(receipt))
     return rc.EXIT_OK
+
+
+def _setup(args, root: Path, sock: Path) -> int:
+    """LOCAL-P1-MVP S6 (OD-P1-LOCAL-02): single entry point.
+
+    Ready (Vault + provider) → go straight to the foreground Core (the
+    main app). Otherwise open the loopback onboarding page; when the
+    Owner finishes it (or it is already complete), hand off to `start`.
+    The init/config CLI commands stay for advanced/scripted use.
+    """
+    from providers.config import read_provider
+
+    vault_arg = (getattr(args, "vault", None)
+                 or os.environ.get("NERAL_VAULT_ROOT"))
+    vault_root = Path(vault_arg) if vault_arg else _default_vault()
+    vault_id = _vault_id(vault_root)
+    provider_ready = False
+    if vault_id is not None:
+        stored = read_provider(root, vault_id)
+        provider_ready = bool(stored and stored.get("ready"))
+    if not (vault_root / "vault.json").is_file() or not provider_ready:
+        from apps.cli.neral_cli.onboarding import run_onboarding
+
+        code = run_onboarding(root, vault_root)
+        if code != 0:
+            return code
+        vault_id = _vault_id(vault_root)
+        if vault_id is None:
+            print(json.dumps({"ok": False, "error": "setup.incomplete"}))
+            return rc.EXIT_RUNTIME_ERROR
+    return _start(args, root, sock)
 
 
 def _apply_vault_permissions(vault_root: Path) -> None:

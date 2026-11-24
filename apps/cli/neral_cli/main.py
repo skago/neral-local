@@ -1,9 +1,12 @@
 """Neral Local CLI (E scope §3.3; B adds production init per
-OD-P0-E-INIT-01 and interactive BYOK config per OD-P0-B-LOCAL-01):
-start/init/config/status/doctor/backup/export/logs/reset-session.
-stop/open/--daemon/restore/upgrade remain unauthorized negatives (exit 2).
-start exits 3 on an uninitialized Vault and 4 on Vault conflict; protocol
-mismatch exits 8.
+OD-P0-E-INIT-01 and interactive BYOK config per OD-P0-B-LOCAL-01; S6 adds
+the single entry point per OD-P1-LOCAL-02):
+setup (also bare `neral`) / start / init / config / status / doctor /
+backup / export / logs / reset-session.
+The bare entry runs visual onboarding to the main app when the Vault or
+provider is unready, then start; stop/open/--daemon/restore/upgrade remain
+unauthorized negatives (exit 2). start exits 3 on an uninitialized Vault
+and 4 on Vault conflict; protocol mismatch exits 8.
 """
 from __future__ import annotations
 
@@ -25,14 +28,18 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="store_true",
                         help="print the application version and exit")
     sub = parser.add_subparsers(dest="command")
-    for name in ("start", "config", "status", "doctor", "backup", "export",
-                 "logs", "reset-session"):
+    for name in ("start", "config", "setup", "status", "doctor", "backup",
+                 "export", "logs", "reset-session"):
         child = sub.add_parser(name)
         child.add_argument("--runtime-root", default=None)
         child.add_argument("--vault", default=None)
         if name == "start":
             child.add_argument("--daemon", action="store_true",
                                help=argparse.SUPPRESS)
+        if name == "setup":
+            child.add_argument("--dir", default=None,
+                               help="parent directory for the Vault "
+                                    "(default ~/Documents; OD-5)")
     for name in ("stop", "open", "restore", "upgrade"):
         sub.add_parser(name)
     init = sub.add_parser("init")
@@ -64,8 +71,12 @@ def main(argv: list[str] | None = None) -> int:
                           "command": "--daemon"}))
         return rc.EXIT_UNAUTHORIZED_COMMAND
     if args.command is None:
-        parser.print_help()
-        return rc.EXIT_RUNTIME_ERROR
+        # S6 (OD-P1-LOCAL-02): the bare `neral` entry point is the visual
+        # onboarding — open the loopback setup page when the Vault is
+        # uninitialized or the provider is unconfigured, otherwise start
+        # the main app. (start itself keeps the E exit-3 contract.)
+        args.__dict__.setdefault("dir", None)
+        return commands.dispatch("setup", args)
     if args.command in rc.UNAUTHORIZED_COMMANDS:
         # E §3.3/OD-P0-E-INIT-01: unauthorized negatives — exit 2, no Core,
         # no Vault write, no secret/provider/Keychain side effect.
