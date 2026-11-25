@@ -45,8 +45,8 @@ READ_ZH = {
     "judgment": "若家人照护需求确实已稳定，重返职场的方向是可行的，但建议先明确目标岗位与节奏。",
     "premise": "家人状态稳定意味着你每周可以投入全职工作时间。",
     "known_basis": [
-        {"text": "你已经离职约 1 年半，期间主要在家照顾家人", "kind": "user_fact",
-         "source_quote": "我已经离职有 1 年半了，一直在家休息和照顾家人",
+        {"text": "我已经离职有 1 年半了", "kind": "user_fact",
+         "source_quote": "我已经离职有 1 年半了",
          "source_kind": "problem"},
         {"text": "家人状态稳定可能降低照护压力", "kind": "model_inference"},
         {"text": "职场对简历空窗的态度因行业而异", "kind": "unverified"},
@@ -1134,7 +1134,7 @@ def test_user_fact_real_quote_with_figure_and_unit_accepted(tmp_path):
     def fake(prompt, cancel_check=None):
         calls["count"] += 1
         return {"content": json.dumps(
-            _read_with_user_fact("家庭月开支约 2 万元",
+            _read_with_user_fact("家庭月开支 2 万元",
                                  quote="家庭月开支 2 万元"),
             ensure_ascii=False), "usage": {}}
 
@@ -1484,3 +1484,96 @@ def test_http_basis_bad_shapes_typed_502(tmp_path, monkeypatch):
                         json={"structured": True}, headers=headers)
         assert r.status_code == 502, name
         assert r.json()["error"]["code"] == "analysis.schema_invalid", name
+
+
+# ---- R4: user_fact quote-equality binding --------------------------------
+
+def _uf(text, quote, skind="problem", seq=None):
+    item = {"text": text, "kind": "user_fact", "source_quote": quote,
+            "source_kind": skind}
+    if seq is not None:
+        item["source_input_sequence"] = seq
+    return {**READ_ZH, "known_basis": [item]}
+
+
+def test_user_fact_text_must_equal_quote():
+    # directive case 1: invented savings attached to a REAL age quote
+    errors = validate_provider_read(_uf("你有100万元存款", "我今年39岁"),
+                                     None, {"problem": "我今年39岁",
+                                            "angle": "", "supplements": {}})
+    assert any("must equal the normalized source_quote" in e for e in errors)
+    # directive case 2: fabricated offer attached to a real sentence
+    errors = validate_provider_read(_uf("你已经拿到offer", "我准备转型"),
+                                     None, {"problem": "我准备转型",
+                                            "angle": "", "supplements": {}})
+    assert any("must equal the normalized source_quote" in e for e in errors)
+    # a paraphrase of the user's own sentence is still a rewrite
+    errors = validate_provider_read(
+        _uf("我离职已经一年半了", "我已经离职有 1 年半了"),
+        None, {"problem": "我已经离职有 1 年半了", "angle": "",
+               "supplements": {}})
+    assert any("must equal the normalized source_quote" in e for e in errors)
+
+
+def test_user_fact_verbatim_quote_accepted_with_normalization():
+    # genuine verbatim quote passes; whitespace normalization is the only
+    # allowed difference (mechanical, never semantic)
+    ok = _uf("我已经离职有 1 年半了", "我已经离职有 1 年半了")
+    assert validate_provider_read(ok, None, {
+        "problem": "  我已经离职有 1 年半了。", "angle": "",
+        "supplements": {}}) == []
+    spaced = _uf("我已经离职有　1　年半了", "我已经离职有 1 年半了")
+    assert validate_provider_read(spaced, None, {
+        "problem": "我已经离职有 1 年半了", "angle": "",
+        "supplements": {}}) == []
+
+
+def test_user_fact_wrong_source_kind_or_sequence_rejected():
+    problem = "我今年39岁"
+    supplements = {3: "存款情况稳定", 4: "家里请了帮手"}
+    # real quote, but attributed to the wrong source kind
+    errors = validate_provider_read(_uf("存款情况稳定", "存款情况稳定",
+                                        skind="problem"),
+                                    None, {"problem": problem, "angle": "",
+                                           "supplements": supplements})
+    assert any("does not exist in the user's problem text" in e
+               for e in errors)
+    # supplement text declared against the WRONG sequence
+    errors = validate_provider_read(_uf("存款情况稳定", "存款情况稳定",
+                                        skind="supplement", seq=4),
+                                    None, {"problem": problem, "angle": "",
+                                           "supplements": supplements})
+    assert any("does not exist in the user's supplement text" in e
+               for e in errors)
+    # the right sequence passes
+    assert validate_provider_read(_uf("存款情况稳定", "存款情况稳定",
+                                      skind="supplement", seq=3),
+                                  None, {"problem": problem, "angle": "",
+                                         "supplements": supplements}) == []
+
+
+def test_user_fact_fabricated_figure_rejected_even_with_real_quote():
+    # figures in the text must be covered by the quote — a real quote can
+    # never legitimize a figure the user never wrote
+    errors = validate_provider_read(
+        _uf("我已经离职有 1 年半了，存款 100 万元",
+            "我已经离职有 1 年半了"),
+        None, {"problem": "我已经离职有 1 年半了", "angle": "",
+               "supplements": {}})
+    assert any("must equal the normalized source_quote" in e for e in errors)
+
+
+def test_pipeline_user_fact_rewrite_typed_error(tmp_path):
+    def fake(prompt, cancel_check=None):
+        calls["count"] += 1
+        return {"content": json.dumps(_uf("你有100万元存款", "我今年39岁"),
+                                      ensure_ascii=False), "usage": {}}
+
+    pipeline, calls = make_pipeline(tmp_path, fake=fake)
+    did = pipeline.create_problem("重返职场", "我今年39岁，考虑重返职场。")
+    with pytest.raises(PipelineError) as excinfo:
+        pipeline.analyze(did, structured=True)
+    assert excinfo.value.code == "analysis.schema_invalid"
+    assert "must equal the normalized source_quote" in excinfo.value.message
+    assert pipeline._find(did, "analysis.structured") is None
+    assert calls["count"] == 1

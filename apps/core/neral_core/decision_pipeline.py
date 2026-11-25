@@ -139,12 +139,13 @@ def structured_prompt(title: str, problem: str, language: str,
         " and choose the honest mode (direct/conditional/consultative).",
         "- Separate the user's facts (kind user_fact) from your own inferences"
         " (model_inference) and from anything unverified (unverified).",
-        "- Every user_fact item MUST include source_quote (a verbatim quote copied"
-        " exactly from the user's own text below), source_kind (problem|angle|"
-        "supplement), and source_input_sequence when the quote comes from the"
-        " supplement. Quotes containing figures must include the number AND its"
-        " unit exactly as written. A claim you cannot quote is NOT a user_fact —"
-        " mark it model_inference or unverified.",
+        "- Every user_fact item MUST copy a verbatim substring of the user's"
+        " own text below: its text field must EQUAL the source_quote exactly"
+        " (whitespace aside — never paraphrase), source_quote must appear"
+        " word-for-word in that user text, source_kind names the input"
+        " (problem|angle|supplement), and source_input_sequence identifies"
+        " the supplement. A claim you cannot quote verbatim is NOT a"
+        " user_fact — mark it model_inference or unverified.",
         "- NEVER invent precise figures (percentages, headcounts, deadlines,"
         " confidence levels). Numbers must come from the user (quoted in a"
         " user_fact), or be marked in the same clause as a suggested range/"

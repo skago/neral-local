@@ -20,6 +20,14 @@ R1 contract-consistency guarantees (LOCAL-P1-UX-PARITY-01-R1):
   language=en) are all contract failures (R2). Without a pipeline
   context the field stays optional, exactly as the JSON Schema says;
 
+R4 user_fact quote-equality rule (LOCAL-P1-UX-PARITY-01-R4, tightening
+R3): ``user_fact.text`` must EQUAL the normalized ``source_quote``
+(whitespace-collapsed) — "the quote exists in the user text" alone never
+proves the basis, because a model can invent a claim and staple a real
+quote to it. Model rewrites cannot be labeled user_fact; UI-level
+annotations belong outside the fact text. Figures/units coverage is
+subsumed by the equality and kept as defense in depth.
+
 R3 user_fact verifiable-source rule (LOCAL-P1-UX-PARITY-01-R3):
 - with the pipeline context ``user_inputs`` (problem / angle /
   confirmed supplements — the exact texts the prompt was built from),
@@ -481,13 +489,31 @@ def _user_fact_source_errors(value: Any, user_inputs: dict | None) -> list[str]:
             errors.append(f"{where}: source_quote does not exist in the "
                           f"user's {skind} text")
             continue
-        # precise figures must be quoted WITH their units
+        # R4 quote-equality: the fact text must BE the quoted user text
+        # (normalized whitespace) — no model rewriting, no semantic
+        # inference, no invented attachments to a real quote.
+        norm_text = _normalized_text(str(item.get("text", "")))
+        norm_quote = _normalized_text(quote_trimmed)
+        if norm_text != norm_quote:
+            errors.append(
+                f"{where}: user_fact.text must equal the normalized "
+                f"source_quote; rewritten or unrelated claims must be "
+                f"model_inference or unverified")
+            continue
+        # defense in depth: precise figures must be quoted WITH units
+        # (subsumed by equality, kept explicit)
         for span in _figure_spans(str(item.get("text", ""))):
             if span not in quote_trimmed:
                 errors.append(
                     f"{where}: precise figure ({span.strip()}) is not "
                     f"covered by the quoted user text")
     return errors
+
+
+def _normalized_text(text: str) -> str:
+    """Mechanical, deterministic normalization: strip + collapse
+    internal whitespace. Never semantic."""
+    return " ".join(text.split())
 
 
 def _clause_has_hedge(clause: str) -> bool:

@@ -422,3 +422,10 @@ product-ui modification, no push/tag/release/deploy, no Gate change:
    DEPENDENCIES.md, actual SHA-256s, full stdout/stderr, PID, health,
    numeric exit codes, shutdown probe; commands.txt only from the actual
    candidate; no commit after evidence.
+
+Budget bookkeeping (recorded truthfully at commit time): the
+basis-validation subject was consumed by the governance repair commit
+`f082a7a` (which carried the OD/allowlist healing). The clause-2 basis
+code therefore lands in the next commit under the user_fact subject
+together with the clause-3 user_fact code; the six-subject cap is
+unchanged and no subject is reused.
