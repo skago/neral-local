@@ -863,3 +863,78 @@ def test_review_prompt_legacy_free_text_compat(tmp_path):
     pipeline.outcome(did, "结果")
     pipeline.review(did)
     assert "SENTINEL-LEGACY-FREE-TEXT 分析" in prompts[-1]
+
+
+# ---- R2: non-analysis journal recovery must not swallow analyze ---------
+
+def _plant_committed_journal(pipeline, did: str, event: dict) -> None:
+    """Leave a COMMITTED journal for an already-committed event — the
+    exact on-disk state a crash between the commit point and the journal
+    DONE write produces."""
+    import json as _json
+    intents = (tmp_intents(pipeline, did))
+    intents.mkdir(parents=True, exist_ok=True)
+    journal = {
+        "schema_version": 1, "mutation_id": f"m-{event['event_id'][:8]}",
+        "decision_id": did, "event_id": event["event_id"],
+        "idempotency_key": event["idempotency_key"],
+        "event_type": event["type"], "state": "COMMITTED",
+        "provider_called": False,
+        "event_sha256": event["event_sha256"],
+    }
+    (intents / f"{journal['mutation_id']}.json").write_bytes(
+        _json.dumps(journal, ensure_ascii=False).encode())
+
+
+def tmp_intents(pipeline, did: str):
+    return (pipeline.vault_root / "decisions" / did / "intents")
+
+
+def _analysis_recovery_cases():
+    return ["supplement.recorded", "decision.paused", "decision.recorded",
+            "outcome.recorded"]
+
+
+def test_non_analysis_recovery_does_not_swallow_analyze(tmp_path):
+    import threading
+    for mutation_type in _analysis_recovery_cases():
+        pipeline, calls = make_pipeline(tmp_path)
+        did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+        pipeline.analyze(did, structured=True)  # revision 1 exists
+        pipeline.supplement(did, "第一条补充")
+        pipeline.decide(did, "先接兼职")
+        pipeline.outcome(did, "试点项目谈成")
+        pipeline.pause(did)
+        # pick the event of the mutation type under test
+        events = pipeline._read_events(did)
+        target = [e for e in events if e["type"] == mutation_type][-1]
+        _plant_committed_journal(pipeline, did, target)
+        revision_before = sum(1 for e in pipeline._read_events(did)
+                              if e["type"] == "analysis.structured")
+        calls_before = calls["count"]
+        # the recovery journal is unrelated to the analysis — the analyze
+        # MUST proceed (provider called, revision 2 appended)
+        state = pipeline.analyze(did, structured=True, angle="新角度")
+        assert calls["count"] == calls_before + 1, mutation_type
+        reads = state["reads"]
+        assert len(reads) == revision_before + 1, mutation_type
+        assert state["analysis"]["revision"] == revision_before + 1, mutation_type
+        # journal cleaned by the resume inside the next action
+        assert not list(tmp_intents(pipeline, did).glob("*.json")), mutation_type
+
+
+def test_visible_event_journal_does_not_block_new_analysis(tmp_path):
+    # a COMMITTED journal for an event that is ALREADY visible in the
+    # log is unrelated bookkeeping (crash between commit and DONE) —
+    # nothing was "recovered", so a user-requested re-analysis must
+    # still run as a genuine new revision
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)
+    event = [e for e in pipeline._read_events(did)
+             if e["type"] == "analysis.structured"][-1]
+    _plant_committed_journal(pipeline, did, event)
+    state = pipeline.analyze(did, structured=True, angle="从家庭角度")
+    assert calls["count"] == 2  # a genuine new analysis ran
+    assert state["analysis"]["revision"] == 2
+    assert not list(tmp_intents(pipeline, did).glob("*.json"))

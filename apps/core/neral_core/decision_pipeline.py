@@ -397,11 +397,22 @@ class DecisionPipeline:
             # recovery first: a prior crash after the durable receipt
             # MUST roll forward into its event here (no second provider
             # call); a crash before the receipt is cleaned with the
-            # conservative possibly-charged disclosure. When recovery
-            # completes a prior analysis, this action returns it without
-            # any new provider call.
+            # conservative possibly-charged disclosure.
+            # R2 scoping: short-circuit ONLY when the recovery actually
+            # recovered an analysis.structured result. A rolled-forward
+            # supplement/pause/decision/outcome journal is unrelated to
+            # this action and must NOT swallow the analyze — fall through
+            # and run it.
+            events_before = self._read_events(decision_id)
+            analysis_before = sum(1 for e in events_before
+                                  if e["type"] == ANALYSIS_STRUCTURED_TYPE)
             resume_report = coordinator_resume(self._vault(), decision_id)
-            if resume_report.get("rolled_forward"):
+            analysis_after = sum(1 for e in self._read_events(decision_id)
+                                 if e["type"] == ANALYSIS_STRUCTURED_TYPE)
+            if resume_report.get("rolled_forward") \
+                    and analysis_after > analysis_before:
+                # recovery completed THIS analysis — return it without
+                # any new provider call or extra revision
                 return self.thread_state(decision_id)
             events = self._read_events(decision_id)
             prior = [e for e in events
