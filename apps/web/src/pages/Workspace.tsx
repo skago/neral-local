@@ -249,6 +249,10 @@ function ActionPanels({ thread, onAction, busy, t }: {
         <span className="muted action-hint">{t("actions.setAsideHint")}</span>
       </div>
 
+      {thread.paused ? (
+        <p className="note" role="status">{t("actions.asideDone")}</p>
+      ) : null}
+
       {busy ? <WorkingLine label={t("common.working")} /> : null}
 
       <div ref={decisionFormRef} tabIndex={-1}>

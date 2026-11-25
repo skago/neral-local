@@ -242,6 +242,7 @@ def main() -> int:
             "test: finalize LOCAL-P1-UX-PARITY-01 evidence candidate",
             "fix: correct LOCAL-P1-UX-PARITY-01 web test config",
             "fix: correct LOCAL-P1-UX-PARITY-01 recommendation prefill",
+            "fix: correct LOCAL-P1-UX-PARITY-01 set-aside confirmation",
         }
         for subject in history:
             if subject and subject not in allowed:
