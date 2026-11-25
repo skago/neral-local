@@ -1,4 +1,7 @@
-import { defineConfig } from "vite";
+// vitest/config re-exports vite defineConfig with the `test` block typed;
+// the frontend logic tests live in the same config (apps/web structure is
+// boundary-pinned, so no extra vitest.config.ts entry is added).
+import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import { resolve } from "node:path";
 
@@ -13,6 +16,10 @@ export default defineConfig({
       "next/link": resolve(__dirname, "src/shims/next-link.tsx"),
       "next-intl": resolve(__dirname, "src/shims/next-intl.tsx"),
     },
+  },
+  test: {
+    environment: "node",
+    include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
   },
   define: { "process.env.NEXT_PUBLIC_DEMO_MODE": JSON.stringify("false"), "process.env.NEXT_PUBLIC_API_URL": JSON.stringify("") },
   base: "/",

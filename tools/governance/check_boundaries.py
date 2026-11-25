@@ -240,6 +240,7 @@ def main() -> int:
             "feat: add LOCAL-P1-UX-PARITY-01 structured analysis pipeline",
             "feat: add LOCAL-P1-UX-PARITY-01 local workspace UI",
             "test: finalize LOCAL-P1-UX-PARITY-01 evidence candidate",
+            "fix: correct LOCAL-P1-UX-PARITY-01 web test config",
         }
         for subject in history:
             if subject and subject not in allowed:
