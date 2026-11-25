@@ -32,7 +32,7 @@ LOCAL-P0-CAP: IMPLEMENTED — G-CAP GATE PASS (M4 Pro proxy, OD-P0-CAP-01)
 G-CAP: GATE_PASS — DEEPSEEK ENGINEERING GATE (M4 Pro proxy per OD-P0-CAP-01)
 G-X: GATE_PASS — DEEPSEEK INDEPENDENT REVIEW (hard boundaries + promotion manifests)
 LOCAL-P1-MVP: IMPLEMENTING (local self-use line, OD-P1-LOCAL-01)
-LOCAL-P1-UX-PARITY-01: IMPLEMENTED (OD-P1-UX-01; evidence run pending; no Gate change)
+LOCAL-P1-UX-PARITY-01: R1_REPAIR_IMPLEMENTED (OD-P1-UX-01/-R1; evidence bound at docs/evidence/runs/2026-11-25-ui-parity-01-R1/; no Gate change)
 LOCAL-RC-01: NOT_STARTED
 OD-1/2/4/5/6: APPROVED
 OD-3: DEFERRED_TO_P0_B — authorized under the OD-P0-B-LOCAL-01 budget cap
@@ -784,12 +784,31 @@ read-only structure validator searches for these legacy substrings on
   package itself is untouched for its future ownership transfer).
 - Typecheck drift disclosure: the pre-existing 36-error apps/web tsc
   drift (24 via product-ui imports, 3 bootstrap.ts global-scope
-  collisions, 9 vite.config.ts missing node types) is resolved at this
-  candidate; `tsc --noEmit` reports 0 errors. The drift that remains
-  elsewhere is none.
+  collisions, 9 vite.config.ts missing node types) is resolved;
+  `tsc --noEmit` reports 0 errors.
+- R1 (OD-P1-UX-01-R1, 2026-11-25): Owner ruled the R0 candidate
+  NEEDS_REPAIR. The R1 repair, append-only on the R0 commit chain,
+  hardens the contract (validator/schema field-by-field parity with a
+  parity test, no KeyError on missing/null optionals, null arrays
+  rejected, expected language passed by the pipeline and enforced,
+  precision guard extended to scores/headcounts/deadlines/decimals/
+  confidence wording with user-number exemption — a HARD guarantee only
+  for the matched pattern classes, disclosed as SOFT for e.g.
+  Chinese-numeral quantities), serializes the analyze flow per Decision
+  over the coordinator §5.5 provider boundary (durable
+  provider_called journal before the billed call, result blob + durable
+  receipt before the commit; crash-after-receipt rolls the paid result
+  forward with no second call; crash-before-receipt is cleaned with a
+  conservative charged-call disclosure surfaced in doctor), maps
+  storage errors (IdempotencyConflict/LockError/OSError) to typed
+  PipelineErrors, degrades contract-invalid reads in the UI to an
+  explicit corrupt-result view (no enum guessing), gives
+  analysis_ready its own read_ready Home group, prefixes workspace
+  heading ids per read sequence, and surfaces each revision's real
+  angle and its confirmed supplement. The R1 evidence run lives at
+  `docs/evidence/runs/2026-11-25-ui-parity-01-R1/` and binds the R1
+  candidate commit; this record does not self-reference candidate
+  SHAs.
 - Boundaries unchanged: no Gate state changes, no claim of complete SaaS
   parity; About Me / long-term-understanding surfaces and provenance
   beyond `long_term_context_used=false` remain LOCAL-P1-UX-PARITY-02.
-  The evidence run generated after this commit binds this candidate and
-  no commit follows the evidence; this record deliberately does not
-  self-reference the not-yet-generated candidate SHA or run id.
