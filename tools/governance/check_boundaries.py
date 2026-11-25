@@ -233,6 +233,7 @@ def main() -> int:
             "fix: correct LOCAL-P1-MVP menu-bar launcher",
             "fix: correct LOCAL-P1-MVP bootstrap host",
             "fix: correct LOCAL-P1-MVP launcher duplicate launch",
+            "fix: correct LOCAL-P1-MVP launcher reopen feedback",
         }
         for subject in history:
             if subject and subject not in allowed:

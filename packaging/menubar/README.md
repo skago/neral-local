@@ -15,9 +15,9 @@ dependency) as the visual entry point for the local self-use MVP:
   "not running" alert appears when no instance exists.
 - **Quit** — SIGTERMs the spawned CLI/Core process (if any), then exits.
 
-The repository root is derived from the `.app` bundle location (the app
-must live under `<repo>/packaging/menubar/` after building, or be moved
-together with the repo layout) — no hardcoded absolute paths.
+The repository root is derived from the `.app` bundle location (the
+bundle is three levels below the repo root, i.e. built and run IN PLACE
+at `<repo>/packaging/menubar/`) — no hardcoded absolute paths.
 
 ## Build
 
@@ -29,21 +29,29 @@ Requires Xcode command-line tools (Apple Swift 6.x). Output:
 `packaging/menubar/NeralLocalMenuBar.app` (a gitignored build artifact;
 ad-hoc signed for local runs only).
 
-## Install
+## Run / install (supported way)
 
-- Drag `packaging/menubar/NeralLocalMenuBar.app` to `/Applications`
-  (if moved there, keep it inside a checkout at the same relative repo
-  location, or symlink the repo path), **or**
-- Add it to Login Items: System Settings → General → Login Items →
-  "+" and select the app.
+The app MUST run in place inside the repository — the bundle location is
+how it finds `<repo>/.venv` and the repo root. The supported flow:
 
-The brain icon appears in the menu bar (LSUIElement — no Dock icon, no
-main window).
+1. Build (above).
+2. Run it: `open packaging/menubar/NeralLocalMenuBar.app` (or click it
+   via Spotlight — it is indexed in place).
+3. Optional autostart: System Settings → General → Login Items → "+"
+   and select the in-repo bundle
+   `packaging/menubar/NeralLocalMenuBar.app`.
 
-## Notes
+This app is LSUIElement: **no Dock icon, no window**. The only surface
+is the brain icon in the top-right menu bar (it can sit behind the
+notch or inside the » overflow when the bar is crowded). Clicking the
+app again while it runs (Spotlight / Finder / `open`) shows an
+"already running" reminder instead of opening a second copy.
 
-- The launcher is a packaging/launch artifact (OD-P1-LOCAL-03): not a
-  release requirement, not a Gate change, and not part of the packaged
-  Homebrew artifact.
-- First launch may prompt for Gatekeeper because of the ad-hoc
-  signature — right-click → Open once, or rebuild locally.
+## NOT supported: dragging the .app to /Applications
+
+Moving the bundle to `/Applications` (or anywhere outside
+`<repo>/packaging/menubar/`) breaks the repo-root derivation and the
+launcher cannot find `<repo>/.venv`. Do not relocate the bundle. A
+relocatable design (repo discovery via a config file or first-run
+picker) is a separate, dedicated change — it has not been designed or
+approved in this slice.

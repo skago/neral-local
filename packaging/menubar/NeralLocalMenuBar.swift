@@ -12,9 +12,20 @@
 //     in the default browser; a "not running" alert when absent.
 //   - "Quit": SIGTERMs the spawned CLI/Core process (if any), then exits.
 //
+// Reopen feedback (two distinct duplicate-launch paths):
+//   - LaunchServices NORMAL reopen (Spotlight / Finder / plain `open`
+//     while running): LaunchServices delivers a reopen Apple Event to the
+//     EXISTING process — handled by applicationShouldHandleReopen, which
+//     activates the app and shows the "already running" alert;
+//   - FORCED second instance (`open -n`, direct binary): detected via an
+//     explicit "another PID with the same bundle id" check, which
+//     forwards a distributed notification to the running instance (same
+//     shared alert) and exits.
+//
 // The repo root is derived from the .app bundle path (the bundle lives in
 // <repo>/packaging/menubar/, so the root is three levels up from the
-// bundle) — no hardcoded absolute paths.
+// bundle) — no hardcoded absolute paths. Moving the bundle elsewhere
+// (e.g. /Applications) breaks this derivation; see README.
 
 import AppKit
 import Foundation
@@ -45,9 +56,32 @@ private func alert(_ text: String) {
     a.runModal()
 }
 
+/// One-line diagnostic trace (lifecycle only — the launcher never touches
+/// key material, nonces, or prompts, so nothing secret can enter this
+/// file). Written to the app-support diagnostics dir.
+private func trace(_ line: String) {
+    NSLog("neral-menubar: %@", line)
+    let dir = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/"
+            + "Neral Local/diagnostics")
+    try? FileManager.default.createDirectory(at: dir,
+        withIntermediateDirectories: true)
+    let path = dir.appendingPathComponent("menubar.log")
+    let stamp = ISO8601DateFormatter().string(from: Date())
+    if let handle = try? FileHandle(forWritingTo: path) {
+        handle.seekToEndOfFile()
+        handle.write(Data("[\(stamp)] \(line)\n".utf8))
+        try? handle.close()
+    } else {
+        try? "[\(stamp)] \(line)\n".write(to: path, atomically: true,
+                                           encoding: .utf8)
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var statusItem: NSStatusItem?
     private var child: Process?
+    private var showingRunningAlert = false  // modal re-entrancy guard
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(
@@ -76,8 +110,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem = item
         globalStatusItem = item  // extra strong retention for the lifetime
 
-        // a duplicate launch (Spotlight/Finder click while already
-        // running) must give VISIBLE feedback, not a silent exit
+        // forced second instance (`open -n` / direct binary): the running
+        // app receives this notice and shows the shared alert
         DistributedNotificationCenter.default().addObserver(
             self, selector: #selector(duplicateLaunchDetected(_:)),
             name: duplicateLaunchNotification, object: nil)
@@ -95,6 +129,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             a.runModal()
             defaults.set(true, forKey: "shownLaunchNote")
         }
+    }
+
+    // MARK: normal duplicate-launch path (Spotlight / Finder / plain `open`)
+
+    func applicationShouldHandleReopen(_ sender: NSApplication,
+                                       hasVisibleWindows flag: Bool) -> Bool {
+        trace("reopen event received (hasVisibleWindows=\(flag))")
+        // LaunchServices re-launched the SAME process: there is no window
+        // to restore — surface the visible "already running" feedback.
+        showAlreadyRunningAlert()
+        return false  // windowless accessory app: no AppKit window creation
+    }
+
+    // MARK: shared feedback
+
+    private func showAlreadyRunningAlert() {
+        // re-entrancy: rapid repeated opens must not stack modal alerts
+        guard !showingRunningAlert else {
+            trace("already-running alert suppressed (one is visible)")
+            return
+        }
+        showingRunningAlert = true
+        // accessory/LSUIElement apps must be brought to front or the
+        // modal appears behind the frontmost app
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        let a = NSAlert()
+        a.messageText = "Neral Local is already running"
+        a.informativeText = "Look for the brain icon in the top-right menu "
+            + "bar and click it (if the bar is crowded, it may be inside "
+            + "the » overflow). Use it to set up, start, open, or quit."
+        a.window.level = .floating  // above other apps' windows
+        trace("already-running alert shown")
+        a.runModal()
+        trace("already-running alert dismissed")
+        showingRunningAlert = false
+    }
+
+    @objc func duplicateLaunchDetected(_ notification: Notification) {
+        showAlreadyRunningAlert()
     }
 
     @objc func setupStart(_ sender: Any?) {
@@ -140,15 +213,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.open(url!)
     }
 
-    @objc func duplicateLaunchDetected(_ notification: Notification) {
-        let a = NSAlert()
-        a.messageText = "Neral Local is already running"
-        a.informativeText = "Look for the brain icon in the top-right menu "
-            + "bar and click it (if the bar is crowded, it may be inside "
-            + "the » overflow). Use it to set up, start, open, or quit."
-        a.runModal()
-    }
-
     @objc func quit(_ sender: Any?) {
         if let child = child, child.isRunning {
             child.terminate()  // SIGTERM reaches the foreground Core
@@ -160,13 +224,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct NeralLocalMenuBarApp {
     static func main() {
-        // single-instance guard: a second copy would stack a second,
-        // confusing brain icon — but the duplicate click must still give
-        // VISIBLE feedback: signal the running instance to show where
-        // the icon lives, then exit
-        let running = NSRunningApplication.runningApplications(
-            withBundleIdentifier: bundleIdentifier)
-        if running.count > 1 {
+        // single-instance guard — explicit check: is there ANOTHER live
+        // process with the same bundle id (PID != ours)? (count > 1 is
+        // fragile and cannot arise on the normal reopen path anyway.)
+        let currentPID = ProcessInfo.processInfo.processIdentifier
+        let others = NSRunningApplication.runningApplications(
+            withBundleIdentifier: bundleIdentifier).filter {
+            $0.processIdentifier != currentPID
+        }
+        if let other = others.first {
+            trace("instance already running (pid=\(other.processIdentifier)); "
+                  + "forwarding duplicate-launch notice and exiting")
             DistributedNotificationCenter.default().postNotificationName(
                 duplicateLaunchNotification, object: nil,
                 deliverImmediately: true)
