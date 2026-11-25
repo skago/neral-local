@@ -250,6 +250,13 @@ def main() -> int:
             "fix: correct LOCAL-P1-UX-PARITY-01 home lifecycle",
             "fix: correct LOCAL-P1-UX-PARITY-01 workspace provenance",
             "chore: finalize LOCAL-P1-UX-PARITY-01-R1 evidence candidate",
+            # LOCAL-P1-UX-PARITY-01-R2 repair subjects (exact-string only)
+            "fix: correct LOCAL-P1-UX-PARITY-01 review prompt resolution",
+            "fix: correct LOCAL-P1-UX-PARITY-01 resume scoping",
+            "fix: correct LOCAL-P1-UX-PARITY-01 number exemptions",
+            "fix: correct LOCAL-P1-UX-PARITY-01 language enforcement",
+            "fix: correct LOCAL-P1-UX-PARITY-01 frontend schema parity",
+            "chore: finalize LOCAL-P1-UX-PARITY-01-R2 evidence candidate",
         }
         for subject in history:
             if subject and subject not in allowed:

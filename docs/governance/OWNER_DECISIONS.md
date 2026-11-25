@@ -25,6 +25,7 @@
 | OD-P1-LOCAL-03 | Add a macOS menu-bar launcher as the visual entry point for onboarding/start (Swift .app, launches the CLI) | APPROVED |
 | OD-P1-UX-01 | Authorize LOCAL-P1-UX-PARITY-01: Local-owned structured analysis (`local.read.v1`), scannable workspace, and explicit decision continuation loop, approached from the 2026-11-25 read-only UI audit; no Cloud source/CSS/screenshot copying; no Gate-state change and no claim of complete SaaS parity | APPROVED |
 | OD-P1-UX-01-R1 | Owner verdict NEEDS_REPAIR on candidate f28d3b4; authorize the six-part R1 repair (contract validator/schema consistency + expected-language enforcement, analyze concurrency + durable receipt, frontend trust boundary, Home read_ready group, workspace provenance/a11y, evidence package) — see the section below | APPROVED |
+| OD-P1-UX-01-R2 | Owner verdict NEEDS_REPAIR on R1 candidate 3c94400; authorize the six-part R2 repair (review blob resolution + sentinel prompt tests, resume scoping for non-analysis mutations, cross-semantic number exemption removal, mandatory expected language, frontend schema parity, evidence reproducibility) — see the section below | APPROVED |
 
 `LOCAL-GOV-00` is approved by Owner on 2026-11-20 according to the governance
 document status. This file records decisions only; it contains no credentials or
@@ -331,3 +332,39 @@ push/release/deploy, no Gate change):
    confirmation screenshot; screenshot counts must match actual files;
    PROGRAM_STATE updated (stale "evidence pending"/"no commit follows"
    claims removed).
+
+## OD-P1-UX-01-R2 — LOCAL-P1-UX-PARITY-01 R2 repair contract (2026-11-25)
+
+Owner reviewed R1 candidate `3c94400af1712d31b3bbe1f54e3c2c41911efaa6`
+and ruled NEEDS_REPAIR. The R2 repair is authorized in this exact order,
+append-only on the R1 baseline, with the same standing boundaries:
+
+1. review() must resolve analysis.structured payloads through
+   `_resolve_analysis_payload` before building the prompt; the prompt
+   must carry the latest structured judgment/premise/
+   recommendation_summary (three-unique-sentinel assertion); R0 inline
+   payloads and legacy analysis.ready compatibility preserved.
+2. Non-analysis journal recovery (supplement/pause/decision/outcome)
+   must NOT swallow an analyze action: resume only short-circuits when
+   it actually recovered an analysis.structured result; otherwise the
+   analyze proceeds; provider-call and revision counts asserted; tests
+   cover supplement and the other non-analysis types.
+3. Bare-number cross-semantic exemption removed: user "34 岁" no longer
+   legalizes "34%" or "访谈 34 人"; exact-figure exemption is confined
+   to known_basis kind=user_fact (recommended rule); prose restatement
+   of user numbers must be hedged; hard-guarantee statements updated to
+   match the code.
+4. expected_language makes the language field REQUIRED and matching in
+   the pipeline validation context (missing/null/mismatch → typed
+   analysis.schema_invalid), with pipeline and HTTP tests; the general
+   schema keeps language optional and the context rule is documented.
+5. Frontend toStructuredRead parity: exact top-level and basis-item
+   keys, all maxLengths/maxItems, language pattern+maxLength, provenance
+   exact keys, usage must be a non-null non-array object; any failure
+   degrades the whole read to the corrupt view; field-by-field parity
+   tests read the canonical JSON Schema.
+6. Evidence reproducibility: repo-root executable commands, explicit
+   `cd apps/web && npm ci && npm run build` before browser QA, absolute
+   driver path, recorded server PID and exit codes, server shut down at
+   the end, commands.txt holds only final valid commands (failures
+   marked diagnostic), QA re-run bound to the new final candidate SHA.

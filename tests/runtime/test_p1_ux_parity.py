@@ -767,3 +767,99 @@ def test_storage_errors_map_to_typed_pipeline_errors(tmp_path, monkeypatch):
     with pytest.raises(PipelineError) as excinfo:
         pipeline.supplement(did, "补充信息")
     assert excinfo.value.code == "storage.idempotency_conflict"
+
+
+# ---- R2: structured review prompt resolution -----------------------------
+
+def test_review_prompt_carries_structured_fields_via_blob(tmp_path):
+    # three unique sentinels MUST reach the Review Prompt through the
+    # blob-reference payload path (the R1 storage shape)
+    sentinels = {
+        "judgment": "SENTINEL-JUDGMENT-A1B2",
+        "premise": "SENTINEL-PREMISE-C3D4",
+        "recommendation_summary": "SENTINEL-REC-E5F6",
+    }
+    prompts = []
+
+    def fake(prompt, cancel_check=None):
+        prompts.append(prompt)
+        if prompt.startswith("You are a local decision-support assistant."
+                             " Review"):
+            return {"content": "review ok", "usage": {}}
+        read = {**READ_ZH, **sentinels}
+        return {"content": json.dumps(read, ensure_ascii=False),
+                "usage": {"total_tokens": 1}}
+
+    pipeline, calls = make_pipeline(tmp_path, fake=fake)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)
+    pipeline.decide(did, "先接一个兼职项目")
+    pipeline.outcome(did, "两周内谈成了一个试点项目")
+    state = pipeline.review(did)
+    assert state["phase"] == "review_ready"
+    review_prompt = prompts[-1]
+    for sentinel in sentinels.values():
+        assert sentinel in review_prompt, sentinel
+
+
+def test_review_prompt_r0_inline_payload_compat(tmp_path):
+    # an R0-era INLINE analysis.structured payload (no blob reference)
+    # must resolve the same way
+    read = {**READ_ZH,
+            "judgment": "SENTINEL-INLINE-JUDGMENT",
+            "premise": "SENTINEL-INLINE-PREMISE",
+            "recommendation_summary": "SENTINEL-INLINE-REC"}
+
+    def fake(prompt, cancel_check=None):
+        if prompt.startswith("You are a local decision-support assistant."
+                             " Review"):
+            return {"content": "review ok", "usage": {}}
+        return {"content": json.dumps(READ_ZH, ensure_ascii=False),
+                "usage": {}}
+
+    pipeline, calls = make_pipeline(tmp_path, fake=fake)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.decide(did, "先接一个兼职项目")
+    pipeline.outcome(did, "结果")
+    # write an INLINE structured event the way R0 did (before the
+    # coordinator provider flow introduced blob references)
+    from apps.core.neral_core.decision_pipeline import (
+        ANALYSIS_STRUCTURED_TYPE, BudgetLedger,
+    )
+    pipeline._append_event(did, ANALYSIS_STRUCTURED_TYPE, {
+        "schema": READ_SCHEMA_VERSION, "revision": 1, "read": read,
+        "prompt_sha256": "b" * 64, "usage": {},
+    }, idempotency_key=f"{did}-analysis-structured-1")
+    prompts = []
+
+    def review_capture(prompt, cancel_check=None):
+        prompts.append(prompt)
+        return {"content": "review ok", "usage": {}}
+
+    pipeline._provider_call = review_capture
+    pipeline.review(did)
+    review_prompt = prompts[-1]
+    for sentinel in ("SENTINEL-INLINE-JUDGMENT", "SENTINEL-INLINE-PREMISE",
+                     "SENTINEL-INLINE-REC"):
+        assert sentinel in review_prompt, sentinel
+
+
+def test_review_prompt_legacy_free_text_compat(tmp_path):
+    # legacy analysis.ready content keeps flowing into the prompt
+    prompts = []
+
+    def fake(prompt, cancel_check=None):
+        prompts.append(prompt)
+        if prompt.startswith("You are a local decision-support assistant."
+                             " Analyze the following"):
+            return {"content": "SENTINEL-LEGACY-FREE-TEXT 分析",
+                    "usage": {"total_tokens": 1}}
+        return {"content": "review ok", "usage": {}}
+
+    pipeline, calls = make_pipeline(tmp_path, fake=fake)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did)  # legacy free-text path
+    pipeline.decide(did, "先接一个兼职项目")
+    pipeline.outcome(did, "结果")
+    pipeline.review(did)
+    assert "SENTINEL-LEGACY-FREE-TEXT 分析" in prompts[-1]

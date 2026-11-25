@@ -573,11 +573,15 @@ class DecisionPipeline:
                 "review requires persisted analysis, decision and outcome",
                 status=409)
         # review context comes from the LATEST read (structured judgment
-        # fields or the legacy free text), never from a rewrite of history
+        # fields or the legacy free text), never from a rewrite of history.
+        # R2: structured events may carry a durable blob reference —
+        # resolve it first, or the prompt would silently lose the read.
         analysis_text = ""
         if structured and (legacy is None
                            or structured[-1]["sequence"] > legacy["sequence"]):
-            read = structured[-1]["payload"].get("read", {})
+            payload = self._resolve_analysis_payload(
+                decision_id, structured[-1]["payload"])
+            read = payload.get("read", {}) if isinstance(payload, dict) else {}
             analysis_text = "；".join(
                 str(read.get(key, "")) for key in
                 ("judgment", "premise", "recommendation_summary")
