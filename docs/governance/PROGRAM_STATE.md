@@ -32,7 +32,7 @@ LOCAL-P0-CAP: IMPLEMENTED — G-CAP GATE PASS (M4 Pro proxy, OD-P0-CAP-01)
 G-CAP: GATE_PASS — DEEPSEEK ENGINEERING GATE (M4 Pro proxy per OD-P0-CAP-01)
 G-X: GATE_PASS — DEEPSEEK INDEPENDENT REVIEW (hard boundaries + promotion manifests)
 LOCAL-P1-MVP: IMPLEMENTING (local self-use line, OD-P1-LOCAL-01)
-LOCAL-P1-UX-PARITY-01: R1_REPAIR_IMPLEMENTED (OD-P1-UX-01/-R1; evidence bound at docs/evidence/runs/2026-11-25-ui-parity-01-R1/; no Gate change)
+LOCAL-P1-UX-PARITY-01: R2_REPAIR_IMPLEMENTED (OD-P1-UX-01/-R1/-R2; evidence bound at docs/evidence/runs/2026-11-25-ui-parity-01-R2/; no Gate change)
 LOCAL-RC-01: NOT_STARTED
 OD-1/2/4/5/6: APPROVED
 OD-3: DEFERRED_TO_P0_B — authorized under the OD-P0-B-LOCAL-01 budget cap
@@ -809,6 +809,28 @@ read-only structure validator searches for these legacy substrings on
   `docs/evidence/runs/2026-11-25-ui-parity-01-R1/` and binds the R1
   candidate commit; this record does not self-reference candidate
   SHAs.
+- R2 (OD-P1-UX-01-R2, 2026-11-25): Owner ruled the R1 candidate
+  NEEDS_REPAIR. Append-only on the R1 chain: review() now resolves
+  analysis.structured payloads through _resolve_analysis_payload so the
+  Review Prompt carries the latest structured judgment/premise/
+  recommendation_summary (three-unique-sentinel tests; R0 inline and
+  legacy analysis.ready compatibility kept); journal recovery is scoped
+  — only a genuinely recovered analysis.structured short-circuits an
+  analyze, while rolled-forward supplement/pause/decision/outcome
+  journals let the analyze proceed (provider-call and revision counts
+  asserted per mutation type); the bare-number cross-semantic exemption
+  is REMOVED (exact figures legal only in known_basis user_fact items;
+  user "34 岁" no longer legalizes "34%" or "访谈 15 人"; prose
+  restatement requires a hedge — cross-unit tests added); the pipeline
+  validation context makes the language field REQUIRED and matching
+  (missing/null/mismatch → typed analysis.schema_invalid, schema stays
+  optional outside that context); the frontend toStructuredRead mirrors
+  the JSON Schema field-by-field (exact top-level and basis-item keys,
+  all maxLengths/maxItems, language pattern+length, provenance exact
+  keys, usage non-null non-array object — any failure degrades the whole
+  read, with a parity test reading the canonical schema file). The R2
+  evidence run at `docs/evidence/runs/2026-11-25-ui-parity-01-R2/` binds
+  the R2 candidate commit; this record does not self-reference SHAs.
 - Boundaries unchanged: no Gate state changes, no claim of complete SaaS
   parity; About Me / long-term-understanding surfaces and provenance
   beyond `long_term_context_used=false` remain LOCAL-P1-UX-PARITY-02.
