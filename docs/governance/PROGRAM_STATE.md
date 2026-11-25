@@ -32,7 +32,7 @@ LOCAL-P0-CAP: IMPLEMENTED — G-CAP GATE PASS (M4 Pro proxy, OD-P0-CAP-01)
 G-CAP: GATE_PASS — DEEPSEEK ENGINEERING GATE (M4 Pro proxy per OD-P0-CAP-01)
 G-X: GATE_PASS — DEEPSEEK INDEPENDENT REVIEW (hard boundaries + promotion manifests)
 LOCAL-P1-MVP: IMPLEMENTING (local self-use line, OD-P1-LOCAL-01)
-LOCAL-P1-UX-PARITY-01: R6_REMEDIATION_IMPLEMENTED (OD-P1-UX-01/-R1/-R2/-R4/-R5/-R6; evidence bound at docs/evidence/runs/2026-11-26-ui-parity-01-R6/; no Gate change)
+LOCAL-P1-UX-PARITY-01: R7_REMEDIATION_IMPLEMENTED (OD-P1-UX-01/-R1/-R2/-R4/-R5/-R6/-R7; evidence bound at docs/evidence/runs/2026-11-26-ui-parity-01-R7/; no Gate change)
 LOCAL-RC-01: NOT_STARTED
 OD-1/2/4/5/6: APPROVED
 OD-3: DEFERRED_TO_P0_B — authorized under the OD-P0-B-LOCAL-01 budget cap
@@ -987,6 +987,30 @@ read-only structure validator searches for these legacy substrings on
   The R6 evidence run at `docs/evidence/runs/2026-11-26-ui-parity-01-R6/`
   binds the R6 candidate commit; this record does not self-reference
   SHAs.
+- R7 (OD-P1-UX-01-R7, 2026-11-26): Owner ruled the R6 candidate
+  ba5bc73 NEEDS_REPAIR. R7, append-only with six exact subjects: the
+  raw intent sidecar is validated by ONE dedicated validator (exact raw
+  key set incl. created_at, direct field access — no .get() defaults,
+  raw initial without `is True` normalization, exact code and
+  idempotency key) so a deleted supplement_sequence can never degrade
+  an angle+supplement replay into angle-only; disclosure lineage is
+  reconciled by the persisted request identity — at most one live
+  charged marker per idempotency key, pre-existing duplicates
+  reconcile provider-free on every analyze, a charged confirm only
+  consumes a pending marker it actually fulfills, context-less markers
+  are never merged, and successful completion sweeps every same-request
+  marker; intent sidecars are cleaned at EVERY committed seam
+  (after_committed, before_done, receipt recovery, normal success)
+  while uncommitted possibly-charged intents are retained; real
+  os.rename semantics are documented and tested at the actual seam
+  (FileNotFoundError → typed recovery.confirmation_stale; other rename
+  failures surface the typed interrupted-commit stop — never collapsed);
+  recovery controls disable on `busy || activeAction`, onConfirm/
+  onResume return Promises with the click guard held until settle
+  (interaction-tested with real click handlers under jsdom), and
+  ordinary mutations never show charged progress. The R7 evidence run
+  at `docs/evidence/runs/2026-11-26-ui-parity-01-R7/` binds the R7
+  candidate commit; this record does not self-reference SHAs.
 - Boundaries unchanged: no Gate state changes, no claim of complete SaaS
   parity; About Me / long-term-understanding surfaces and provenance
   beyond `long_term_context_used=false` remain LOCAL-P1-UX-PARITY-02.
