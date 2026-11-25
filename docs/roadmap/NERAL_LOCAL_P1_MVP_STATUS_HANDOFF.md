@@ -87,11 +87,22 @@ Phase 0 is `NOT_PASSED` only because G-B's four deferred groups are outstanding
 4. **writer-lock fix** (`75c55c8`) — applied after the Owner's real-Core run hit
    `LockError: writer lock ... held by another Vault object in this process`;
    the fix passes the Core's owning vault into the pipeline. Not yet re-verified
-   by a fresh real-Core run.
+   by a fresh real-Core run. **RESOLVED (2026-11-25)**: fresh real-Core
+   end-to-end re-verification PASSED — real Core start → control
+   `bootstrap.create` → HTTP bootstrap exchange over the instance host
+   (session + CSRF) → `POST /api/v1/decision-threads` → 201, event
+   persisted on disk; negative control confirmed `127.0.0.1` Host → 421;
+   no provider call (no billing).
 5. **second-start bootstrap host** — the `reused_instance` path opens
    `http://127.0.0.1:<port>/bootstrap`, but `bootstrap_exchange` validates
    `valid_host` against the instance host (`{instance}.localhost`); 127.0.0.1
-   would 421. Not exercised by the first-start flow; a candidate bug.
+   would 421. **FIXED (2026-11-25)**: `bootstrap.create` now also issues a
+   one-time nonce from the same store the exchange validates (additive
+   `nonce`/`instance_id` response keys; E matrix asserts only on
+   `bootstrap`) and the CLI opens
+   `http://<instance_id>.localhost:<port>/bootstrap#n=<nonce>`, mirroring
+   the first-start `_open_page`. Re-verified live in the item-4 run
+   (negative control 421, instance-host exchange 200 → session).
 6. **`G-D: NOT_PASSED` literal** — the Status block carries a historical literal
    while `LOCAL-P0-D: GATE_PASS` records the accepted implementation. Needs a
    governance clarification (not a code issue).

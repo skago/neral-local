@@ -245,7 +245,18 @@ class Core:
                 self.lifecycle.transition("OPENED", "bootstrap.create")
                 self.lifecycle.transition("RUNNING", "open")
         self.sessions.create(self._bootstrap_value)
-        return {"bootstrap": self._bootstrap_value, "port": self.port}
+        # P1-MVP fix (handoff §6.5): a second start must be able to open
+        # the bootstrap page over HTTP too — issue a real one-time nonce
+        # from the SAME store bootstrap_exchange validates against, plus
+        # the instance id so the opener uses the C-allowed host shape.
+        nonce = ""
+        if getattr(self, "_c_nonces", None) is not None and self.descriptor:
+            nonce = self._c_nonces.issue(self.descriptor.instance_id,
+                                         self.port)
+        return {"bootstrap": self._bootstrap_value, "port": self.port,
+                "nonce": nonce,
+                "instance_id": self.descriptor.instance_id if self.descriptor
+                else ""}
 
     def _open_page(self) -> None:
         instance_id = self.descriptor.instance_id if self.descriptor else ""

@@ -356,6 +356,20 @@ def test_pipeline_uses_core_owning_vault_writer_lock(tmp_path):
     assert standalone._find(did2, "problem.recorded") is not None
 
 
+def test_bootstrap_open_url_uses_instance_host(tmp_path):
+    # P1-MVP handoff §6.5 fix: the second-start opener must use the
+    # C-allowed instance host (127.0.0.1 would 421 in bootstrap_exchange)
+    # and carry the one-time nonce issued by bootstrap.create.
+    from apps.cli.neral_cli.commands import bootstrap_open_url
+
+    url = bootstrap_open_url({"instance_id": "abc123", "port": 51444,
+                              "nonce": "tok-1"})
+    assert url == "http://abc123.localhost:51444/bootstrap#n=tok-1"
+    # legacy/missing fields fall back without crash (defensive shape)
+    assert bootstrap_open_url({"port": 1}) == "http://127.0.0.1:1/bootstrap"
+    assert bootstrap_open_url({}) == "http://127.0.0.1:0/bootstrap"
+
+
 def test_web_surface_fixture_path_unaffected(tmp_path, monkeypatch):
     # POC harness path: fixture env set -> pipeline stays off
     fixture = Path(__file__).resolve().parents[2] / "poc/phase0/A-web/fixture.py"

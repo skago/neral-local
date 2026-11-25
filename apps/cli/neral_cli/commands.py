@@ -97,7 +97,7 @@ def _start(args, root: Path, sock: Path) -> int:
             return rc.EXIT_VAULT_CONFLICT
         # second start: bootstrap.create + open same instance
         data = request(sock, "bootstrap.create")
-        _open_url(f"http://127.0.0.1:{data.get('port')}/bootstrap")
+        _open_url(bootstrap_open_url(data))
         print(json.dumps({"ok": True, "reused_instance": True,
                           "instance_id": identity_fields.get("instance_id")}))
         return rc.EXIT_OK
@@ -338,6 +338,24 @@ def _vault_id(vault_root: Path) -> str | None:
         return _json.loads((vault_root / "vault.json").read_bytes()).get("vault_id")
     except (OSError, ValueError):
         return None
+
+
+def bootstrap_open_url(data: dict) -> str:
+    """Second-start opener URL (P1-MVP handoff §6.5 fix).
+
+    bootstrap_exchange validates Host against the C allow-list
+    (`<instance_id>.localhost:<port>`), so opening 127.0.0.1 would 421.
+    The URL carries the one-time nonce issued by bootstrap.create from
+    the SAME store the exchange validates against (mirrors the first
+    start's `_open_page`).
+    """
+    instance_id = str(data.get("instance_id") or "")
+    port = data.get("port")
+    nonce = str(data.get("nonce") or "")
+    if not instance_id or not port:
+        return f"http://127.0.0.1:{port or 0}/bootstrap"
+    url = f"http://{instance_id}.localhost:{port}/bootstrap"
+    return f"{url}#n={nonce}" if nonce else url
 
 
 def _open_url(url: str) -> None:
