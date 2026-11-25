@@ -30,7 +30,7 @@ function render(props: Partial<Parameters<typeof RecoveryBanners>[0]> = {}) {
     <RecoveryBanners
       disclosures={[]}
       pendingRequest={null}
-      busy={false}
+      activeAction={null}
       onConfirm={() => undefined}
       onResume={() => undefined}
       t={t}
@@ -81,10 +81,27 @@ describe("RecoveryBanners", () => {
 
   // R5: busy is parent-controlled — the confirm button disables while a
   // confirmation runs and RE-ENABLES on failure (busy back to false).
-  it("disables the confirm button while busy and re-enables after", () => {
-    const busyHtml = render({ disclosures: [charged], busy: true });
+  it("disables the confirm button during a recovery action and re-enables after", () => {
+    const busyHtml = render({ disclosures: [charged], activeAction: "recovery-confirm" });
     expect(busyHtml).toMatch(/disabled=""/);
-    const idleHtml = render({ disclosures: [charged], busy: false });
+    const idleHtml = render({ disclosures: [charged], activeAction: null });
+    expect(idleHtml).not.toMatch(/<button[^>]*disabled=""/);
+  });
+
+  it("shows recovery.confirming ONLY for recovery-confirm, not resume or ordinary actions", () => {
+    const confirmHtml = render({ disclosures: [charged], activeAction: "recovery-confirm" });
+    expect(confirmHtml).toContain("recovery.confirming");
+    const resumeHtml = render({ pendingRequest: pending, activeAction: "recovery-resume" });
+    expect(resumeHtml).not.toContain("recovery.confirming");
+    // ordinary workspace actions keep activeAction null → no progress
+    const idleHtml = render({ disclosures: [charged], activeAction: null });
+    expect(idleHtml).not.toContain("recovery.confirming");
+  });
+
+  it("resume disables during a recovery action and re-enables after", () => {
+    const busyHtml = render({ pendingRequest: pending, activeAction: "recovery-resume" });
+    expect(busyHtml).toMatch(/disabled=""/);
+    const idleHtml = render({ pendingRequest: pending, activeAction: null });
     expect(idleHtml).not.toMatch(/<button[^>]*disabled=""/);
   });
 
@@ -95,7 +112,7 @@ describe("RecoveryBanners", () => {
     };
     const html = render({
       disclosures: [{ ...charged, context }],
-      busy: true,
+      activeAction: "recovery-confirm",
     });
     expect(html).toContain('data-confirm-marker="charged-m1.json"');
     expect(html).toContain('data-confirm-angle="从财务压力角度"');

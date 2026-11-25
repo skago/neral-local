@@ -424,6 +424,10 @@ export function Workspace({ id }: { id: string }) {
   const [error, setError] = useState("");
   const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState(false);
+  // R6: recovery progress is action-specific — ordinary workspace
+  // actions never show a charged-call progress message
+  const [recoveryAction, setRecoveryAction] = useState<
+    "recovery-confirm" | "recovery-resume" | null>(null);
   const [note, setNote] = useState("");
   const [outcome, setOutcome] = useState("");
   const dateLocale = locale === "en" ? "en-US" : locale;
@@ -520,7 +524,7 @@ export function Workspace({ id }: { id: string }) {
           || thread.pending_request ? (
           <RecoveryBanners
             t={t}
-            busy={busy}
+            activeAction={recoveryAction}
             disclosures={thread.pending_disclosures ?? []}
             pendingRequest={thread.pending_request ?? null}
             recoveredFromReceipt={thread.recovered_from_receipt}
@@ -528,19 +532,23 @@ export function Workspace({ id }: { id: string }) {
               // R5/R6: send the PRESERVED replay context AND the
               // server-returned marker identity together with the
               // strict boolean true; a failure surfaces via error and
-              // the marker stays (action() re-enables in `finally`).
+              // the marker stays (activeAction re-enables in `finally`).
+              setRecoveryAction("recovery-confirm");
               void action(() => localApi.analyze(
                 id, confirmAnalyzeRequest(disclosure.context,
-                                          disclosure.marker)));
+                                          disclosure.marker)))
+                .finally(() => setRecoveryAction(null));
             }}
             onResume={() => {
               const pending = thread.pending_request;
+              setRecoveryAction("recovery-resume");
               void action(() => localApi.analyze(id, {
                 ...(pending?.angle ? { angle: pending.angle } : {}),
                 ...(pending?.supplement_sequence != null
                   ? { supplementSequence: pending.supplement_sequence }
                   : {}),
-              }));
+              }))
+                .finally(() => setRecoveryAction(null));
             }}
           />
         ) : null}
