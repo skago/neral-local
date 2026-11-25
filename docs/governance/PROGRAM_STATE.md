@@ -32,7 +32,7 @@ LOCAL-P0-CAP: IMPLEMENTED — G-CAP GATE PASS (M4 Pro proxy, OD-P0-CAP-01)
 G-CAP: GATE_PASS — DEEPSEEK ENGINEERING GATE (M4 Pro proxy per OD-P0-CAP-01)
 G-X: GATE_PASS — DEEPSEEK INDEPENDENT REVIEW (hard boundaries + promotion manifests)
 LOCAL-P1-MVP: IMPLEMENTING (local self-use line, OD-P1-LOCAL-01)
-LOCAL-P1-UX-PARITY-01: R2_REPAIR_IMPLEMENTED (OD-P1-UX-01/-R1/-R2; evidence bound at docs/evidence/runs/2026-11-25-ui-parity-01-R2/; no Gate change)
+LOCAL-P1-UX-PARITY-01: R4_REPAIR_IMPLEMENTED (OD-P1-UX-01/-R1/-R2/-R4; evidence bound at docs/evidence/runs/2026-11-25-ui-parity-01-R4/; no Gate change)
 LOCAL-RC-01: NOT_STARTED
 OD-1/2/4/5/6: APPROVED
 OD-3: DEFERRED_TO_P0_B — authorized under the OD-P0-B-LOCAL-01 budget cap
@@ -901,6 +901,32 @@ read-only structure validator searches for these legacy substrings on
   `test_blob_integrity_blocks_review_empty_prompt`);
   (7) this governance correction. The R3 evidence run binds the R3
   final candidate commit; this record does not self-reference SHAs.
+- R4 (OD-P1-UX-01-R4, 2026-11-25): Owner ruled the R3 candidate
+  c362e5e NEEDS_REPAIR and authorized six exact subjects. R4 repairs,
+  append-only on c362e5e: `_basis_errors` verifies required text/kind
+  keys BEFORE field access (empty objects, null, arrays, wrong types,
+  and extra fields all return stable errors — provider JSON can never
+  KeyError/TypeError; validator/pipeline/HTTP parametrized tests);
+  user_fact is bound by quote-equality (`user_fact.text` must equal the
+  normalized `source_quote`, verbatim in the referenced input with the
+  right sequence — invented claims stapled to real quotes are rejected);
+  hedges bind per figure by PROXIMITY and direction (pre/post markers,
+  window, no punctuation or other figure in between; range connectors
+  propagate the hedge across 40%–50% style pairs; clause-level
+  pass-through removed); the charged-call disclosure is a PERSISTENT
+  marker (survives restart; every unconfirmed analyze returns the same
+  stable 409 with no provider call; only a strict JSON boolean true
+  confirms — strings/numbers/containers are typed 422; confirmation
+  atomically consumes the marker and performs one new call; concurrent
+  confirmations yield exactly one call); the Workspace renders the
+  charged/pending/recovered surfaces with explicit confirm / decline /
+  resume buttons and no automatic retries or costs. Inherited
+  deviations repaired: the R3 subject had never been allowlisted (R3
+  landed with no OD record) — `make check` failed at the R3 baseline;
+  the R4 governance commit healed the allowlist verbatim under clause 1
+  of OD-P1-UX-01-R4. The R4 evidence run at
+  `docs/evidence/runs/2026-11-25-ui-parity-01-R4/` binds the R4
+  candidate commit; this record does not self-reference SHAs.
 - Boundaries unchanged: no Gate state changes, no claim of complete SaaS
   parity; About Me / long-term-understanding surfaces and provenance
   beyond `long_term_context_used=false` remain LOCAL-P1-UX-PARITY-02.

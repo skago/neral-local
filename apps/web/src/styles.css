@@ -121,6 +121,9 @@ summary:hover { text-decoration: underline; }
 .provenance-list dd { margin: 0; overflow-wrap: anywhere; }
 code { background: #f1ede4; padding: 1px 6px; border-radius: 6px; font-size: 13px; }
 
+.recovery-banners { display: grid; gap: 10px; margin: 10px 0; }
+.confirm-title { font-weight: 700; }
+
 /* Interaction loop */
 .action-area { margin-top: 18px; }
 .action-form { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-top: 8px; }
