@@ -27,6 +27,7 @@
 | OD-P1-UX-01-R1 | Owner verdict NEEDS_REPAIR on candidate f28d3b4; authorize the six-part R1 repair (contract validator/schema consistency + expected-language enforcement, analyze concurrency + durable receipt, frontend trust boundary, Home read_ready group, workspace provenance/a11y, evidence package) — see the section below | APPROVED |
 | OD-P1-UX-01-R2 | Owner verdict NEEDS_REPAIR on R1 candidate 3c94400; authorize the six-part R2 repair (review blob resolution + sentinel prompt tests, resume scoping for non-analysis mutations, cross-semantic number exemption removal, mandatory expected language, frontend schema parity, evidence reproducibility) — see the section below | APPROVED |
 | OD-P1-UX-01-R4 | Owner verdict NEEDS_REPAIR on R3 candidate c362e5e; authorize the six-part R4 repair with an exact six-subject budget (basis validation fail-closed, user_fact quote-equality binding, per-figure hedge locality, persistent charged-call disclosure with strict-boolean confirmation, recovery/pending UI, governance+evidence repair) — see the section below | APPROVED |
+| OD-P1-UX-01-R5 | Owner verdict NEEDS_REPAIR on R4 candidate 67aa9cf; authorize the five-part R5 remediation (durable charged replay intent, confirmation ordering/atomicity, web recovery interaction, recovery-semantics regression tests, evidence repair) with exactly the five subjects below, each used at most once in order — see the section below | APPROVED |
 
 `LOCAL-GOV-00` is approved by Owner on 2026-11-20 according to the governance
 document status. This file records decisions only; it contains no credentials or
@@ -429,3 +430,59 @@ basis-validation subject was consumed by the governance repair commit
 code therefore lands in the next commit under the user_fact subject
 together with the clause-3 user_fact code; the six-subject cap is
 unchanged and no subject is reused.
+
+## OD-P1-UX-01-R5 — LOCAL-P1-UX-PARITY-01 R5 remediation contract (2026-11-25)
+
+Owner reviewed R4 candidate
+`67aa9cf5b5a2671c9079cf15835d1decd3cfc949` and ruled NEEDS_REPAIR,
+because charged recovery (1) loses the interrupted re-analysis context
+(the marker does not durably preserve the angle/supplement request), and
+(2) consumes the disclosure marker BEFORE a new call is authorized, so a
+4xx validation failure silently destroys the recovery state.
+
+Standing boundaries: append-only on c362e5e's descendant 67aa9cf; fake
+providers only; no real Provider/Ollama calls or cost; no
+packages/product-ui modification; no push/tag/release/deploy/remote; no
+Gate change; no claim of complete SaaS parity or Owner acceptance.
+
+1. Historical accuracy (recorded, never rewritten): R4's OD asserted a
+   six-subject budget "each used at most once", but subject
+   `fix: correct LOCAL-P1-UX-PARITY-01-R4 user_fact quote binding` was
+   used TWICE (`5364a50` — an accidental empty commit — and `0a91190`).
+   The Owner ACCEPTS `5364a50` explicitly ONLY as a one-time,
+   non-precedent historical process deviation; R4 must not be described
+   as having obeyed "each subject at most once". This record corrects
+   the inaccurate R4 assertion without hiding or rewriting history.
+2. R5 is authorized with EXACTLY the following five subjects, each used
+   at most once, in this order:
+   `chore: authorize LOCAL-P1-UX-PARITY-01-R5 remediation`;
+   `fix: preserve LOCAL-P1-UX-PARITY-01-R5 charged replay intent`;
+   `fix: correct LOCAL-P1-UX-PARITY-01-R5 recovery interaction`;
+   `test: prove LOCAL-P1-UX-PARITY-01-R5 recovery semantics`;
+   `chore: finalize LOCAL-P1-UX-PARITY-01-R5 evidence candidate`.
+3. Charged markers must durably preserve validated replay context
+   (contract version, angle, supplement sequence, initial-vs-re-analysis,
+   mutation identity) across restart; unprovable markers get a stable
+   typed error with zero calls and stay visible; receipt-recovery
+   `pending_request` and charged-but-unsaved requests remain distinct
+   and neither is silently discarded.
+4. Confirmation ordering: replay context and re-analysis reason are
+   validated BEFORE consumption; cancellation/pre-call refusals and
+   boundary-entry failures never consume the marker; only entry into the
+   possibly-chargeable boundary may consume it; one confirmation
+   authorizes at most one call; the stored revision retains the original
+   angle/supplement reference; no automatic retry on load, restart,
+   polling, or GET.
+5. Web: the disclosure carries the safe replay context; confirmation
+   sends that context with a literal JSON boolean true; a failed
+   confirmation re-enables the confirm button (parent-controlled busy or
+   awaited finally) and shows an actionable typed error without hiding
+   the disclosure.
+6. Twelve recovery-semantics regression tests that fail on the R4
+   candidate, realistic browser QA (existing revision + crashed charged
+   re-analysis created through the pipeline, not a hand-written draft
+   marker), and an R5 evidence run with actual per-command
+   stdout/stderr/exit files, PID, health, shutdown status, SHA-256s,
+   screenshot inventory, and final clean worktree; diagnostics kept in a
+   separately labelled place; final R5 candidate committed BEFORE final
+   verification; no commit after evidence.
