@@ -172,6 +172,7 @@ export const zhTW = {
     confirming: "正在發起新的分析…",
     pendingBody: "你請求的後續分析可以開始執行。",
     pendingSupplement: "包含你的補充",
+    preservedAngle: "保留的角度",
     resumeCta: "執行請求的分析",
   },
 } as const;

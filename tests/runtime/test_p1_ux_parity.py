@@ -1825,3 +1825,274 @@ def test_pending_request_marker_survives_restart_and_resume(tmp_path):
     assert state2["analysis"]["revision"] == 3
     assert state2["analysis"]["angle"] == "从财务压力角度"
     assert restarted.thread_state(did).get("pending_request") is None
+
+
+# ---- R5: charged re-analysis recovery semantics (fail on 67aa9cf) --------
+
+def _crash_angle_reanalysis(pipeline, did, angle):
+    """Crash an angle re-analysis INSIDE the possibly-chargeable boundary
+    (after the durable journal + intent sidecar)."""
+    def crashing(prompt, cancel_check=None):
+        raise _SimulatedCrash()
+
+    pipeline._provider_call = crashing
+    with pytest.raises(_SimulatedCrash):
+        pipeline.analyze(did, structured=True, angle=angle)
+
+
+def test_charged_angle_reanalysis_full_recovery_lifecycle(tmp_path):
+    # tests 1-3 of the R5 directive: rev1 → crashed angle re-analysis →
+    # Core restart → three unconfirmed retries (stable 409, preserved
+    # angle, zero extra calls) → explicit confirmation creates exactly
+    # revision 2 with the exact preserved angle
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)
+    _crash_angle_reanalysis(pipeline, did, "从财务压力角度")
+
+    restarted, calls2 = make_pipeline(tmp_path)  # Core restart
+    for _ in range(3):
+        with pytest.raises(PipelineError) as excinfo:
+            restarted.analyze(did, structured=True)
+        assert excinfo.value.code == "provider.possibly_charged_result_not_saved"
+        assert excinfo.value.status == 409
+        assert "从财务压力角度" in excinfo.value.message  # preserved angle surfaced
+    assert calls2["count"] == 0  # zero additional calls
+    state = restarted.thread_state(did)
+    context = state["pending_disclosures"][0]["context"]
+    assert context["angle"] == "从财务压力角度"
+    assert context["initial"] is False
+    assert context["revision"] == 2  # the interrupted request's revision
+    # explicit confirmation creates exactly revision 2, angle persisted
+    def working(prompt, cancel_check=None):
+        calls2["count"] += 1
+        return {"content": json.dumps(READ_ZH, ensure_ascii=False),
+                "usage": {}}
+
+    restarted._provider_call = working
+    state = restarted.analyze(did, structured=True,
+                              confirm_possibly_charged=True)
+    assert state["analysis"]["revision"] == 2
+    assert state["analysis"]["angle"] == "从财务压力角度"
+    assert calls2["count"] == 1
+    assert restarted.thread_state(did)["pending_disclosures"] == []
+
+
+def test_charged_supplement_reanalysis_full_recovery_lifecycle(tmp_path):
+    # test 4: the same lifecycle for a confirmed supplement sequence
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)
+    state = pipeline.supplement(did, "住家帮手已到位。")
+    seq = state["supplements"][-1]["sequence"]
+
+    def crashing(prompt, cancel_check=None):
+        raise _SimulatedCrash()
+
+    pipeline._provider_call = crashing
+    with pytest.raises(_SimulatedCrash):
+        pipeline.analyze(did, structured=True, supplement_sequence=seq)
+
+    restarted, calls2 = make_pipeline(tmp_path)
+    with pytest.raises(PipelineError) as excinfo:
+        restarted.analyze(did, structured=True)
+    assert excinfo.value.code == "provider.possibly_charged_result_not_saved"
+    context = restarted.thread_state(did)["pending_disclosures"][0]["context"]
+    assert context["supplement_sequence"] == seq
+    def working(prompt, cancel_check=None):
+        calls2["count"] += 1
+        return {"content": json.dumps(READ_ZH, ensure_ascii=False),
+                "usage": {}}
+
+    restarted._provider_call = working
+    result = restarted.analyze(did, structured=True,
+                               confirm_possibly_charged=True)
+    assert result["analysis"]["revision"] == 2
+    assert result["analysis"]["based_on_supplement_sequence"] == seq
+    assert calls2["count"] == 1
+
+
+def test_confirmation_without_safe_replay_context_typed_error(tmp_path):
+    # test 5: a marker with missing/corrupt context → typed error, zero
+    # calls, marker RETAINED (never fabricated)
+    def crashing(prompt, cancel_check=None):
+        raise _SimulatedCrash()
+
+    pipeline, calls = make_pipeline(tmp_path, fake=crashing)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    with pytest.raises(_SimulatedCrash):
+        pipeline.analyze(did, structured=True)
+    # one unconfirmed cycle materializes the marker (409)
+    with pytest.raises(PipelineError) as excinfo:
+        pipeline.analyze(did, structured=True)
+    assert excinfo.value.code == "provider.possibly_charged_result_not_saved"
+    # corrupt the marker: drop its context entirely (an old-style marker)
+    disc = pipeline.vault_root / "decisions" / did / "disclosures"
+    marker_path = next(disc.glob("charged-*.json"))
+    payload = json.loads(marker_path.read_bytes())
+    payload.pop("context", None)
+    marker_path.write_bytes(json.dumps(payload, ensure_ascii=False).encode())
+
+    restarted, calls2 = make_pipeline(tmp_path)
+    with pytest.raises(PipelineError) as excinfo:
+        restarted.analyze(did, structured=True, confirm_possibly_charged=True)
+    assert excinfo.value.code == "recovery.no_safe_replay_context"
+    assert excinfo.value.status == 409
+    assert calls2["count"] == 0  # zero calls
+    # marker RETAINED
+    assert restarted.thread_state(did)["pending_disclosures"]
+
+
+def test_confirmation_without_reason_keeps_marker(tmp_path):
+    # test 6: context exists but carries no angle/supplement and the
+    # interrupted request was a re-analysis → invalid reason → 422,
+    # zero calls, marker retained
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)
+    _crash_angle_reanalysis(pipeline, did, "从财务压力角度")
+    # strip the angle from the intent sidecar (a re-analysis with no
+    # reason) — the marker must then refuse confirmation
+    intent = next((pipeline.vault_root / "decisions" / did
+                   / "disclosures").glob("intent-*.json"))
+    payload = json.loads(intent.read_bytes())
+    payload["angle"] = None
+    intent.write_bytes(json.dumps(payload, ensure_ascii=False).encode())
+
+    restarted, calls2 = make_pipeline(tmp_path)
+    with pytest.raises(PipelineError) as excinfo:
+        restarted.analyze(did, structured=True, confirm_possibly_charged=True)
+    assert excinfo.value.code == "analysis.reanalysis_reason_required"
+    assert excinfo.value.status == 422
+    assert calls2["count"] == 0
+    assert restarted.thread_state(did)["pending_disclosures"]  # retained
+
+
+def test_precall_cancellation_keeps_marker(tmp_path):
+    # test 7: cancellation / pre-call refusal must not consume the marker
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)
+    _crash_angle_reanalysis(pipeline, did, "从财务压力角度")
+
+    restarted, calls2 = make_pipeline(tmp_path)
+    with pytest.raises(PipelineError) as excinfo:
+        restarted.analyze(did, structured=True,
+                          confirm_possibly_charged=True,
+                          cancel_check=lambda: True)
+    assert excinfo.value.code == "provider.cancelled"
+    assert calls2["count"] == 0
+    assert restarted.thread_state(did)["pending_disclosures"]  # retained
+
+
+def test_concurrent_confirmations_one_call_one_revision(tmp_path):
+    # test 8: at most one new call and one revision
+    import threading
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)
+    _crash_angle_reanalysis(pipeline, did, "从财务压力角度")
+
+    restarted, calls2 = make_pipeline(tmp_path)
+    with pytest.raises(PipelineError) as excinfo:
+        restarted.analyze(did, structured=True)  # materializes the marker
+    assert excinfo.value.code == "provider.possibly_charged_result_not_saved"
+
+    def working(prompt, cancel_check=None):
+        calls2["count"] += 1
+        return {"content": json.dumps(READ_ZH, ensure_ascii=False),
+                "usage": {}}
+
+    restarted._provider_call = working
+    outcomes: list[Exception | None] = []
+
+    def confirm():
+        try:
+            restarted.analyze(did, structured=True,
+                              confirm_possibly_charged=True)
+            outcomes.append(None)
+        except Exception as exc:  # noqa: BLE001
+            outcomes.append(exc)
+
+    threads = [threading.Thread(target=confirm) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert calls2["count"] == 1  # at most one new call
+    revisions = [r["revision"] for r in restarted.thread_state(did)["reads"]]
+    assert revisions == [1, 2]  # at most one new revision
+    assert len([o for o in outcomes if o is None]) == 1
+
+
+def test_charged_and_pending_intents_do_not_discard_each_other(tmp_path):
+    # test 9: a charged disclosure AND a pending request may coexist;
+    # confirming the charged intent must not silently discard the
+    # pending one, and resuming the pending one must still work
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)
+    _crash_angle_reanalysis(pipeline, did, "从财务压力角度")  # charged intent
+
+    restarted, calls2 = make_pipeline(tmp_path)
+    with pytest.raises(PipelineError) as excinfo:
+        restarted.analyze(did, structured=True)  # materializes the marker
+    assert excinfo.value.code == "provider.possibly_charged_result_not_saved"
+    # a separate receipt-recovery pending request with a DIFFERENT angle
+    restarted._write_marker(did, {
+        "code": "pending_request",
+        "reason": "recovered_receipt_precedes_request",
+        "angle": "从家庭角度",
+        "supplement_sequence": None,
+        "message": "A previously paid analysis result was recovered first.",
+    }, name=restarted.PENDING_REQUEST_MARKER)
+
+    before = restarted.thread_state(did)
+    assert before["pending_disclosures"] and before["pending_request"]
+
+    # confirm the CHARGED intent
+    def working(prompt, cancel_check=None):
+        calls2["count"] += 1
+        return {"content": json.dumps(READ_ZH, ensure_ascii=False),
+                "usage": {}}
+
+    restarted._provider_call = working
+    state = restarted.analyze(did, structured=True,
+                              confirm_possibly_charged=True)
+    assert state["analysis"]["angle"] == "从财务压力角度"
+    after = restarted.thread_state(did)
+    assert after["pending_disclosures"] == []  # charged consumed
+    assert after["pending_request"] is not None  # pending KEPT
+    # now explicitly resume the PENDING intent
+    state2 = restarted.analyze(did, structured=True, angle="从家庭角度")
+    assert state2["analysis"]["angle"] == "从家庭角度"
+    assert restarted.thread_state(did).get("pending_request") is None
+
+
+def test_initial_analysis_crash_confirmation_still_works(tmp_path):
+    # test 12: the initial-analysis lifecycle is unchanged
+    def crashing(prompt, cancel_check=None):
+        calls["count"] += 1
+        raise _SimulatedCrash()
+
+    pipeline, calls = make_pipeline(tmp_path, fake=crashing)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    with pytest.raises(_SimulatedCrash):
+        pipeline.analyze(did, structured=True)
+    restarted, calls2 = make_pipeline(tmp_path)
+    with pytest.raises(PipelineError) as excinfo:
+        restarted.analyze(did, structured=True)  # materializes the marker
+    assert excinfo.value.code == "provider.possibly_charged_result_not_saved"
+    context = restarted.thread_state(did)["pending_disclosures"][0]["context"]
+    assert context["initial"] is True and context["revision"] == 1
+
+    def working(prompt, cancel_check=None):
+        calls2["count"] += 1
+        return {"content": json.dumps(READ_ZH, ensure_ascii=False),
+                "usage": {}}
+
+    restarted._provider_call = working
+    state = restarted.analyze(did, structured=True,
+                              confirm_possibly_charged=True)
+    assert state["analysis"]["revision"] == 1
+    assert calls2["count"] == 1

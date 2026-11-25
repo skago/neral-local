@@ -670,11 +670,26 @@ class DecisionPipeline:
             self._append_event(decision_id, ANALYSIS_STRUCTURED_TYPE,
                                None, idempotency_key=key,
                                provider_flow=provider_flow)
-            # a successful new analysis consumes a pending request and
-            # its own intent sidecar
+            # a successful new analysis consumes its own intent sidecar,
+            # and consumes the pending-request marker ONLY when this
+            # analysis actually fulfills it (same angle/supplement) — a
+            # charged confirm with a different intent must never
+            # silently discard the pending request (R5 item 9)
             pr = self._disclosures_dir(decision_id) / self.PENDING_REQUEST_MARKER
             if pr.is_file():
-                self._consume_marker(decision_id, self.PENDING_REQUEST_MARKER)
+                try:
+                    payload = json_loads(pr.read_bytes())
+                    pr_angle = str(payload.get("angle") or "")
+                    pr_seq = payload.get("supplement_sequence")
+                    matches = pr_angle == angle.strip() and (
+                        (pr_seq is None and supplement_sequence is None)
+                        or (pr_seq is not None
+                            and supplement_sequence == pr_seq))
+                except (ValueError, OSError):
+                    matches = False
+                if matches:
+                    self._consume_marker(decision_id,
+                                         self.PENDING_REQUEST_MARKER)
             self._consume_marker(decision_id, f"intent-{key}.json")
             return self.thread_state(decision_id)
 

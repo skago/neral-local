@@ -181,6 +181,7 @@ export const en = {
     confirming: "Asking for a new analysis…",
     pendingBody: "Your requested follow-up analysis is ready to run.",
     pendingSupplement: "Includes your note",
+    preservedAngle: "Preserved angle",
     resumeCta: "Run the requested analysis",
   },
 } as const;

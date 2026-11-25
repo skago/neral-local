@@ -39,6 +39,13 @@ export function RecoveryBanners({ disclosures, pendingRequest, recoveredFromRece
           <p className="confirm-title">{t("recovery.chargedTitle")}</p>
           <p>{charged!.message || t("recovery.chargedBody")}</p>
           <p className="muted">{t("recovery.chargedBody")}</p>
+          {charged!.context?.angle ? (
+            <p className="muted">{t("recovery.preservedAngle")}: {charged!.context.angle}</p>
+          ) : null}
+          {charged!.context?.supplement_sequence != null ? (
+            <p className="muted">{t("recovery.pendingSupplement")}
+              {" "}#{charged!.context.supplement_sequence}</p>
+          ) : null}
           <div className="action-row">
             <button
               type="button"
