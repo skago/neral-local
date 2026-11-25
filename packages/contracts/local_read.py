@@ -155,21 +155,23 @@ _PRECISION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         r"(?:置信度|把握|信心|概率|confidence|probability|certainty)"
         r"[^\d%％]{0,8}\d+(?:\.\d+)?", re.IGNORECASE)),
 )
-# R3: hedges bind PER FIGURE. A hedge marker only clears the precise figure
-# that sits in the SAME clause (clauses split on sentence/comma punctuation);
-# a hedge elsewhere in the string no longer legalizes every number in it.
-_HEDGE_MARKERS_ZH = (
-    "约", "左右", "大致", "大概", "范围", "区间", "量级", "估算", "估计",
-)
+# R4: hedges bind PER FIGURE by PROXIMITY and DIRECTION. A hedge clears
+# the figure it directly modifies only: a pre-marker (约/大约/roughly/…)
+# must sit BEFORE the figure and a post-marker (左右/范围/…/suggested
+# trailing) AFTER it, within a small character window, with NO clause
+# punctuation and NO other precise figure between hedge and figure. One
+# hedged figure therefore never legalizes another, and a distant hedge
+# never crosses a comma to rescue a number.
+_PRE_HEDGE_ZH = ("大约", "约", "大致", "大概", "估算", "估计", "接近")
+_POST_HEDGE_ZH = ("左右", "上下", "范围", "区间", "量级", "以内", "之内")
 # English markers match on WORD BOUNDARIES only: `Orange`/`strange` must
-# never satisfy `range` (R3).
+# never satisfy `range` (R3), and they act as PRE-markers (R4).
 _HEDGE_MARKERS_EN = re.compile(
     r"\b(?:roughly|approximately|approx|about|range|ranges|ranging|estimate"
     r"|estimates|estimated|order\s+of|suggested)\b", re.IGNORECASE)
-# Clause boundaries for hedge scoping (CJK + Latin sentence/clause
-# punctuation and newlines). A figure is hedged only if its clause carries
-# a hedge marker.
+# Clause punctuation: a barrier between hedge and figure breaks binding.
 _CLAUSE_SPLIT = re.compile(r"[，。；！？、,;!?…\n]")
+_HEDGE_WINDOW = 6
 def normalize_language_tag(tag: str) -> str | None:
     trimmed = tag.strip()
     if not _LANGUAGE_RE.match(trimmed):
@@ -516,29 +518,72 @@ def _normalized_text(text: str) -> str:
     return " ".join(text.split())
 
 
-def _clause_has_hedge(clause: str) -> bool:
-    """A hedge marker inside THIS clause (CJK substring or EN word)."""
-    if any(marker in clause for marker in _HEDGE_MARKERS_ZH):
-        return True
-    return bool(_HEDGE_MARKERS_EN.search(clause))
+def _hedge_candidates(text: str) -> list[tuple[int, int, str]]:
+    """(start, end, direction) for every hedge marker in the text."""
+    spans: list[tuple[int, int, str]] = []
+    for marker in _PRE_HEDGE_ZH:
+        for m in re.finditer(re.escape(marker), text):
+            spans.append((m.start(), m.end(), "pre"))
+    for m in _HEDGE_MARKERS_EN.finditer(text):
+        spans.append((m.start(), m.end(), "pre"))
+    for marker in _POST_HEDGE_ZH:
+        for m in re.finditer(re.escape(marker), text):
+            spans.append((m.start(), m.end(), "post"))
+    return spans
+
+
+def _figure_positions(text: str) -> list[tuple[int, int]]:
+    positions: list[tuple[int, int]] = []
+    for _, pattern in _PRECISION_PATTERNS:
+        positions.extend(m.span() for m in pattern.finditer(text))
+    return positions
 
 
 def _unhedged_figure_spans(text: str) -> list[str]:
-    """Precise-figure matches whose own clause carries no hedge marker.
+    """R4: each precision match is judged independently — a hedge clears
+    it only when the hedge directly modifies it (right direction, within
+    the window, no clause punctuation and no other figure in between)."""
+    figures = sorted(set(_figure_positions(text)))
+    hedges = _hedge_candidates(text)
+    bound_set: set[tuple[int, int]] = set()
+    for fstart, fend in figures:
+        for hstart, hend, direction in hedges:
+            if direction == "pre" and hend <= fstart:
+                gap = text[hend:fstart]
+            elif direction == "post" and hstart >= fend:
+                gap = text[fend:hstart]
+            else:
+                continue
+            if len(gap) > _HEDGE_WINDOW or _CLAUSE_SPLIT.search(gap):
+                continue
+            # no OTHER precise figure may sit between hedge and figure
+            blocked = any(
+                (hend <= fs and fe <= fstart) if direction == "pre"
+                else (fend <= fs and fe <= hstart)
+                for fs, fe in figures if (fs, fe) != (fstart, fend))
+            if not blocked:
+                bound_set.add((fstart, fend))
+                break
+    # a range connector (– — - ~ ～ 至 到, optionally spaced) makes both
+    # ends share the same hedge: "40%–50% 区间" bounds 40% through 50%
+    def _connected(gap: str) -> bool:
+        return bool(gap) and all(ch in " \t–—-~～至到" for ch in gap)
 
-    R3: each figure is judged in its own clause — one hedged figure never
-    legalizes another unhedged one in the same string, and a hedge in a
-    different clause is irrelevant.
-    """
-    spans: list[str] = []
-    for _, pattern in _PRECISION_PATTERNS:
-        for match in pattern.finditer(text):
-            span = match.group(0)
-            clause = _CLAUSE_SPLIT.split(text[:match.start()])[-1] \
-                + span + _CLAUSE_SPLIT.split(text[match.end():])[0]
-            if not _clause_has_hedge(clause):
-                spans.append(span)
-    return spans
+    changed = True
+    while changed:
+        changed = False
+        for astart, aend in list(bound_set):
+            for bstart, bend in figures:
+                if (bstart, bend) in bound_set:
+                    continue
+                if aend <= bstart and _connected(text[aend:bstart]):
+                    bound_set.add((bstart, bend))
+                    changed = True
+                elif bend <= astart and _connected(text[bend:astart]):
+                    bound_set.add((bstart, bend))
+                    changed = True
+    unhedged = [text[fs:fe] for fs, fe in figures if (fs, fe) not in bound_set]
+    return unhedged
 
 
 def _precision_errors(text: Any, where: str) -> list[str]:

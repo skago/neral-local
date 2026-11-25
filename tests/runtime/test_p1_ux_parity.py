@@ -279,9 +279,11 @@ def test_cross_semantic_number_exemption_removed():
         # hedging them keeps them legal
         hedged = {
             "percent-from-age": "按这个方向走的成功率大约 34%。",
-            "deadline-from-years": "建议在 4 周内完成第一次信息访谈（建议范围）。",
+            "deadline-from-years": "建议大约在 4 周内完成第一次信息访谈。",
             "headcount-from-hours": "先访谈 15 人左右再下结论。",
         }
+        # R4 note: hedges must sit NEXT TO the figure; the older distant
+        # form "……（建议范围）" no longer legalizes a figure 12 chars away.
         assert validate_provider_read(
             {**READ_ZH, "judgment": hedged[name]}) == [], name
     # pipeline-style combined call (no user_numbers parameter anymore)
@@ -1577,3 +1579,52 @@ def test_pipeline_user_fact_rewrite_typed_error(tmp_path):
     assert "must equal the normalized source_quote" in excinfo.value.message
     assert pipeline._find(did, "analysis.structured") is None
     assert calls["count"] == 1
+
+
+# ---- R4: hedge locality — per-figure proximity binding -------------------
+
+def test_hedge_proximity_directive_cases():
+    # one hedged figure never legalizes another; a distant hedge does
+    # not cross punctuation or figures
+    must_reject = [
+        "大约2周后复盘并且成功率90%。",
+        "roughly 2 weeks later, success is 95%.",
+        "约访谈20人并保证成功率90%。",
+        "大约40%和50%的把握，其余取决于执行。",  # 50% cannot inherit 约
+    ]
+    for text in must_reject:
+        errors = validate_provider_read({**READ_ZH, "judgment": text})
+        assert any("unhedged precise figure" in e for e in errors), text
+
+
+def test_hedge_proximity_binding_accepts_direct_modification():
+    must_pass = [
+        "成功率大约在40%–50%范围",  # each figure bound in its own direction
+        "直接入职，成功率大约 90%。",
+        "这个选择我打 8/10（建议范围）。",
+        "建议面试 15 人左右。",
+        "success rate is roughly 95%.",
+        "请在大约 2 周内完成调研。",
+        "成功率在 40%–50% 区间。",
+    ]
+    for text in must_pass:
+        errors = validate_provider_read({**READ_ZH, "judgment": text})
+        assert errors == [], (text, errors)
+
+
+def test_hedge_direction_matters():
+    # a POST hedge marker placed before a figure is not a pre-hedge, and
+    # vice versa: "范围 90%" (post marker before the number) does not
+    # hedge it, while "90% 左右" does
+    assert any("unhedged precise figure" in e for e in validate_provider_read(
+        {**READ_ZH, "judgment": "范围 90% 的把握。"}))
+    assert validate_provider_read(
+        {**READ_ZH, "judgment": "成功率 90% 左右。"}) == []
+
+
+def test_hedge_window_bounds_binding():
+    # a hedge more than the window away from the figure (with filler that
+    # is not itself a hedge) does not bind
+    text = "大约在团队合作氛围良好的前提下，成功率 90%。"
+    errors = validate_provider_read({**READ_ZH, "judgment": text})
+    assert any("unhedged precise figure" in e for e in errors)
