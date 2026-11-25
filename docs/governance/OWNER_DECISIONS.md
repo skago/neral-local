@@ -28,6 +28,7 @@
 | OD-P1-UX-01-R2 | Owner verdict NEEDS_REPAIR on R1 candidate 3c94400; authorize the six-part R2 repair (review blob resolution + sentinel prompt tests, resume scoping for non-analysis mutations, cross-semantic number exemption removal, mandatory expected language, frontend schema parity, evidence reproducibility) — see the section below | APPROVED |
 | OD-P1-UX-01-R4 | Owner verdict NEEDS_REPAIR on R3 candidate c362e5e; authorize the six-part R4 repair with an exact six-subject budget (basis validation fail-closed, user_fact quote-equality binding, per-figure hedge locality, persistent charged-call disclosure with strict-boolean confirmation, recovery/pending UI, governance+evidence repair) — see the section below | APPROVED |
 | OD-P1-UX-01-R5 | Owner verdict NEEDS_REPAIR on R4 candidate 67aa9cf; authorize the five-part R5 remediation (durable charged replay intent, confirmation ordering/atomicity, web recovery interaction, recovery-semantics regression tests, evidence repair) with exactly the five subjects below, each used at most once in order — see the section below | APPROVED |
+| OD-P1-UX-01-R6 | Owner verdict NEEDS_REPAIR on R5 candidate e3d7aa0; authorize the six-part R6 remediation (strict charged-confirmation binding to one live marker, exact replay-context schema, symmetric request/context comparison, lifecycle cleanup, action-specific recovery UI state, recovery-safety tests + evidence) with exactly the six subjects below, each used at most once in order — see the section below | APPROVED |
 
 `LOCAL-GOV-00` is approved by Owner on 2026-11-20 according to the governance
 document status. This file records decisions only; it contains no credentials or
@@ -486,3 +487,74 @@ Gate change; no claim of complete SaaS parity or Owner acceptance.
    screenshot inventory, and final clean worktree; diagnostics kept in a
    separately labelled place; final R5 candidate committed BEFORE final
    verification; no commit after evidence.
+
+## OD-P1-UX-01-R6 — LOCAL-P1-UX-PARITY-01 R6 remediation contract (2026-11-26)
+
+Owner reviewed R5 candidate
+`e3d7aa03e5844a1ffff9399dc6cc36f09a1a9806` and ruled NEEDS_REPAIR:
+a confirmation was not bound to the specific charged marker being
+accepted (any confirm consumed all charged markers; a stale/unknown
+identity was indistinguishable from a live one), replay contexts were
+not schema-validated (malformed values could reach the prompt or crash
+the Web layer), request/context comparison was asymmetric (saved-null
+vs supplied passed), lifecycle cleanup left intent sidecars behind, and
+the recovery progress message was driven by the global busy flag.
+
+Standing boundaries: append-only; fake providers only; no real
+Provider/Ollama calls or cost; no packages/product-ui modification; no
+push/tag/release/deploy/remote; no Gate change; no claim of complete
+SaaS parity or Owner product acceptance; all existing history
+preserved.
+
+1. R6 is authorized with EXACTLY the following six subjects, each used
+   at most once, in this order:
+   `chore: authorize LOCAL-P1-UX-PARITY-01-R6 remediation`;
+   `fix: bind LOCAL-P1-UX-PARITY-01-R6 charged confirmation`;
+   `fix: validate LOCAL-P1-UX-PARITY-01-R6 replay context`;
+   `fix: correct LOCAL-P1-UX-PARITY-01-R6 recovery UI state`;
+   `test: prove LOCAL-P1-UX-PARITY-01-R6 recovery safety`;
+   `chore: finalize LOCAL-P1-UX-PARITY-01-R6 evidence candidate`.
+2. Confirmation identity: a strict `confirmation_marker` field must
+   match the live loaded marker set; missing/unknown/reused/malformed/
+   path-like identities and `confirm_possibly_charged=true` without a
+   live marker return typed `recovery.confirmation_stale` (409) with
+   zero Provider calls; only the selected marker is consumed; a failed
+   `_consume_marker` stops typed with zero calls; concurrent and
+   sequential duplicates get at most one call/revision and a typed
+   stale/already-consumed response — never relying only on the React
+   busy flag or the in-process lock.
+3. Exact replay-context schema enforced on both the intent sidecar and
+   the materialized marker (exact fields, strict types, no booleans-as-
+   integers, no extra fields, idempotency key consistent with
+   decision/revision, revision consistent with persisted history);
+   invalid contexts surface as an explicitly corrupt/absent context,
+   return typed `recovery.no_safe_replay_context` on confirmation with
+   zero calls, keep the marker visible, and never stringify malformed
+   values; the Web layer validates defensively and never casts raw
+   marker payloads.
+4. Symmetric optional-field comparison (saved-null vs supplied, saved
+   vs missing, saved vs different — all mismatches are typed 422 with
+   zero calls); after validation the server-persisted context is the
+   sole prompt authority.
+5. Lifecycle cleanup: receipt roll-forward and successful analyses
+   remove their matching intent sidecars; crash-before-receipt keeps
+   the intent; boundary-entry failures keep the marker; post-claim
+   failures recreate one honest disclosure without duplicating
+   unrelated markers.
+6. Recovery UI state is action-specific (`recovery-confirm` /
+   `recovery-resume` / ordinary actions); only a charged confirmation
+   shows `recovery.confirming`; failed confirmations re-enable the
+   button; rapid double-clicks are suppressed client-side while server
+   binding stays authoritative; malformed context renders a safe
+   generic message.
+7. Fifteen recovery-safety regression tests that fail on the R5
+   candidate, realistic browser QA including a two-tab/double-confirm
+   loser, and an R6 evidence run under
+   `docs/evidence/runs/2026-11-26-ui-parity-01-R6/` with separate
+   stdout/stderr/numeric-exit files for every command, separate numeric
+   files for server start/PID/health/kill/wait/final-pgrep (pgrep codes
+   never labeled as the server process exit code), final git status
+   files, SHA-256s, screenshot inventory, and the candidate SHA;
+   commands.txt only the successful final run; diagnostics separate;
+   the final candidate committed BEFORE verification; no commit after
+   evidence.
