@@ -437,6 +437,20 @@ class DecisionPipeline:
             events_before = self._read_events(decision_id)
             analysis_before = sum(1 for e in events_before
                                   if e["type"] == ANALYSIS_STRUCTURED_TYPE)
+            # R5: snapshot mutation_id → idempotency_key BEFORE resume —
+            # resume cleans uncommitted journals, and the charged marker
+            # must still be able to resolve its request-intent sidecar.
+            journal_keys: dict[str, str] = {}
+            intents_dir = self.vault_root / "decisions" / decision_id / "intents"
+            if intents_dir.is_dir():
+                for jf in sorted(intents_dir.glob("*.json")):
+                    try:
+                        journal = json_loads(jf.read_bytes())
+                    except (ValueError, OSError):
+                        continue
+                    if isinstance(journal, dict) \
+                            and journal.get("idempotency_key"):
+                        journal_keys[jf.stem] = str(journal["idempotency_key"])
             resume_report = coordinator_resume(self._vault(), decision_id)
             analysis_after = sum(1 for e in self._read_events(decision_id)
                                  if e["type"] == ANALYSIS_STRUCTURED_TYPE)
@@ -468,31 +482,87 @@ class DecisionPipeline:
             # same stable 409 and NO provider call is made.
             for d in (resume_report.get("disclosures") or []):
                 if d.get("code") == self.CHARGED_CODE:
-                    self._write_charged_marker(decision_id, d)
+                    # R5: the marker carries the durable replay context
+                    # resolved from the request-intent sidecar — or None
+                    # when no safe replay can be constructed (never
+                    # fabricated).
+                    self._write_charged_marker(
+                        decision_id, d,
+                        context=self._intent_context_for(
+                            decision_id, d, journal_keys))
             charged_markers = [m for m in self._read_markers(decision_id)
                                if m["code"] == self.CHARGED_CODE]
             if charged_markers and confirm_possibly_charged is not True:
+                preserved = charged_markers[0].get("context") or {}
+                preserved_note = ""
+                if preserved.get("angle"):
+                    preserved_note = f" The preserved angle is: {preserved['angle']}"
                 raise PipelineError(
                     self.CHARGED_CODE,
                     "A previous provider call may have been charged but "
                     "its result was not saved. No new provider call was "
                     "made. Confirm to accept a possibly-charged second "
-                    "call.",
+                    "call." + preserved_note,
                     status=409)
             if charged_markers and confirm_possibly_charged is True:
-                for m in charged_markers:
-                    self._consume_marker(decision_id, m["marker"])
-            events = self._read_events(decision_id)
-            prior = [e for e in events
-                     if e["type"] in ("analysis.ready", ANALYSIS_STRUCTURED_TYPE)]
-            supplement_text = ""
-            if supplement_sequence is not None:
-                supplement_text = self._supplement_text(events, supplement_sequence)
-            if prior and not angle.strip() and not supplement_text:
-                raise PipelineError(
-                    "analysis.reanalysis_reason_required",
-                    "a new analysis needs a new angle or a confirmed supplement",
-                    status=422)
+                # R5 ordering: validate EVERYTHING before consuming the
+                # marker — a 4xx here keeps the marker visible and makes
+                # zero provider calls.
+                context = charged_markers[0].get("context")
+                if not isinstance(context, dict) \
+                        or context.get("schema") != READ_SCHEMA_VERSION:
+                    raise PipelineError(
+                        "recovery.no_safe_replay_context",
+                        "The charged-call marker has no safe replay "
+                        "context; the request cannot be reproduced. Zero "
+                        "provider calls were made and the marker is kept.",
+                        status=409)
+                ctx_angle = str(context.get("angle") or "")
+                ctx_seq = context.get("supplement_sequence")
+                if angle.strip() and ctx_angle and angle.strip() != ctx_angle:
+                    raise PipelineError(
+                        "recovery.replay_context_mismatch",
+                        "The supplied angle does not match the preserved "
+                        "replay context.", status=422)
+                if supplement_sequence is not None and ctx_seq is not None \
+                        and supplement_sequence != ctx_seq:
+                    raise PipelineError(
+                        "recovery.replay_context_mismatch",
+                        "The supplied supplement sequence does not match "
+                        "the preserved replay context.", status=422)
+                # adopt the preserved context as authoritative
+                angle = ctx_angle
+                if ctx_seq is not None:
+                    supplement_sequence = ctx_seq
+                events = self._read_events(decision_id)
+                supplement_text = ""
+                if supplement_sequence is not None:
+                    supplement_text = self._supplement_text(
+                        events, supplement_sequence)
+                prior = [e for e in events
+                         if e["type"] in ("analysis.ready",
+                                          ANALYSIS_STRUCTURED_TYPE)]
+                initial = context.get("initial") is True
+                if (not initial or prior) and not angle.strip() \
+                        and not supplement_text:
+                    raise PipelineError(
+                        "analysis.reanalysis_reason_required",
+                        "a new analysis needs a new angle or a confirmed "
+                        "supplement", status=422)
+            else:
+                events = self._read_events(decision_id)
+                prior = [e for e in events
+                         if e["type"] in ("analysis.ready",
+                                          ANALYSIS_STRUCTURED_TYPE)]
+                supplement_text = ""
+                if supplement_sequence is not None:
+                    supplement_text = self._supplement_text(
+                        events, supplement_sequence)
+                if prior and not angle.strip() and not supplement_text:
+                    raise PipelineError(
+                        "analysis.reanalysis_reason_required",
+                        "a new analysis needs a new angle or a confirmed "
+                        "supplement", status=422)
             language = detect_content_language(
                 " ".join(x for x in (problem, angle, supplement_text) if x))
             prompt = structured_prompt(title, problem, language, angle,
@@ -524,15 +594,35 @@ class DecisionPipeline:
                                     "cancelled before the provider call",
                                     status=400)
 
+            # R5: durably preserve the request intent BEFORE the boundary
+            # so a crash-before-receipt leaves a reproducible context.
+            initial_request = not prior
+            self._write_marker(decision_id, {
+                "code": "analysis_request_intent",
+                "schema": READ_SCHEMA_VERSION,
+                "angle": angle.strip() or None,
+                "supplement_sequence": supplement_sequence,
+                "revision": revision,
+                "initial": initial_request,
+                "idempotency_key": key,
+            }, name=f"intent-{key}.json")
+
             def provider_flow(ctx: dict) -> dict:
                 """Runs INSIDE the coordinator boundary: the durable
                 provider_called journal is already on disk, so a crash
                 from here on is disclosed conservatively even if the
-                request never reached the wire."""
+                request never reached the wire. R5: the charged marker
+                is consumed only here — after every pre-call validation
+                and after the boundary journal is durable — so any
+                earlier failure keeps the recovery state; a crash after
+                this point leaves the journal, which recreates an honest
+                disclosure."""
                 if cancel_check is not None and cancel_check():
                     raise PipelineError("provider.cancelled",
                                         "cancelled inside the provider "
                                         "boundary", status=400)
+                for m in charged_markers:
+                    self._consume_marker(decision_id, m["marker"])
                 try:
                     result = self._provider_call(prompt, cancel_check)
                 except ProviderError as exc:
@@ -580,10 +670,12 @@ class DecisionPipeline:
             self._append_event(decision_id, ANALYSIS_STRUCTURED_TYPE,
                                None, idempotency_key=key,
                                provider_flow=provider_flow)
-            # a successful new analysis consumes a pending request
+            # a successful new analysis consumes a pending request and
+            # its own intent sidecar
             pr = self._disclosures_dir(decision_id) / self.PENDING_REQUEST_MARKER
             if pr.is_file():
                 self._consume_marker(decision_id, self.PENDING_REQUEST_MARKER)
+            self._consume_marker(decision_id, f"intent-{key}.json")
             return self.thread_state(decision_id)
 
     def supplement(self, decision_id: str, text: str) -> dict:
@@ -658,12 +750,61 @@ class DecisionPipeline:
         return True
 
     def _write_charged_marker(self, decision_id: str,
-                              disclosure: dict) -> None:
-        self._write_marker(decision_id, {
+                              disclosure: dict,
+                              context: dict | None = None) -> None:
+        payload = {
             "code": self.CHARGED_CODE,
             "message": disclosure.get("message", ""),
             "mutation_id": disclosure.get("mutation_id", ""),
-        }, name=f"charged-{disclosure.get('mutation_id', uuid.uuid4().hex)}.json")
+            # R5: validated replay context from the durable intent
+            # sidecar, or None when no safe replay can be constructed
+            "context": context,
+        }
+        self._write_marker(decision_id, payload,
+                           name=f"charged-{disclosure.get('mutation_id', uuid.uuid4().hex)}.json")
+
+    def _intent_context_for(self, decision_id: str, disclosure: dict,
+                            journal_keys: dict[str, str] | None = None) -> dict | None:
+        """R5: resolve the durable request-intent sidecar for a cleaned
+        possibly-charged journal. Returns the validated replay context
+        (contract version, angle, supplement sequence, initial-vs-re,
+        mutation identity) or None — context is NEVER fabricated."""
+        mutation_id = disclosure.get("mutation_id")
+        if not mutation_id:
+            return None
+        key = (journal_keys or {}).get(str(mutation_id))
+        if not key:
+            # journals may survive (e.g. marker written by an older
+            # flow); fall back to reading the journal directly
+            journal_path = (self.vault_root / "decisions" / decision_id
+                            / "intents" / f"{mutation_id}.json")
+            try:
+                journal = json_loads(journal_path.read_bytes())
+            except (ValueError, OSError):
+                return None
+            if isinstance(journal, dict):
+                key = journal.get("idempotency_key")
+        if not key or "/" in str(key):
+            return None
+        intent_path = (self._disclosures_dir(decision_id)
+                       / f"intent-{key}.json")
+        try:
+            intent = json_loads(intent_path.read_bytes())
+        except (ValueError, OSError):
+            return None
+        if not isinstance(intent, dict) \
+                or intent.get("code") != "analysis_request_intent" \
+                or intent.get("idempotency_key") != key \
+                or intent.get("schema") != READ_SCHEMA_VERSION:
+            return None
+        return {
+            "schema": intent.get("schema"),
+            "angle": intent.get("angle"),
+            "supplement_sequence": intent.get("supplement_sequence"),
+            "revision": intent.get("revision"),
+            "initial": intent.get("initial") is True,
+            "idempotency_key": key,
+        }
 
     def _supplement_text(self, events: list[dict], sequence: int) -> str:
         for event in events:
