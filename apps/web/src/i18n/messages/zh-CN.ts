@@ -172,6 +172,7 @@ export const zhCN = {
     confirming: "正在发起新的分析…",
     pendingBody: "你请求的后续分析可以开始执行。",
     pendingSupplement: "包含你的补充",
+    noContextNote: "这条恢复请求无法安全重放；在有效上下文存在之前，确认将被拒绝。",
     preservedAngle: "保留的角度",
     resumeCta: "执行请求的分析",
   },

@@ -39,6 +39,9 @@ export function RecoveryBanners({ disclosures, pendingRequest, recoveredFromRece
           <p className="confirm-title">{t("recovery.chargedTitle")}</p>
           <p>{charged!.message || t("recovery.chargedBody")}</p>
           <p className="muted">{t("recovery.chargedBody")}</p>
+          {!charged!.context ? (
+            <p className="muted">{t("recovery.noContextNote")}</p>
+          ) : null}
           {charged!.context?.angle ? (
             <p className="muted">{t("recovery.preservedAngle")}: {charged!.context.angle}</p>
           ) : null}

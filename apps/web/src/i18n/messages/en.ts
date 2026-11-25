@@ -181,6 +181,7 @@ export const en = {
     confirming: "Asking for a new analysis…",
     pendingBody: "Your requested follow-up analysis is ready to run.",
     pendingSupplement: "Includes your note",
+    noContextNote: "This recovery request cannot be safely replayed; confirming will be refused until a valid context exists.",
     preservedAngle: "Preserved angle",
     resumeCta: "Run the requested analysis",
   },

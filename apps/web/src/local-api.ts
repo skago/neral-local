@@ -128,6 +128,60 @@ export type PendingDisclosure = {
   context?: ReplayContext | null;
 };
 
+// R6: exact replay-context limits for the frontend (mirror of the
+// pipeline validator). Anything malformed maps to null — values are
+// never stringified or guessed, and a malformed marker payload can
+// never crash React or produce an unsafe confirm body.
+export const READ_REPLAY_MAX_REVISION = 1_000_000;
+
+function toReplayContext(value: unknown): ReplayContext | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const keys = Object.keys(raw);
+  const expected = ["schema", "angle", "supplement_sequence", "revision",
+    "initial", "idempotency_key"];
+  if (keys.length !== expected.length
+    || !keys.every((k) => expected.includes(k))) return null;
+  if (raw.schema !== "local.read.v1") return null;
+  if (raw.angle !== null && typeof raw.angle !== "string") return null;
+  const seq = raw.supplement_sequence;
+  if (seq !== null
+    && (typeof seq !== "number" || !Number.isInteger(seq) || seq < 1
+      || seq > READ_REPLAY_MAX_REVISION)) return null;
+  const revision = raw.revision;
+  if (typeof revision !== "number" || !Number.isInteger(revision) || revision < 1
+    || revision > READ_REPLAY_MAX_REVISION) return null;
+  if (typeof raw.initial !== "boolean") return null;
+  if (typeof raw.idempotency_key !== "string"
+    || !raw.idempotency_key.trim()) return null;
+  return {
+    schema: raw.schema,
+    angle: raw.angle as string | null,
+    supplement_sequence: seq as number | null,
+    revision,
+    initial: raw.initial as boolean,
+    idempotency_key: raw.idempotency_key as string,
+  };
+}
+
+function toPendingDisclosure(raw: unknown): PendingDisclosure | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const entry = raw as Record<string, unknown>;
+  if (typeof entry.code !== "string" || !entry.code) return null;
+  if (typeof entry.message !== "string") return null;
+  if (typeof entry.marker !== "string" || !entry.marker) return null;
+  // context: exact-schema validation; malformed degrades to null
+  const context = entry.context === undefined || entry.context === null
+    ? null
+    : toReplayContext(entry.context);
+  return {
+    code: entry.code,
+    message: entry.message,
+    marker: entry.marker,
+    context,
+  };
+}
+
 // The EXACT request a confirm click sends: the server-returned marker
 // identity (R6 binding), the preserved replay context, and a literal
 // JSON boolean true — nothing else, never a coercion.
@@ -411,7 +465,9 @@ function toThreadView(raw: Record<string, unknown>): ThreadView {
           .filter((item) => item.text)
       : [],
     pending_disclosures: Array.isArray(raw.pending_disclosures)
-      ? (raw.pending_disclosures as ThreadView["pending_disclosures"])
+      ? (raw.pending_disclosures as unknown[])
+          .map(toPendingDisclosure)
+          .filter((d): d is PendingDisclosure => d !== null)
       : [],
     pending_request: (raw.pending_request as ThreadView["pending_request"]) ?? null,
     recovered_from_receipt: raw.recovered_from_receipt === true,

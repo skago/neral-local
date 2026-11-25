@@ -460,6 +460,13 @@ class DecisionPipeline:
                                  if e["type"] == ANALYSIS_STRUCTURED_TYPE)
             if resume_report.get("rolled_forward") \
                     and analysis_after > analysis_before:
+                # R6 lifecycle: the receipt roll-forward recovered the
+                # result — remove its matching intent sidecar so no
+                # replay metadata lingers behind a recovered analysis.
+                for entry in resume_report["rolled_forward"]:
+                    key = journal_keys.get(str(entry.get("mutation_id", "")))
+                    if key:
+                        self._consume_marker(decision_id, f"intent-{key}.json")
                 # recovery completed THIS analysis — return it without
                 # any new provider call or extra revision. R3/R4: an
                 # explicit angle/supplement request must not disappear
@@ -529,6 +536,21 @@ class DecisionPipeline:
                         "context; the request cannot be reproduced. Zero "
                         "provider calls were made and the marker is kept.",
                         status=409)
+                # R6: re-validate the marker context against the exact
+                # schema AND the persisted history (the replay revision
+                # must be exactly the next one)
+                events_pre = self._read_events(decision_id)
+                structured_count = sum(1 for e in events_pre
+                                       if e["type"] == ANALYSIS_STRUCTURED_TYPE)
+                validated = self._validate_replay_context(context, decision_id)
+                if validated is None or validated["revision"] != structured_count + 1:
+                    raise PipelineError(
+                        "recovery.no_safe_replay_context",
+                        "The charged-call marker's replay context is "
+                        "invalid or inconsistent with the persisted "
+                        "history. Zero provider calls were made and the "
+                        "marker is kept.", status=409)
+                context = validated
                 # R5 ordering retained: validate EVERYTHING before
                 # consuming — a 4xx here keeps the marker visible and
                 # makes zero provider calls.
@@ -617,7 +639,7 @@ class DecisionPipeline:
             # R5: durably preserve the request intent BEFORE the boundary
             # so a crash-before-receipt leaves a reproducible context.
             initial_request = not prior
-            self._write_marker(decision_id, {
+            intent_payload = {
                 "code": "analysis_request_intent",
                 "schema": READ_SCHEMA_VERSION,
                 "angle": angle.strip() or None,
@@ -625,7 +647,21 @@ class DecisionPipeline:
                 "revision": revision,
                 "initial": initial_request,
                 "idempotency_key": key,
-            }, name=f"intent-{key}.json")
+            }
+            if self._validate_replay_context(
+                    {"schema": intent_payload["schema"],
+                     "angle": intent_payload["angle"],
+                     "supplement_sequence": intent_payload["supplement_sequence"],
+                     "revision": intent_payload["revision"],
+                     "initial": intent_payload["initial"],
+                     "idempotency_key": key}, decision_id) is None:
+                raise PipelineError(
+                    "recovery.no_safe_replay_context",
+                    "The analysis request could not produce a safe "
+                    "replay context; nothing was sent to the provider.",
+                    status=500)
+            self._write_marker(decision_id, intent_payload,
+                               name=f"intent-{key}.json")
 
             def provider_flow(ctx: dict) -> dict:
                 """Runs INSIDE the coordinator boundary: the durable
@@ -794,6 +830,46 @@ class DecisionPipeline:
         return True
 
     _MARKER_ID_RE = re.compile(r"charged-[A-Za-z0-9-]+\.json")
+    _REPLAY_CONTEXT_KEYS = {"schema", "angle", "supplement_sequence",
+                            "revision", "initial", "idempotency_key"}
+
+    def _validate_replay_context(self, context: Any, decision_id: str) -> dict | None:
+        """R6: exact replay-context schema. Returns a normalized context
+        dict, or None when ANY field is wrong — the caller then treats
+        the marker as context-less (typed no_safe_replay on confirm).
+        Never stringifies or guesses malformed values."""
+        if not isinstance(context, dict):
+            return None
+        if set(context.keys()) != self._REPLAY_CONTEXT_KEYS:
+            return None
+        if context["schema"] != READ_SCHEMA_VERSION:
+            return None
+        angle = context["angle"]
+        if angle is not None and not isinstance(angle, str):
+            return None
+        seq = context["supplement_sequence"]
+        if seq is not None and (not isinstance(seq, int)
+                                or isinstance(seq, bool) or seq < 1):
+            return None
+        revision = context["revision"]
+        if not isinstance(revision, int) or isinstance(revision, bool) \
+                or revision < 1:
+            return None
+        initial = context["initial"]
+        if not isinstance(initial, bool):
+            return None
+        key = context["idempotency_key"]
+        expected_key = f"{decision_id}-analysis-structured-{revision}"
+        if key != expected_key:
+            return None
+        return {
+            "schema": context["schema"],
+            "angle": angle,
+            "supplement_sequence": seq,
+            "revision": revision,
+            "initial": initial,
+            "idempotency_key": key,
+        }
 
     def _select_confirmation_marker(self, charged_markers: list[dict],
                                     confirmation_marker: str | None) -> dict:
@@ -874,14 +950,16 @@ class DecisionPipeline:
                 or intent.get("idempotency_key") != key \
                 or intent.get("schema") != READ_SCHEMA_VERSION:
             return None
-        return {
+        # R6: exact-schema validation — anything malformed is context-
+        # less (never fabricated, never stringified)
+        return self._validate_replay_context({
             "schema": intent.get("schema"),
             "angle": intent.get("angle"),
             "supplement_sequence": intent.get("supplement_sequence"),
             "revision": intent.get("revision"),
             "initial": intent.get("initial") is True,
             "idempotency_key": key,
-        }
+        }, decision_id)
 
     def _supplement_text(self, events: list[dict], sequence: int) -> str:
         for event in events:
