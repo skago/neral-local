@@ -32,7 +32,7 @@ LOCAL-P0-CAP: IMPLEMENTED — G-CAP GATE PASS (M4 Pro proxy, OD-P0-CAP-01)
 G-CAP: GATE_PASS — DEEPSEEK ENGINEERING GATE (M4 Pro proxy per OD-P0-CAP-01)
 G-X: GATE_PASS — DEEPSEEK INDEPENDENT REVIEW (hard boundaries + promotion manifests)
 LOCAL-P1-MVP: IMPLEMENTING (local self-use line, OD-P1-LOCAL-01)
-LOCAL-P1-UX-PARITY-01: R4_REPAIR_IMPLEMENTED (OD-P1-UX-01/-R1/-R2/-R4; evidence bound at docs/evidence/runs/2026-11-25-ui-parity-01-R4/; no Gate change)
+LOCAL-P1-UX-PARITY-01: R5_REMEDIATION_IMPLEMENTED (OD-P1-UX-01/-R1/-R2/-R4/-R5; evidence bound at docs/evidence/runs/2026-11-25-ui-parity-01-R5/; no Gate change)
 LOCAL-RC-01: NOT_STARTED
 OD-1/2/4/5/6: APPROVED
 OD-3: DEFERRED_TO_P0_B — authorized under the OD-P0-B-LOCAL-01 budget cap
@@ -926,6 +926,35 @@ read-only structure validator searches for these legacy substrings on
   the R4 governance commit healed the allowlist verbatim under clause 1
   of OD-P1-UX-01-R4. The R4 evidence run at
   `docs/evidence/runs/2026-11-25-ui-parity-01-R4/` binds the R4
+  candidate commit; this record does not self-reference SHAs.
+- R5 (OD-P1-UX-01-R5, 2026-11-25): Owner ruled the R4 candidate
+  67aa9cf NEEDS_REPAIR — charged recovery lost the interrupted
+  re-analysis context and consumed the disclosure marker before a new
+  call was authorized; the Owner also accepted the R4 empty duplicate
+  commit 5364a50 ONLY as a one-time non-precedent deviation and
+  corrected R4's inaccurate "each subject at most once" assertion
+  (recorded in OD-P1-UX-01-R5; history preserved, not rewritten). R5,
+  append-only with five exact subjects: the pipeline now durably writes
+  a request-intent sidecar (contract version, angle, supplement
+  sequence, initial-vs-re, mutation identity) BEFORE the possibly-
+  chargeable boundary; charged markers carry the resolved replay
+  context (or none — never fabricated) resolved via a pre-resume
+  journal snapshot; confirmation validates the context, match, and
+  re-analysis reason BEFORE consumption (4xx keeps the marker, zero
+  calls; cancellation/budget/boundary-entry failures keep it too) and
+  consumes it only inside the boundary after the durable journal — a
+  crash after that recreates an honest disclosure; a stored revision
+  retains the original angle/supplement reference; receipt-recovery
+  pending_request and charged intents stay distinct (a charged confirm
+  only consumes a pending marker whose intent it actually fulfills);
+  the Web confirm click sends the preserved context with a literal
+  boolean true, the confirm button is parent-busy-controlled (failed
+  confirmations re-enable it) and typed errors surface without hiding
+  the disclosure. Twelve recovery-semantics regression tests plus
+  realistic browser QA (the charged thread is created through the real
+  pipeline crash path, with a separately-labelled legacy-marker
+  negative fixture). The R5 evidence run at
+  `docs/evidence/runs/2026-11-25-ui-parity-01-R5/` binds the R5
   candidate commit; this record does not self-reference SHAs.
 - Boundaries unchanged: no Gate state changes, no claim of complete SaaS
   parity; About Me / long-term-understanding surfaces and provenance
