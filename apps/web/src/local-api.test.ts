@@ -1,0 +1,190 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+// local-api mappers under a stubbed fetch (no DOM, no server): the UI
+// must degrade unknown read shapes to the legacy path, never fabricate
+// structured fields.
+const { localApi } = await import("./local-api");
+
+function jsonResponse(payload: unknown, ok = true, status = 200): Response {
+  return {
+    ok,
+    status,
+    headers: { get: (name: string) => (name === "content-type" ? "application/json" : null) },
+    json: async () => payload,
+  } as unknown as Response;
+}
+
+// Route-aware stub: mutations first hit /api/local/session for the CSRF
+// token, then the action endpoint. Returns the spy so tests can inspect
+// the ACTION call (the last one for the endpoint under test).
+function stubFetch(routes: Record<string, { payload: unknown; ok?: boolean; status?: number }>) {
+  return vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const url = typeof input === "string" ? input : (input as Request).url;
+    const path = url.replace(/^https?:\/\/[^/]+/, "").split("?")[0];
+    const route = routes[path] ?? { payload: { csrf: "tok-test" } };
+    return jsonResponse(route.payload, route.ok ?? true, route.status ?? 200);
+  });
+}
+
+function lastCallTo(
+  spy: { mock: { calls: unknown[][] } },
+  path: string,
+): [string, RequestInit] {
+  const calls = (spy.mock.calls as unknown as [string, RequestInit][]).filter(
+    ([url]) => url.replace(/^https?:\/\/[^/]+/, "").split("?")[0] === path,
+  );
+  expect(calls.length, `expected a call to ${path}`).toBeGreaterThan(0);
+  return calls[calls.length - 1];
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+const STRUCTURED_THREAD_STATE = {
+  thread_id: "d-1",
+  title: "重返职场",
+  phase: "analysis_ready",
+  updated_at: "2026-11-25T08:00:00.000Z",
+  problem: "我已经离职有 1 年半了……",
+  paused: false,
+  reads: [
+    {
+      legacy: false,
+      sequence: 2,
+      occurred_at: "2026-11-25T08:05:00.000Z",
+      revision: 1,
+      usage: { total_tokens: 42 },
+      prompt_sha256: "a".repeat(64),
+      read: {
+        schema: "local.read.v1",
+        readiness: "ready",
+        mode: "conditional",
+        judgment: "若家人照护需求已稳定，方向可行。",
+        premise: "家人状态稳定。",
+        known_basis: [
+          { text: "已离职 1 年半", kind: "user_fact" },
+          { text: "家庭压力可能降低", kind: "model_inference" },
+        ],
+        unknowns: ["目标行业"],
+        change_conditions: ["家人再次需要照护"],
+        next_steps: ["写下两个方向"],
+        recommendation_summary: "先以兼职试水。",
+        cautions: ["仅基于本次描述"],
+        language: "zh-CN",
+        provenance: { long_term_context_used: false, prompt_sha256: "a".repeat(64), usage: { total_tokens: 42 } },
+      },
+    },
+  ],
+  supplements: [{ sequence: 4, occurred_at: "2026-11-25T09:00:00.000Z", text: "住家帮手已到位。" }],
+  decision: { choice: "先接兼职", rationale: "" },
+  outcome: null,
+  review: null,
+};
+
+describe("getThread mapping", () => {
+  it("maps a structured thread state into the UI view", async () => {
+    stubFetch({ "/api/v1/threads/d-1": { payload: STRUCTURED_THREAD_STATE } });
+    const { thread } = await localApi.getThread("d-1");
+    expect(thread.reads).toHaveLength(1);
+    const read = thread.reads[0];
+    expect(read.legacy).toBe(false);
+    if (!read.legacy) {
+      expect(read.read.schema).toBe("local.read.v1");
+      expect(read.read.provenance.long_term_context_used).toBe(false);
+      expect(read.read.mode).toBe("conditional");
+      expect(read.revision).toBe(1);
+      expect(read.angle).toBeUndefined();
+    }
+    expect(thread.supplements).toEqual([
+      { sequence: 4, occurred_at: "2026-11-25T09:00:00.000Z", text: "住家帮手已到位。" },
+    ]);
+    expect(thread.decision?.choice).toBe("先接兼职");
+    expect(thread.paused).toBe(false);
+  });
+
+  it("degrades a broken structured read to the legacy path", async () => {
+    stubFetch({
+      "/api/v1/threads/d-1": {
+        payload: {
+          ...STRUCTURED_THREAD_STATE,
+          reads: [{ legacy: false, sequence: 2, occurred_at: "", revision: 1, read: { schema: "something.else" } }],
+        },
+      },
+    });
+    const { thread } = await localApi.getThread("d-1");
+    expect(thread.reads[0].legacy).toBe(true);
+  });
+
+  it("flags legacy summaries and preserves their text verbatim", async () => {
+    stubFetch({
+      "/api/v1/threads/d-1": {
+        payload: {
+          ...STRUCTURED_THREAD_STATE,
+          reads: [{ legacy: true, sequence: 2, occurred_at: "2026-11-24T08:00:00.000Z", summary: "第一行\n第二行" }],
+        },
+      },
+    });
+    const { thread } = await localApi.getThread("d-1");
+    expect(thread.reads[0]).toMatchObject({ legacy: true, summary: "第一行\n第二行" });
+  });
+});
+
+describe("analyze action contract", () => {
+  it("always sends structured:true and carries angle/supplement when given", async () => {
+    const spy = stubFetch({ "/api/v1/threads/d-1/analyze": { payload: STRUCTURED_THREAD_STATE } });
+    await localApi.analyze("d-1", { angle: "财务角度" });
+    const [path, init] = lastCallTo(spy, "/api/v1/threads/d-1/analyze");
+    expect(path).toBe("/api/v1/threads/d-1/analyze");
+    expect(init.method).toBe("POST");
+    const body = JSON.parse(String(init.body));
+    expect(body.structured).toBe(true);
+    expect(body.angle).toBe("财务角度");
+    expect(body.supplement_sequence).toBeUndefined();
+  });
+
+  it("sends supplement_sequence for confirmed re-analysis", async () => {
+    const spy = stubFetch({ "/api/v1/threads/d-1/analyze": { payload: STRUCTURED_THREAD_STATE } });
+    await localApi.analyze("d-1", { supplementSequence: 4 });
+    const [, init] = lastCallTo(spy, "/api/v1/threads/d-1/analyze");
+    const body = JSON.parse(String(init.body));
+    expect(body.structured).toBe(true);
+    expect(body.supplement_sequence).toBe(4);
+    expect(body.angle).toBeUndefined();
+  });
+});
+
+describe("pause/supplement/decide", () => {
+  it("posts pause with the CSRF header", async () => {
+    const spy = stubFetch({ "/api/v1/threads/d-1/pause": { payload: { paused: true } } });
+    await localApi.pause("d-1");
+    const [, init] = lastCallTo(spy, "/api/v1/threads/d-1/pause");
+    expect((init.headers as Record<string, string>)["X-Neral-CSRF"]).toBe("tok-test");
+  });
+
+  it("surfaces typed API errors", async () => {
+    stubFetch({
+      "/api/v1/threads/d-1/analyze": {
+        payload: { error: { code: "analysis.reanalysis_reason_required", message: "needs a reason" } },
+        ok: false,
+        status: 422,
+      },
+    });
+    await expect(localApi.analyze("d-1")).rejects.toMatchObject({
+      code: "analysis.reanalysis_reason_required",
+      status: 422,
+    });
+  });
+});
+
+describe("listThreads", () => {
+  it("carries the paused flag for Home grouping", async () => {
+    stubFetch({
+      "/api/v1/threads": {
+        payload: { threads: [{ thread_id: "d-2", title: "T", phase: "draft", updated_at: "", paused: true }] },
+      },
+    });
+    const { threads } = await localApi.listThreads();
+    expect(threads[0].paused).toBe(true);
+  });
+});

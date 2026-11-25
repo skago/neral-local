@@ -1,3 +1,46 @@
+export type ReadBasisKind = "user_fact" | "model_inference" | "unverified";
+
+export type ReadBasisItem = { text: string; kind: ReadBasisKind };
+
+export type StructuredRead = {
+  schema: "local.read.v1";
+  readiness: "ready" | "not_ready";
+  mode: "direct" | "conditional" | "consultative";
+  judgment: string;
+  premise: string;
+  known_basis: ReadBasisItem[];
+  unknowns: string[];
+  change_conditions: string[];
+  next_steps: string[];
+  recommendation_summary: string;
+  cautions?: string[];
+  language?: string;
+  provenance: {
+    long_term_context_used: boolean;
+    prompt_sha256: string;
+    usage: Record<string, number | string>;
+  };
+};
+
+// One retained analysis result in history order. Every old free-text
+// summary stays readable and is flagged legacy (never rewritten).
+export type ReadView = {
+  legacy: boolean;
+  sequence: number;
+  occurred_at: string;
+} & (
+  | { legacy: true; summary: string }
+  | {
+      legacy: false;
+      revision: number;
+      read: StructuredRead;
+      angle?: string;
+      based_on_supplement_sequence?: number;
+    }
+) & { usage?: Record<string, number | string>; prompt_sha256?: string };
+
+export type SupplementView = { sequence: number; occurred_at: string; text: string };
+
 export type ThreadSummary = {
   thread_id: string;
   title: string;
@@ -5,16 +48,19 @@ export type ThreadSummary = {
   phase: string;
   updated_at: string;
   outcome_summary?: string;
+  paused?: boolean;
   archived?: boolean;
 };
 
 export type ThreadView = ThreadSummary & {
   problem?: string;
   events?: { type: string; sequence: number }[];
-  analysis?: { recommendation?: string; summary?: string; usage?: Record<string, number | string> } | null;
+  reads: ReadView[];
+  supplements: SupplementView[];
+  paused: boolean;
   decision?: { choice?: string; rationale?: string } | null;
   outcome?: { summary?: string; review_eligible?: boolean } | null;
-  review?: { summary?: string } | null;
+  review?: { summary?: string; legacy?: boolean } | null;
 };
 
 export type ApiError = Error & { code?: string; status?: number };
@@ -54,17 +100,119 @@ async function csrf(): Promise<string> {
   return csrfToken;
 }
 
+function asString(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function asStringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+}
+
+function asUsage(value: unknown): Record<string, number | string> {
+  if (typeof value !== "object" || value === null) return {};
+  const out: Record<string, number | string> = {};
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof item === "number" || typeof item === "string") out[key] = item;
+  }
+  return out;
+}
+
+// Defensive structured-read mapping: a read that does not match the
+// contract degrades to null (the UI then shows the legacy path), never to
+// fabricated fields.
+function toStructuredRead(value: unknown): StructuredRead | null {
+  if (typeof value !== "object" || value === null) return null;
+  const raw = value as Record<string, unknown>;
+  if (raw.schema !== "local.read.v1") return null;
+  const provenanceRaw = (typeof raw.provenance === "object" && raw.provenance !== null
+    ? raw.provenance
+    : {}) as Record<string, unknown>;
+  const basis = Array.isArray(raw.known_basis)
+    ? raw.known_basis
+        .filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null)
+        .map((item) => ({
+          text: asString(item.text),
+          kind: (item.kind === "user_fact" || item.kind === "unverified"
+            ? item.kind
+            : "model_inference") as ReadBasisKind,
+        }))
+        .filter((item) => item.text)
+    : [];
+  const mode = raw.mode;
+  const readiness = raw.readiness;
+  return {
+    schema: "local.read.v1",
+    readiness: readiness === "not_ready" ? "not_ready" : "ready",
+    mode: mode === "direct" || mode === "consultative" ? mode : "conditional",
+    judgment: asString(raw.judgment),
+    premise: asString(raw.premise),
+    known_basis: basis,
+    unknowns: asStringArray(raw.unknowns),
+    change_conditions: asStringArray(raw.change_conditions),
+    next_steps: asStringArray(raw.next_steps),
+    recommendation_summary: asString(raw.recommendation_summary),
+    cautions: asStringArray(raw.cautions),
+    language: asString(raw.language) || undefined,
+    provenance: {
+      long_term_context_used: provenanceRaw.long_term_context_used === true,
+      prompt_sha256: asString(provenanceRaw.prompt_sha256),
+      usage: asUsage(provenanceRaw.usage),
+    },
+  };
+}
+
+// Map one persisted read event payload (thread_state `reads` entries) into
+// the UI ReadView. Unknown shapes degrade to a legacy text view so history
+// is never dropped.
+function toReadView(raw: Record<string, unknown>): ReadView {
+  const base = {
+    sequence: typeof raw.sequence === "number" ? raw.sequence : 0,
+    occurred_at: asString(raw.occurred_at),
+    usage: asUsage(raw.usage),
+    prompt_sha256: asString(raw.prompt_sha256),
+  };
+  const read = toStructuredRead(raw.read);
+  if (raw.legacy === false && read !== null) {
+    return {
+      ...base,
+      legacy: false,
+      revision: typeof raw.revision === "number" ? raw.revision : 0,
+      read,
+      ...(asString(raw.angle) ? { angle: asString(raw.angle) } : {}),
+      ...(typeof raw.based_on_supplement_sequence === "number"
+        ? { based_on_supplement_sequence: raw.based_on_supplement_sequence }
+        : {}),
+    };
+  }
+  // legacy free-text summary (kept verbatim, newlines preserved by CSS)
+  const summary = asString(raw.summary) || asString((raw.read as Record<string, unknown> | undefined)?.judgment);
+  return { ...base, legacy: true, summary };
+}
+
 function toThreadView(raw: Record<string, unknown>): ThreadView {
-  // S2/S3 pipeline thread_state is flat; wrap into the UI ThreadView shape.
+  // pipeline thread_state is flat; wrap into the UI ThreadView shape.
   const phase = typeof raw.phase === "string" ? raw.phase : "draft";
+  const reads = Array.isArray(raw.reads)
+    ? (raw.reads as Record<string, unknown>[]).map(toReadView)
+    : [];
   return {
     thread_id: String(raw.thread_id),
     title: typeof raw.title === "string" ? raw.title : "",
     phase,
     updated_at: typeof raw.updated_at === "string" ? raw.updated_at : "",
+    paused: raw.paused === true,
     problem: typeof raw.problem === "string" ? raw.problem : undefined,
     events: Array.isArray(raw.events) ? (raw.events as ThreadView["events"]) : undefined,
-    analysis: (raw.analysis as ThreadView["analysis"]) ?? null,
+    reads,
+    supplements: Array.isArray(raw.supplements)
+      ? (raw.supplements as Record<string, unknown>[])
+          .map((item, index) => ({
+            sequence: typeof item.sequence === "number" ? item.sequence : index + 1,
+            occurred_at: asString(item.occurred_at),
+            text: asString(item.text),
+          }))
+          .filter((item) => item.text)
+      : [],
     decision: (raw.decision as ThreadView["decision"]) ?? null,
     outcome: (raw.outcome as ThreadView["outcome"]) ?? null,
     review: (raw.review as ThreadView["review"]) ?? null,
@@ -98,12 +246,12 @@ export const localApi = {
         outcome_summary: typeof row.outcome_summary === "string" && row.outcome_summary
           ? row.outcome_summary
           : undefined,
+        paused: row.paused === true,
       })),
     };
   },
   createThread: async (title: string, problem: string): Promise<{ thread: ThreadView }> => {
-    // S2 production create returns {thread_id, lifecycle_stage:"draft"};
-    // wrap into the UI shape.
+    // create returns {thread_id, lifecycle_stage:"draft"}; wrap for the UI.
     const data = await mutate("/api/v1/threads", { title, problem });
     return {
       thread: {
@@ -111,6 +259,9 @@ export const localApi = {
         title,
         phase: "draft",
         updated_at: "",
+        reads: [],
+        supplements: [],
+        paused: false,
       },
     };
   },
@@ -118,15 +269,26 @@ export const localApi = {
     const data = await request<Record<string, unknown>>(`/api/v1/threads/${encodeURIComponent(id)}`);
     return { thread: toThreadView(data) };
   },
-  // Real provider-backed flow (S2/S3): create → analyze → decide →
-  // outcome → review. There is no client `submit` step: create records
-  // the problem directly and analyze runs the real provider call.
-  analyze: (id: string) => mutateThread(`/api/v1/threads/${encodeURIComponent(id)}/analyze`),
-  decide: (id: string, choice: string) =>
-    mutateThread(`/api/v1/threads/${encodeURIComponent(id)}/decide`, { decision: choice }),
+  // The analyze action carries the contract choice: structured:true runs
+  // the local.read.v1 path (typed schema errors; zero partial persistence).
+  // Re-analysis requires an explicit angle or a confirmed supplement.
+  analyze: (id: string, options?: { angle?: string; supplementSequence?: number }) =>
+    mutateThread(`/api/v1/threads/${encodeURIComponent(id)}/analyze`, {
+      structured: true,
+      ...(options?.angle ? { angle: options.angle } : {}),
+      ...(options?.supplementSequence !== undefined
+        ? { supplement_sequence: options.supplementSequence }
+        : {}),
+    }),
+  decide: (id: string, choice: string, rationale?: string) =>
+    mutateThread(`/api/v1/threads/${encodeURIComponent(id)}/decide`,
+      rationale ? { decision: choice, rationale } : { decision: choice }),
   outcome: (id: string, summary: string) =>
     mutateThread(`/api/v1/threads/${encodeURIComponent(id)}/outcome`, { summary }),
   review: (id: string) => mutateThread(`/api/v1/threads/${encodeURIComponent(id)}/review`),
+  supplement: (id: string, text: string) =>
+    mutateThread(`/api/v1/threads/${encodeURIComponent(id)}/supplement`, { text }),
+  pause: (id: string) => mutateThread(`/api/v1/threads/${encodeURIComponent(id)}/pause`),
   settings: () =>
     request<{
       vault: string;

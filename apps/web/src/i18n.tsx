@@ -1,7 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { en } from "../../../packages/product-ui/src/i18n/messages/en";
-import { zhCN } from "../../../packages/product-ui/src/i18n/messages/zh-CN";
-import { zhTW } from "../../../packages/product-ui/src/i18n/messages/zh-TW";
+// LOCAL-P1-UX-PARITY-01: the Local surface owns its copy layer. These are
+// Local catalogs (apps/web/src/i18n/messages), not the product-ui POC ones.
+import { en } from "./i18n/messages/en";
+import { zhCN } from "./i18n/messages/zh-CN";
+import { zhTW } from "./i18n/messages/zh-TW";
 
 export type Locale = "en" | "zh-CN" | "zh-TW";
 type Catalog = Record<string, unknown>;
