@@ -82,6 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var statusItem: NSStatusItem?
     private var child: Process?
     private var showingRunningAlert = false  // modal re-entrancy guard
+    private var shuttingDown = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(
@@ -185,12 +186,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var environment = ProcessInfo.processInfo.environment
         environment["PYTHONPATH"] = root.path
         process.environment = environment
-        // the CLI/Core manages its own browser opening and logging
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
+        // CLI/Core output (lifecycle JSON; never key material) goes to the
+        // diagnostics dir — a silent failure taught us nothing once before
+        let diagDir = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/"
+                + "Neral Local/diagnostics")
+        try? FileManager.default.createDirectory(at: diagDir,
+            withIntermediateDirectories: true)
+        let cliLog = diagDir.appendingPathComponent("launcher-cli.log")
+        if !FileManager.default.fileExists(atPath: cliLog.path) {
+            try? "".write(to: cliLog, atomically: true, encoding: .utf8)
+        }
+        if let handle = try? FileHandle(forWritingTo: cliLog) {
+            handle.seekToEndOfFile()
+            process.standardOutput = handle
+            process.standardError = handle
+        }
+        // visible failure feedback: a non-zero CLI exit (crash, exit 3 on
+        // an uninitialized Vault, …) must never be invisible
+        let current = self
+        process.terminationHandler = { proc in
+            DispatchQueue.main.async {
+                guard !current.shuttingDown else { return }
+                trace("launcher CLI exited with status "
+                      + "\(proc.terminationStatus)")
+                if proc.terminationStatus != 0 {
+                    alert("The Neral Local CLI exited with status "
+                          + "\(proc.terminationStatus). Its output is in "
+                          + "~/Library/Application Support/Neral Local/"
+                          + "diagnostics/launcher-cli.log")
+                }
+            }
+        }
         do {
             try process.run()
             child = process
+            trace("launcher CLI spawned (pid=\(process.processIdentifier))")
         } catch {
             alert("Failed to launch the Neral Local CLI: \(error)")
         }
@@ -214,6 +245,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func quit(_ sender: Any?) {
+        shuttingDown = true
         if let child = child, child.isRunning {
             child.terminate()  // SIGTERM reaches the foreground Core
         }
