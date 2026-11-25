@@ -916,6 +916,57 @@ class DecisionPipeline:
         self._write_marker(decision_id, payload,
                            name=f"charged-{disclosure.get('mutation_id', uuid.uuid4().hex)}.json")
 
+    _INTENT_SIDECAR_KEYS = {"code", "schema", "angle",
+                            "supplement_sequence", "revision",
+                            "initial", "idempotency_key", "created_at"}
+
+    def _validate_raw_intent_sidecar(self, intent: Any, decision_id: str,
+                                     key: str) -> dict | None:
+        """R7: the ONLY validator for the raw analysis_request_intent
+        sidecar. Exact raw key set (missing AND extra keys rejected —
+        including created_at); code validated exactly; created_at a
+        non-empty string; required fields accessed DIRECTLY after the
+        key check (no .get() defaults that would turn a missing field
+        into null/False); raw ``initial`` passed into validation with
+        strict-bool semantics (never normalized via ``is True``).
+        Returns the normalized replay context, or None — malformed
+        sidecars are context-less, never fabricated."""
+        if not isinstance(intent, dict):
+            return None
+        if set(intent.keys()) != self._INTENT_SIDECAR_KEYS:
+            return None  # missing or extra keys — reject the sidecar
+        if intent["code"] != "analysis_request_intent":
+            return None
+        if intent["schema"] != READ_SCHEMA_VERSION:
+            return None
+        created_at = intent["created_at"]
+        if not isinstance(created_at, str) or not created_at.strip():
+            return None
+        angle = intent["angle"]
+        if angle is not None and not isinstance(angle, str):
+            return None
+        seq = intent["supplement_sequence"]
+        if seq is not None and (not isinstance(seq, int)
+                                or isinstance(seq, bool) or seq < 1):
+            return None
+        revision = intent["revision"]
+        if not isinstance(revision, int) or isinstance(revision, bool) \
+                or revision < 1:
+            return None
+        initial = intent["initial"]
+        if not isinstance(initial, bool):
+            return None
+        if intent["idempotency_key"] != f"{decision_id}-analysis-structured-{revision}":
+            return None
+        return {
+            "schema": intent["schema"],
+            "angle": angle,
+            "supplement_sequence": seq,
+            "revision": revision,
+            "initial": initial,
+            "idempotency_key": intent["idempotency_key"],
+        }
+
     def _intent_context_for(self, decision_id: str, disclosure: dict,
                             journal_keys: dict[str, str] | None = None) -> dict | None:
         """R5: resolve the durable request-intent sidecar for a cleaned
@@ -945,31 +996,14 @@ class DecisionPipeline:
             intent = json_loads(intent_path.read_bytes())
         except (ValueError, OSError):
             return None
-        if not isinstance(intent, dict) \
-                or intent.get("code") != "analysis_request_intent" \
-                or intent.get("idempotency_key") != key \
-                or intent.get("schema") != READ_SCHEMA_VERSION:
-            return None
-        # R6: the sidecar itself must have EXACTLY the expected keys —
-        # unknown fields mean the sidecar cannot be trusted (its
-        # provenance/shape is broken), so the context is not constructed
-        # from it at all (silently dropping unknown keys would hide
-        # corruption).
-        allowed_intent_keys = {"code", "schema", "angle",
-                               "supplement_sequence", "revision",
-                               "initial", "idempotency_key", "created_at"}
-        if set(intent.keys()) - allowed_intent_keys:
-            return None
-        # exact-schema validation — anything malformed is context-
-        # less (never fabricated, never stringified)
-        return self._validate_replay_context({
-            "schema": intent.get("schema"),
-            "angle": intent.get("angle"),
-            "supplement_sequence": intent.get("supplement_sequence"),
-            "revision": intent.get("revision"),
-            "initial": intent.get("initial") is True,
-            "idempotency_key": key,
-        }, decision_id)
+        # R7: the raw sidecar is validated by ONE dedicated validator —
+        # exact raw key set, direct field access, raw initial. Anything
+        # malformed (missing key, wrong type, deleted supplement_sequence
+        # on an angle+supplement request) is context-less: confirmation
+        # is then refused with typed recovery.no_safe_replay_context and
+        # the marker retained — a deleted field can never silently turn
+        # an angle+supplement replay into an angle-only one.
+        return self._validate_raw_intent_sidecar(intent, decision_id, key)
 
     def _supplement_text(self, events: list[dict], sequence: int) -> str:
         for event in events:
