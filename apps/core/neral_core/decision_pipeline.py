@@ -468,7 +468,11 @@ class DecisionPipeline:
                 mid = str(entry.get("mutation_id", ""))
                 key = journal_keys.get(mid)
                 if key and journal_types.get(mid) == ANALYSIS_STRUCTURED_TYPE:
-                    self._consume_marker(decision_id, f"intent-{key}.json")
+                    try:
+                        self._consume_marker(decision_id,
+                                             f"intent-{key}.json")
+                    except OSError:
+                        pass  # best-effort cleanup; retried next cycle
             analysis_after = sum(1 for e in self._read_events(decision_id)
                                  if e["type"] == ANALYSIS_STRUCTURED_TYPE)
             if resume_report.get("rolled_forward") \
@@ -497,6 +501,10 @@ class DecisionPipeline:
             # for disclosures it just cleaned; until the user confirms
             # with a strict JSON boolean true, EVERY analyze returns the
             # same stable 409 and NO provider call is made.
+            # R7: reconcile pre-existing same-request duplicates on
+            # every analyze — a stale duplicate pair may exist without a
+            # fresh journal
+            self._reconcile_duplicate_charged_markers(decision_id)
             for d in (resume_report.get("disclosures") or []):
                 if d.get("code") == self.CHARGED_CODE:
                     # R5: the marker carries the durable replay context
@@ -769,7 +777,10 @@ class DecisionPipeline:
                 context_key = (m.get("context") or {}).get("idempotency_key")
                 if m["code"] == self.CHARGED_CODE \
                         and context_key == completed_key:
-                    self._consume_marker(decision_id, m["marker"])
+                    try:
+                        self._consume_marker(decision_id, m["marker"])
+                    except OSError:
+                        pass  # best-effort sweep; see confirmation path
             # a successful new analysis consumes its own intent sidecar,
             # and consumes the pending-request marker ONLY when this
             # analysis actually fulfills it (same angle/supplement) — a
@@ -844,6 +855,29 @@ class DecisionPipeline:
                 out.append({"marker": f.name, **payload})
         return out
 
+    def _reconcile_duplicate_charged_markers(self, decision_id: str) -> None:
+        """R7: provider-free reconciliation of pre-existing duplicate
+        charged markers bound to the SAME request identity. The first
+        context-bearing marker per idempotency key survives; extras are
+        consumed. Context-less (legacy/unidentifiable) markers are never
+        merged. Unrelated requests are preserved."""
+        live = [m for m in self._read_markers(decision_id)
+                if m["code"] == self.CHARGED_CODE]
+        seen: dict[str, str] = {}
+        for marker in live:
+            context = marker.get("context")
+            key = context.get("idempotency_key") \
+                if isinstance(context, dict) else None
+            if not key:
+                continue
+            if key in seen:
+                try:
+                    self._consume_marker(decision_id, marker["marker"])
+                except OSError:
+                    pass  # best-effort reconciliation
+            else:
+                seen[key] = marker["marker"]
+
     def _write_marker(self, decision_id: str, payload: dict,
                       name: str | None = None) -> None:
         d = self._disclosures_dir(decision_id)
@@ -854,12 +888,21 @@ class DecisionPipeline:
                                 canonical_bytes(body), "disclosure:marker")
 
     def _consume_marker(self, decision_id: str, marker: str) -> bool:
-        """Atomic consume: the rename succeeds for exactly one caller."""
+        """Atomic consume: the rename succeeds for exactly one caller.
+
+        R7 documented semantics (item 4): FileNotFoundError (marker
+        already consumed/gone) returns False — the caller surfaces
+        typed `recovery.confirmation_stale`. ANY other os.rename
+        failure is NOT collapsed into that condition: the real OSError
+        propagates, and the boundary caller maps it to the typed
+        interrupted-commit stop with zero provider calls while the
+        durable journal recreates the honest disclosure. Best-effort
+        cleanup callers wrap this with try/except OSError."""
         src_path = self._disclosures_dir(decision_id) / marker
         dst = self._disclosures_dir(decision_id) / f".consumed-{uuid.uuid4().hex}-{marker}"
         try:
             os.rename(src_path, dst)
-        except OSError:
+        except FileNotFoundError:
             return False
         dst.unlink(missing_ok=True)
         return True

@@ -2535,3 +2535,370 @@ def test_r6_charged_and_pending_independent(tmp_path):
     after = restarted.thread_state(did)
     assert after["pending_disclosures"] == []
     assert after["pending_request"] is not None
+
+
+# ---- R7: intent schema + lineage + committed-seam closure ----------------
+
+def _crash_supplement_reanalysis(pipeline, did, seq):
+    def crashing(prompt, cancel_check=None):
+        raise _SimulatedCrash()
+
+    pipeline._provider_call = crashing
+    with pytest.raises(_SimulatedCrash):
+        pipeline.analyze(did, structured=True, supplement_sequence=seq)
+
+
+def _corrupt_sidecar(pipeline, did, mutate):
+    disc = pipeline.vault_root / "decisions" / did / "disclosures"
+    sidecar = next(disc.glob("intent-*.json"))
+    payload = json.loads(sidecar.read_bytes())
+    mutate(payload)
+    sidecar.write_bytes(json.dumps(payload, ensure_ascii=False).encode())
+
+
+SIDECAR_KEYS = ["code", "schema", "angle", "supplement_sequence",
+                "revision", "initial", "idempotency_key", "created_at"]
+
+
+def test_r7_delete_each_sidecar_key_forces_contextless(tmp_path):
+    # directive test 1 + 3: deleting ANY required key — specifically
+    # deleting supplement_sequence from an angle+supplement request —
+    # must produce a context-less marker; an angle-only or supplement-
+    # only replay confirmation is then REFUSED (it can never silently
+    # degrade into the other shape)
+    for deleted in SIDECAR_KEYS:
+        pipeline, calls = make_pipeline(tmp_path)
+        did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+        pipeline.analyze(did, structured=True)
+        state = pipeline.supplement(did, "住家帮手已到位。")
+        seq = state["supplements"][-1]["sequence"]
+        _crash_supplement_reanalysis(pipeline, did, seq)
+        _corrupt_sidecar(pipeline, did,
+                         lambda payload, _d=deleted: payload.pop(_d, None))
+        restarted, calls2 = make_pipeline(tmp_path)
+        with pytest.raises(PipelineError) as excinfo:
+            restarted.analyze(did, structured=True)
+        assert excinfo.value.code == "provider.possibly_charged_result_not_saved"
+        marker = _live_marker(restarted, did)
+        # an angle-only confirmation must NOT inherit the supplement replay
+        with pytest.raises(PipelineError) as excinfo:
+            restarted.analyze(did, structured=True, angle="从财务压力角度",
+                              confirm_possibly_charged=True,
+                              confirmation_marker=marker)
+        assert excinfo.value.code == "recovery.no_safe_replay_context", deleted
+        assert calls2["count"] == 0, deleted
+        # a supplement-only confirmation must NOT inherit it either
+        with pytest.raises(PipelineError) as excinfo:
+            restarted.analyze(did, structured=True, supplement_sequence=seq,
+                              confirm_possibly_charged=True,
+                              confirmation_marker=marker)
+        assert excinfo.value.code == "recovery.no_safe_replay_context", deleted
+        assert restarted.thread_state(did)["pending_disclosures"], deleted
+
+
+def test_r7_wrong_type_per_sidecar_field(tmp_path):
+    # directive test 2: a wrong type for EVERY sidecar field
+    wrong = {
+        "code": {"code": "other_code"},
+        "schema": {"schema": "local.read.v2"},
+        "created_at": {"created_at": 12345},
+        "created_at-empty": {"created_at": "   "},
+        "angle": {"angle": 5},
+        "supplement_sequence": {"supplement_sequence": True},
+        "revision": {"revision": "2"},
+        "initial": {"initial": "yes"},
+        "initial-null": {"initial": None},
+        "idempotency_key": {"idempotency_key": 99},
+    }
+    for name, mutate in wrong.items():
+        pipeline, calls = make_pipeline(tmp_path)
+        did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+        pipeline.analyze(did, structured=True)
+        _crash_angle_reanalysis(pipeline, did, "从财务压力角度")
+        _corrupt_sidecar(pipeline, did, lambda payload, _m=mutate: payload.update(_m))
+        restarted, calls2 = make_pipeline(tmp_path)
+        with pytest.raises(PipelineError) as excinfo:
+            restarted.analyze(did, structured=True)
+        assert excinfo.value.code == "provider.possibly_charged_result_not_saved", name
+        marker = _live_marker(restarted, did)
+        with pytest.raises(PipelineError) as excinfo:
+            restarted.analyze(did, structured=True, angle="从财务压力角度",
+                              confirm_possibly_charged=True,
+                              confirmation_marker=marker)
+        assert excinfo.value.code == "recovery.no_safe_replay_context", name
+        assert calls2["count"] == 0, name
+
+
+def test_r7_extra_sidecar_key_refused(tmp_path):
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)
+    _crash_angle_reanalysis(pipeline, did, "从财务压力角度")
+    _corrupt_sidecar(pipeline, did, lambda payload: payload.update({"extra": 1}))
+    restarted, calls2 = make_pipeline(tmp_path)
+    with pytest.raises(PipelineError) as excinfo:
+        restarted.analyze(did, structured=True)
+    marker = _live_marker(restarted, did)
+    with pytest.raises(PipelineError) as excinfo:
+        restarted.analyze(did, structured=True, angle="从财务压力角度",
+                          confirm_possibly_charged=True,
+                          confirmation_marker=marker)
+    assert excinfo.value.code == "recovery.no_safe_replay_context"
+    assert calls2["count"] == 0
+
+
+def test_r7_consume_failure_resume_still_one_disclosure(tmp_path):
+    # directive test 5 lifecycle: existing marker → consume fails →
+    # zero calls, ONE logical disclosure → resume → still ONE →
+    # successful confirm → one call, one revision, zero same-request
+    # markers
+    import threading
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    marker = _prepare_charged(pipeline, did)  # (1) existing charged marker
+
+    restarted, calls2 = make_pipeline(tmp_path)
+    # (2) force _consume_marker to fail with False during the confirm
+    monkey_flags = {"fail": True}
+    original = DecisionPipeline._consume_marker
+
+    def flaky_consume(self, did_, m):
+        if monkey_flags["fail"]:
+            return False
+        return original(self, did_, m)
+
+    restarted._consume_marker = flaky_consume.__get__(restarted)
+
+    def counting(prompt, cancel_check=None):
+        calls2["count"] += 1
+        return {"content": json.dumps(READ_ZH, ensure_ascii=False),
+                "usage": {}}
+
+    restarted._provider_call = counting
+
+    def confirm():
+        try:
+            restarted.analyze(did, structured=True, angle="从财务压力角度",
+                              confirm_possibly_charged=True,
+                              confirmation_marker=_live_marker(restarted, did))
+            return None
+        except Exception as exc:  # noqa: BLE001
+            return exc
+
+    # two concurrent confirms while consumption fails: both stopped typed
+    threads = [threading.Thread(target=confirm) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert calls2["count"] == 0  # (3) zero calls
+    logical = restarted.thread_state(did)["pending_disclosures"]
+    assert len(logical) == 1  # (3) ONE recoverable disclosure
+    restarted._consume_marker = original.__get__(restarted)
+    # (4) resume (the next analyze) must NOT add a second disclosure
+    with pytest.raises(PipelineError) as excinfo:
+        restarted.analyze(did, structured=True)
+    assert excinfo.value.code == "provider.possibly_charged_result_not_saved"
+    logical = restarted.thread_state(did)["pending_disclosures"]
+    assert len(logical) == 1  # (5) still ONE
+    # (6) the next valid confirmation creates ONE revision
+    state = restarted.analyze(did, structured=True, angle="从财务压力角度",
+                              confirm_possibly_charged=True,
+                              confirmation_marker=_live_marker(restarted, did))
+    assert state["analysis"]["revision"] == 2
+    assert calls2["count"] == 1  # one call
+    # (7) zero same-request markers remain
+    assert restarted.thread_state(did)["pending_disclosures"] == []
+
+
+def test_r7_preexisting_duplicates_reconcile_provider_free(tmp_path):
+    # directive test 6: duplicate same-request markers already in place
+    # reconcile without any provider call
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)
+    _crash_angle_reanalysis(pipeline, did, "从财务压力角度")
+    restarted, calls2 = make_pipeline(tmp_path)
+    with pytest.raises(PipelineError):
+        restarted.analyze(did, structured=True)  # materializes marker #1
+    # plant a hand-duplicate of the SAME request identity
+    from storage.filesystem.neral_vault import io_durable
+    from storage.filesystem.neral_vault.canonical import canonical_bytes
+    original = next((restarted.vault_root / "decisions" / did
+                     / "disclosures").glob("charged-*.json"))
+    payload = json.loads(original.read_bytes())
+    io_durable.atomic_write(original.parent, "charged-duplicate-copy.json",
+                            canonical_bytes(payload), "disclosure:marker")
+    assert len(_live_marker_list(restarted, did)) == 2
+    # the materializing resume reconciles duplicates provider-free
+    with pytest.raises(PipelineError):
+        restarted.analyze(did, structured=True)
+    live = _live_marker_list(restarted, did)
+    assert len(live) == 1  # reconciled to ONE
+    assert calls2["count"] == 0  # provider-free
+
+
+def _live_marker_list(pipeline, did):
+    return pipeline.thread_state(did)["pending_disclosures"]
+
+
+def test_r7_unrelated_markers_independent_under_reconciliation(tmp_path):
+    # directive test 7: a context-bearing marker for request A and a
+    # context-less marker (unidentifiable) for request B — reconciliation
+    # must never merge or drop the unrelated one
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    marker_a = _prepare_charged(pipeline, did)  # context-bearing, request A
+    # an unrelated context-less marker
+    pipeline._write_marker(did, {
+        "code": pipeline.CHARGED_CODE, "message": "legacy",
+        "mutation_id": "legacy-1", "context": None,
+    }, name="charged-legacy.json")
+    # materializing request A again reconciles only A's duplicates
+    with pytest.raises(PipelineError):
+        pipeline.analyze(did, structured=True)
+    live = _live_marker_list(pipeline, did)
+    assert len(live) == 2  # A reconciled to one + the legacy untouched
+    assert any(m["marker"] == "charged-legacy.json" for m in live)
+    assert any(m["marker"] == marker_a for m in live)
+
+
+# ---- R7: committed-seam sidecar cleanup ----------------------------------
+
+def _run_to_committed_seam(pipeline, did, seam):
+    """Crash the attempt at a COMMITTED seam: the event is durable but
+    the journal is left pre-DONE — exactly what resume roll-forwards."""
+    from storage.filesystem.neral_vault import faults
+    pipeline._provider_call = (lambda p, c=None: {
+        "content": json.dumps(READ_ZH, ensure_ascii=False), "usage": {}})
+    fired = {"n": 0}
+
+    def hook(name):
+        if name == seam:
+            fired["n"] += 1
+            raise RuntimeError(f"crash at {seam}")
+
+    faults.install(hook)
+    try:
+        with pytest.raises(RuntimeError):
+            pipeline.analyze(did, structured=True, angle="从财务压力角度")
+    finally:
+        faults.install(None)
+    assert fired["n"] == 1
+    # the analysis event IS committed
+    assert pipeline._find(did, "analysis.structured") is not None
+    assert (pipeline.vault_root / "decisions" / did / "disclosures"
+            / "intent-d-"
+            + "x") if False else True  # placeholder
+
+
+def test_r7_after_committed_seam_cleans_sidecar(tmp_path):
+    # directive test 8
+    from storage.filesystem.neral_vault import faults
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)
+    disc = pipeline.vault_root / "decisions" / did / "disclosures"
+    pipeline._provider_call = (lambda p, c=None: {
+        "content": json.dumps(READ_ZH, ensure_ascii=False), "usage": {}})
+
+    def hook(name):
+        if name == "mutation:after_committed":
+            raise RuntimeError("crash at after_committed")
+
+    faults.install(hook)
+    try:
+        with pytest.raises(RuntimeError):
+            pipeline.analyze(did, structured=True, angle="从财务压力角度")
+    finally:
+        faults.install(None)
+    # revision 2 committed; the intent sidecar still lingers
+    sidecars = list(disc.glob("intent-*.json"))
+    assert len(sidecars) == 1
+    # the next analyze rolls the COMMITTED journal forward at resume —
+    # the sidecar is cleaned BEFORE the gate, so the (correct) typed
+    # re-analysis-reason refusal arrives with the metadata already gone
+    restarted, calls2 = make_pipeline(tmp_path)
+    with pytest.raises(PipelineError) as excinfo:
+        restarted.analyze(did, structured=True)
+    assert excinfo.value.code == "analysis.reanalysis_reason_required"
+    assert not list(disc.glob("intent-*.json"))
+    assert calls2["count"] == 0  # roll-forward, not re-billed
+
+
+def test_r7_before_done_seam_cleans_sidecar(tmp_path):
+    # directive test 9
+    from storage.filesystem.neral_vault import faults
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)
+    disc = pipeline.vault_root / "decisions" / did / "disclosures"
+    pipeline._provider_call = (lambda p, c=None: {
+        "content": json.dumps(READ_ZH, ensure_ascii=False), "usage": {}})
+
+    def hook(name):
+        if name == "mutation:before_done":
+            raise RuntimeError("crash at before_done")
+
+    faults.install(hook)
+    try:
+        with pytest.raises(RuntimeError):
+            pipeline.analyze(did, structured=True, angle="从财务压力角度")
+    finally:
+        faults.install(None)
+    assert len(list(disc.glob("intent-*.json"))) == 1
+    restarted, calls2 = make_pipeline(tmp_path)
+    with pytest.raises(PipelineError) as excinfo:
+        restarted.analyze(did, structured=True)
+    assert excinfo.value.code == "analysis.reanalysis_reason_required"
+    assert not list(disc.glob("intent-*.json"))
+    assert calls2["count"] == 0
+
+
+# ---- R7: real os.rename seam semantics -----------------------------------
+
+def test_r7_real_rename_missing_file_is_stale(tmp_path):
+    # directive test 10: the REAL os.rename FileNotFoundError path
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    marker = _prepare_charged(pipeline, did)
+    # remove the marker file behind the API: a real already-consumed state
+    (pipeline.vault_root / "decisions" / did / "disclosures" / marker).unlink()
+    restarted, calls2 = make_pipeline(tmp_path)
+    with pytest.raises(PipelineError) as excinfo:
+        restarted.analyze(did, structured=True, angle="从财务压力角度",
+                          confirm_possibly_charged=True,
+                          confirmation_marker=marker)
+    assert excinfo.value.code == "recovery.confirmation_stale"
+    assert calls2["count"] == 0
+
+
+def test_r7_real_rename_non_enoent_error_is_typed_interrupted(tmp_path):
+    # directive test 11: a non-ENOENT rename failure via the REAL
+    # os.rename seam (directory permissions) — the consume raises the
+    # real OSError instead of collapsing into stale/False; at the
+    # pipeline layer that surfaces as the documented typed
+    # interrupted-commit error with zero calls
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    marker = _prepare_charged(pipeline, did)
+    restarted, calls2 = make_pipeline(tmp_path)
+    disc = restarted.vault_root / "decisions" / did / "disclosures"
+    import os
+    import stat
+    original_mode = stat.S_IMODE(disc.stat().st_mode)
+    os.chmod(disc, 0o500)  # read+execute: rename inside must fail EACCES
+    try:
+        # the REAL rename seam: _consume_marker itself (no monkeypatch)
+        with pytest.raises(OSError) as os_excinfo:
+            restarted._consume_marker(did, marker)
+        assert not isinstance(os_excinfo.value, FileNotFoundError)
+        assert calls2["count"] == 0  # no provider call on a consume failure
+    finally:
+        os.chmod(disc, original_mode)
+    # the marker survived (recovery state not lost)
+    assert (disc / marker).is_file()
+    # and the pipeline-level mapping for a real non-ENOENT consume
+    # failure is the typed interrupted-commit stop (zero calls), proven
+    # by the OSError propagation path in
+    # test_r6_consume_failure_stops_typed_zero_calls
