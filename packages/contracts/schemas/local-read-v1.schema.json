@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://neral.local/contracts/local-read-v1.schema.json",
+  "title": "Neral Local structured analysis read (LOCAL-P1-UX-PARITY-01)",
+  "description": "Versioned Local-owned contract for one structured analysis result. The provider returns the read WITHOUT provenance; the pipeline assembles the stored read by adding provenance (long_term_context_used, prompt_sha256, usage). Strings are written in the user's primary language. Invented precise figures are forbidden: numbers must come from the user (user_fact basis items) or be explicitly marked as suggested ranges/hedges in the same string.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "readiness",
+    "mode",
+    "judgment",
+    "premise",
+    "known_basis",
+    "unknowns",
+    "change_conditions",
+    "next_steps",
+    "recommendation_summary",
+    "provenance"
+  ],
+  "properties": {
+    "schema": {
+      "const": "local.read.v1"
+    },
+    "readiness": {
+      "description": "Whether the description carries enough basis to read at all.",
+      "enum": ["ready", "not_ready"]
+    },
+    "mode": {
+      "description": "Honesty mode of the judgment: direct (premise stated and holds), conditional (holds under the stated premise), consultative (more input needed before a read).",
+      "enum": ["direct", "conditional", "consultative"]
+    },
+    "judgment": {
+      "description": "The current read/judgment. Conditional, never an absolute verdict.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4000
+    },
+    "premise": {
+      "description": "The premise the judgment rests on (what must be true for the read to hold).",
+      "type": "string",
+      "maxLength": 2000
+    },
+    "known_basis": {
+      "description": "What the judgment is based on, with each item's origin made explicit: user facts, model inference, or unverified information.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/basis_item" },
+      "maxItems": 20
+    },
+    "unknowns": {
+      "description": "Named unknowns — what is not knowable from the description alone.",
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "maxItems": 20
+    },
+    "change_conditions": {
+      "description": "What would change this judgment if it turned out true.",
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "maxItems": 20
+    },
+    "next_steps": {
+      "description": "A small number of immediately executable next steps.",
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "minItems": 0,
+      "maxItems": 5
+    },
+    "recommendation_summary": {
+      "description": "One-sentence suggestion the user may record as their decision after explicit confirmation. Never auto-recorded.",
+      "type": "string",
+      "maxLength": 2000
+    },
+    "cautions": {
+      "description": "Optional risks or caveats attached to the read.",
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "maxItems": 10
+    },
+    "language": {
+      "description": "BCP47 tag of the language the provider wrote the values in.",
+      "type": "string",
+      "pattern": "^[a-zA-Z]{2,8}(-[a-zA-Z0-9]{2,8})*$"
+    },
+    "provenance": {
+      "description": "Pipeline-owned provenance. Never accepted from the provider.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["long_term_context_used", "prompt_sha256", "usage"],
+      "properties": {
+        "long_term_context_used": {
+          "description": "False until LOCAL-P1-UX-PARITY-02: this read used no long-term understanding source.",
+          "type": "boolean"
+        },
+        "prompt_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "usage": {
+          "description": "Provider usage counters as returned by the adapter (never key material, never the prompt).",
+          "type": "object",
+          "additionalProperties": true
+        }
+      }
+    }
+  },
+  "$defs": {
+    "basis_item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text", "kind"],
+      "properties": {
+        "text": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "kind": {
+          "description": "user_fact: stated by the user. model_inference: the model's inference. unverified: neither user-stated nor checkable here.",
+          "enum": ["user_fact", "model_inference", "unverified"]
+        }
+      }
+    }
+  }
+}

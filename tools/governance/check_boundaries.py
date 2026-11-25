@@ -235,6 +235,11 @@ def main() -> int:
             "fix: correct LOCAL-P1-MVP launcher duplicate launch",
             "fix: correct LOCAL-P1-MVP launcher reopen feedback",
             "fix: correct LOCAL-P1-MVP launcher CLI feedback",
+            # LOCAL-P1-UX-PARITY-01 planned subjects (exact-string only)
+            "chore: add LOCAL-P1-UX-PARITY-01 governance scope",
+            "feat: add LOCAL-P1-UX-PARITY-01 structured analysis pipeline",
+            "feat: add LOCAL-P1-UX-PARITY-01 local workspace UI",
+            "test: finalize LOCAL-P1-UX-PARITY-01 evidence candidate",
         }
         for subject in history:
             if subject and subject not in allowed:

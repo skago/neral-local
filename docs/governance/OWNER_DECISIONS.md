@@ -23,6 +23,7 @@
 | OD-P1-LOCAL-01 | Proceed to LOCAL-P1-MVP under the local self-use line; G-B deferrals → LOCAL-RC-01 (Phase 0 stays NOT_PASSED as a disclosed deviation) | APPROVED |
 | OD-P1-LOCAL-02 | Add a visual loopback onboarding surface for init/config/start (single entry point; key → Keychain, loopback-only) | APPROVED |
 | OD-P1-LOCAL-03 | Add a macOS menu-bar launcher as the visual entry point for onboarding/start (Swift .app, launches the CLI) | APPROVED |
+| OD-P1-UX-01 | Authorize LOCAL-P1-UX-PARITY-01: Local-owned structured analysis (`local.read.v1`), scannable workspace, and explicit decision continuation loop, approached from the 2026-11-25 read-only UI audit; no Cloud source/CSS/screenshot copying; no Gate-state change and no claim of complete SaaS parity | APPROVED |
 
 `LOCAL-GOV-00` is approved by Owner on 2026-11-20 according to the governance
 document status. This file records decisions only; it contains no credentials or
@@ -265,3 +266,29 @@ Owner approved these exact clauses:
    no-subcommand `neral`; "Open" opens the Core page; "Quit" stops the Core.
 3. This adds MVP slice S7 (menu-bar launcher); it is not a release requirement
    and not a Gate change.
+
+## OD-P1-UX-01 — LOCAL-P1-UX-PARITY-01 UI parity work scope (2026-11-25)
+
+Owner authorized this task with these exact boundaries:
+
+1. Input audit: `docs/evidence/runs/2026-11-25-ui-parity/QA_REPORT.md`
+   (read-only browser audit, bound to candidate
+   `a45e1bb4b084c85c23ed9311a928ca493c727e1b`). The Cloud/SaaS product was
+   used only as a read-only behavioral reference; no Cloud source, CSS,
+   screenshots, build artifacts, or private configuration may be copied.
+2. Implement Local-owned structured analysis (versioned `local.read.v1`
+   contract), a scannable decision workspace, and an explicit decision
+   continuation loop in `apps/core`, `apps/web`, and `packages/contracts`.
+   `packages/product-ui` is not modified (ownership transfer has not
+   happened).
+3. One billed provider call per analysis action (existing BudgetLedger
+   cap), fake providers only in tests; malformed JSON or schema failure
+   returns a typed error with zero partial persistence and no retry.
+4. Every history analysis is retained append-only; old free-text summaries
+   stay readable marked `legacy=true` and are never batch-rewritten. No
+   automatic memory writes, decision changes, or AI-state advances.
+5. This task does NOT change any Gate state and does not claim complete
+   SaaS parity; About Me / long-term-understanding surfaces remain
+   LOCAL-P1-UX-PARITY-02.
+6. Evidence goes to `docs/evidence/runs/` bound to a real candidate commit;
+   append-only git; no push, release, tag, remote, or deploy.
