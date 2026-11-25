@@ -20,6 +20,9 @@ import AppKit
 import Foundation
 
 private var globalDelegate: AppDelegate?
+private var globalStatusItem: NSStatusItem?
+
+private let bundleIdentifier = "local.neral.menubar"
 
 private func repoRoot() -> URL? {
     // <repo>/packaging/menubar/NeralLocalMenuBar.app -> <repo>
@@ -41,7 +44,7 @@ private func alert(_ text: String) {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var statusItem: NSStatusItem?
+    var statusItem: NSStatusItem?
     private var child: Process?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -53,7 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             item.button?.title = "NL"
         }
-        item.button?.toolTip = "Neral Local"
+        item.button?.toolTip = "Neral Local (menu)"
 
         let menu = NSMenu()
         menu.addItem(NSMenuItem(title: "Setup / Start Neral Local",
@@ -69,6 +72,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.items.forEach { $0.target = self }
         item.menu = menu
         statusItem = item
+        globalStatusItem = item  // extra strong retention for the lifetime
+
+        // first launch: acknowledge visibly — this app has no window, so
+        // the ONLY surface is the brain icon in the menu bar (it can sit
+        // behind the notch or inside the » overflow on crowded bars)
+        let defaults = UserDefaults.standard
+        if !defaults.bool(forKey: "shownLaunchNote") {
+            let a = NSAlert()
+            a.messageText = "Neral Local is running in your menu bar"
+            a.informativeText = "Look for the brain icon in the top-right "
+                + "menu bar (it may be inside the » overflow if the bar is "
+                + "crowded). Click it to set up, start, or open Neral Local."
+            a.runModal()
+            defaults.set(true, forKey: "shownLaunchNote")
+        }
     }
 
     @objc func setupStart(_ sender: Any?) {
@@ -125,6 +143,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct NeralLocalMenuBarApp {
     static func main() {
+        // single-instance guard: a second copy would stack a second,
+        // confusing brain icon in the menu bar
+        let running = NSRunningApplication.runningApplications(
+            withBundleIdentifier: bundleIdentifier)
+        if running.count > 1 {
+            exit(0)
+        }
         let app = NSApplication.shared
         let delegate = AppDelegate()
         globalDelegate = delegate  // keep alive for the app lifetime

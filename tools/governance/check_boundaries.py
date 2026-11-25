@@ -230,6 +230,7 @@ def main() -> int:
             "chore: add LOCAL-P1-MVP menu-bar launcher scope",
             "feat: add LOCAL-P1-MVP menu-bar launcher",
             "chore: record LOCAL-P1-MVP status handoff",
+            "fix: correct LOCAL-P1-MVP menu-bar launcher",
         }
         for subject in history:
             if subject and subject not in allowed:
