@@ -8,33 +8,41 @@ import type { PendingDisclosure, PendingRequest } from "../local-api";
 // R6: recovery progress is ACTION-SPECIFIC — `activeAction` is
 // "recovery-confirm" | "recovery-resume" | null (set by the parent),
 // so ordinary workspace actions NEVER show a charged-call progress
-// message; a failed action clears it and re-enables the buttons; a
-// synchronous double-click guard suppresses rapid repeat clicks in
-// one tab while the server-side marker binding stays authoritative
-// across tabs.
-export function RecoveryBanners({ disclosures, pendingRequest, recoveredFromReceipt, activeAction, onConfirm, onResume, t }: {
+// message; a failed action clears it and re-enables the buttons.
+// R7: controls are disabled when `busy || activeAction !== null` —
+// ordinary mutations disable them but never display charged progress —
+// and the synchronous click guard stays CLAIMED until the onClick
+// Promise settles (one-tab rapid double-click sends exactly one
+// request; two-tab protection remains server-authoritative).
+export function RecoveryBanners({ disclosures, pendingRequest, recoveredFromReceipt, busy, activeAction, onConfirm, onResume, t }: {
   disclosures: PendingDisclosure[];
   pendingRequest: PendingRequest | null;
   recoveredFromReceipt?: boolean;
+  busy: boolean;
   activeAction: "recovery-confirm" | "recovery-resume" | null;
-  onConfirm: (disclosure: PendingDisclosure) => void;
-  onResume: () => void;
+  onConfirm: (disclosure: PendingDisclosure) => Promise<unknown> | void;
+  onResume: () => Promise<unknown> | void;
   // the parent Workspace passes its own translator (production uses the
   // Intl context; static DOM tests pass a key-passthrough fake)
   t: (key: string) => string;
 }) {
   const [declined, setDeclined] = useState(false);
-  // one synchronous click per action: suppressed until the parent
-  // clears activeAction (or immediately after the callback returns if
-  // the parent keeps it set — the guard only blocks same-tick repeats)
+  const controlsDisabled = busy || activeAction !== null;
+  // R7: the guard stays claimed until the returned Promise settles —
+  // released in `finally`, so a failure also re-enables the controls.
   const clickGuard = useRef(false);
-  const guarded = (fn: () => void) => () => {
-    if (clickGuard.current || activeAction !== null) return;
+  const guarded = (fn: () => Promise<unknown> | void) => () => {
+    if (clickGuard.current || controlsDisabled) return;
     clickGuard.current = true;
     try {
-      fn();
-    } finally {
+      // the parent's action() handles its own errors (typed error
+      // rendering); the guard chain only guarantees release-on-settle
+      void Promise.resolve(fn())
+        .finally(() => { clickGuard.current = false; })
+        .catch(() => { clickGuard.current = false; });
+    } catch (err) {
       clickGuard.current = false;
+      throw err;
     }
   };
 
@@ -68,7 +76,7 @@ export function RecoveryBanners({ disclosures, pendingRequest, recoveredFromRece
             <button
               type="button"
               className="primary"
-              disabled={activeAction !== null}
+              disabled={controlsDisabled}
               data-confirm-marker={charged!.marker}
               data-confirm-angle={charged!.context?.angle ?? ""}
               data-confirm-seq={charged!.context?.supplement_sequence ?? ""}
@@ -76,7 +84,7 @@ export function RecoveryBanners({ disclosures, pendingRequest, recoveredFromRece
             >
               {t("recovery.confirmCta")}
             </button>
-            <button type="button" disabled={activeAction !== null}
+            <button type="button" disabled={controlsDisabled}
               onClick={() => setDeclined(true)}>
               {t("recovery.declineCta")}
             </button>
@@ -101,7 +109,7 @@ export function RecoveryBanners({ disclosures, pendingRequest, recoveredFromRece
           ) : null}
           <div className="action-row">
             <button type="button" className="primary"
-              disabled={activeAction !== null}
+              disabled={controlsDisabled}
               onClick={guarded(onResume)}>
               {t("recovery.resumeCta")}
             </button>

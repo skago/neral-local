@@ -30,6 +30,7 @@ function render(props: Partial<Parameters<typeof RecoveryBanners>[0]> = {}) {
     <RecoveryBanners
       disclosures={[]}
       pendingRequest={null}
+      busy={false}
       activeAction={null}
       onConfirm={() => undefined}
       onResume={() => undefined}

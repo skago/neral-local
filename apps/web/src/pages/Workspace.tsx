@@ -524,6 +524,7 @@ export function Workspace({ id }: { id: string }) {
           || thread.pending_request ? (
           <RecoveryBanners
             t={t}
+            busy={busy}
             activeAction={recoveryAction}
             disclosures={thread.pending_disclosures ?? []}
             pendingRequest={thread.pending_request ?? null}
@@ -532,9 +533,10 @@ export function Workspace({ id }: { id: string }) {
               // R5/R6: send the PRESERVED replay context AND the
               // server-returned marker identity together with the
               // strict boolean true; a failure surfaces via error and
-              // the marker stays (activeAction re-enables in `finally`).
+              // the marker stays. R7: the Promise is returned so the
+              // click guard stays claimed until it settles.
               setRecoveryAction("recovery-confirm");
-              void action(() => localApi.analyze(
+              return action(() => localApi.analyze(
                 id, confirmAnalyzeRequest(disclosure.context,
                                           disclosure.marker)))
                 .finally(() => setRecoveryAction(null));
@@ -542,7 +544,7 @@ export function Workspace({ id }: { id: string }) {
             onResume={() => {
               const pending = thread.pending_request;
               setRecoveryAction("recovery-resume");
-              void action(() => localApi.analyze(id, {
+              return action(() => localApi.analyze(id, {
                 ...(pending?.angle ? { angle: pending.angle } : {}),
                 ...(pending?.supplement_sequence != null
                   ? { supplementSequence: pending.supplement_sequence }
