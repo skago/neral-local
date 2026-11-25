@@ -71,18 +71,27 @@ function WhyThisRead({ read, t }: { read: StructuredRead; t: (key: string) => st
   );
 }
 
-function StructuredReadBlock({ read, revision, occurredAt, t, dateLocale }: {
+export function StructuredReadBlock({ read, revision, occurredAt, prefix, angle, basedOnSupplement, t, dateLocale }: {
   read: StructuredRead;
   revision: number;
   occurredAt: string;
+  // R1: every heading id is prefixed (sequence-based) so multiple reads
+  // on one page never produce duplicate DOM ids
+  prefix: string;
+  // R1: the REAL angle this revision was read from, and the supplement
+  // it was confirmed against, surfaced for explainability
+  angle?: string;
+  basedOnSupplement?: { sequence: number; text: string } | null;
   t: (key: string, values?: Record<string, string | number>) => string;
   dateLocale: string;
 }) {
   const hasUnknowns = read.unknowns.length > 0;
+  const id = (name: string) => `${prefix}-${name}`;
+  const labelled = (name: string) => ({ "aria-labelledby": id(name) });
   return (
     <div className="read-block">
       <div className="read-head">
-        <h3>{t("read.revisionLabel", { n: revision })}</h3>
+        <h3 id={id("title")}>{t("read.revisionLabel", { n: revision })}</h3>
         <div className="read-chips">
           <ModeChip read={read} t={t} />
           {read.readiness === "not_ready" ? (
@@ -93,37 +102,46 @@ function StructuredReadBlock({ read, revision, occurredAt, t, dateLocale }: {
       {occurredAt ? (
         <p className="muted read-date">{formatNaturalDate(occurredAt, dateLocale)}</p>
       ) : null}
+      {angle ? (
+        <p className="muted read-angle">{t("read.angle")}: {angle}</p>
+      ) : null}
+      {basedOnSupplement ? (
+        <div className="saved-note">
+          <p className="muted">{t("read.basedOnNote")} (#{basedOnSupplement.sequence})</p>
+          <blockquote>{basedOnSupplement.text}</blockquote>
+        </div>
+      ) : null}
       {read.readiness === "not_ready" ? (
         <p className="note note-warn" role="note">{t("read.readinessNotReady")}</p>
       ) : null}
 
-      <section className="read-section" aria-labelledby="judgment-heading">
-        <h4 id="judgment-heading">{t("read.judgmentHeading")}</h4>
+      <section className="read-section" {...labelled("judgment-heading")}>
+        <h4 id={id("judgment-heading")}>{t("read.judgmentHeading")}</h4>
         <p className="judgment">{read.judgment}</p>
         {read.cautions && read.cautions.length > 0 ? (
           <div className="cautions">
-            <h5>{t("read.cautionsHeading")}</h5>
+            <h5 id={id("cautions-heading")}>{t("read.cautionsHeading")}</h5>
             <ul>{read.cautions.map((item, index) => <li key={index}>{item}</li>)}</ul>
           </div>
         ) : null}
       </section>
 
       {read.premise ? (
-        <section className="read-section" aria-labelledby="premise-heading">
-          <h4 id="premise-heading">{t("read.premiseHeading")}</h4>
+        <section className="read-section" {...labelled("premise-heading")}>
+          <h4 id={id("premise-heading")}>{t("read.premiseHeading")}</h4>
           <p>{read.premise}</p>
         </section>
       ) : null}
 
       {read.known_basis.length > 0 ? (
-        <section className="read-section" aria-labelledby="basis-heading">
-          <h4 id="basis-heading">{t("read.basisHeading")}</h4>
+        <section className="read-section" {...labelled("basis-heading")}>
+          <h4 id={id("basis-heading")}>{t("read.basisHeading")}</h4>
           <BasisList read={read} t={t} />
         </section>
       ) : null}
 
-      <section className="read-section" aria-labelledby="unknowns-heading">
-        <h4 id="unknowns-heading">{t("read.unknownsHeading")}</h4>
+      <section className="read-section" {...labelled("unknowns-heading")}>
+        <h4 id={id("unknowns-heading")}>{t("read.unknownsHeading")}</h4>
         {hasUnknowns ? (
           <ul>{read.unknowns.map((item, index) => <li key={index}>{item}</li>)}</ul>
         ) : (
@@ -132,22 +150,22 @@ function StructuredReadBlock({ read, revision, occurredAt, t, dateLocale }: {
       </section>
 
       {read.change_conditions.length > 0 ? (
-        <section className="read-section" aria-labelledby="changes-heading">
-          <h4 id="changes-heading">{t("read.changesHeading")}</h4>
+        <section className="read-section" {...labelled("changes-heading")}>
+          <h4 id={id("changes-heading")}>{t("read.changesHeading")}</h4>
           <ul>{read.change_conditions.map((item, index) => <li key={index}>{item}</li>)}</ul>
         </section>
       ) : null}
 
       {read.next_steps.length > 0 ? (
-        <section className="read-section" aria-labelledby="steps-heading">
-          <h4 id="steps-heading">{t("read.stepsHeading")}</h4>
+        <section className="read-section" {...labelled("steps-heading")}>
+          <h4 id={id("steps-heading")}>{t("read.stepsHeading")}</h4>
           <ol>{read.next_steps.map((item, index) => <li key={index}>{item}</li>)}</ol>
         </section>
       ) : null}
 
       {read.recommendation_summary ? (
-        <section className="recommendation" aria-labelledby="recommendation-heading">
-          <h4 id="recommendation-heading">{t("read.recommendationHeading")}</h4>
+        <section className="recommendation" {...labelled("recommendation-heading")}>
+          <h4 id={id("recommendation-heading")}>{t("read.recommendationHeading")}</h4>
           <p>{read.recommendation_summary}</p>
           <p className="muted">{t("read.recommendationNote")}</p>
         </section>
@@ -516,7 +534,13 @@ export function Workspace({ id }: { id: string }) {
             {latest.legacy ? (
               <LegacyReadBlock read={latest} t={t} dateLocale={dateLocale} />
             ) : (
-              <StructuredReadBlock read={latest.read} revision={latest.revision} occurredAt={latest.occurred_at} t={t} dateLocale={dateLocale} />
+              <StructuredReadBlock read={latest.read} revision={latest.revision} occurredAt={latest.occurred_at}
+                prefix={`read-${latest.sequence}`}
+                angle={latest.angle}
+                basedOnSupplement={latest.based_on_supplement_sequence !== undefined
+                  ? thread.supplements.find((s) => s.sequence === latest.based_on_supplement_sequence) ?? null
+                  : null}
+                t={t} dateLocale={dateLocale} />
             )}
           </section>
         ) : null}
@@ -528,7 +552,13 @@ export function Workspace({ id }: { id: string }) {
               read.legacy ? (
                 <LegacyReadBlock key={read.sequence} read={read} t={t} dateLocale={dateLocale} />
               ) : (
-                <StructuredReadBlock key={read.sequence} read={read.read} revision={read.revision} occurredAt={read.occurred_at} t={t} dateLocale={dateLocale} />
+                <StructuredReadBlock key={read.sequence} read={read.read} revision={read.revision} occurredAt={read.occurred_at}
+                  prefix={`read-${read.sequence}`}
+                  angle={read.angle}
+                  basedOnSupplement={read.based_on_supplement_sequence !== undefined
+                    ? thread.supplements.find((s) => s.sequence === read.based_on_supplement_sequence) ?? null
+                    : null}
+                  t={t} dateLocale={dateLocale} />
               )
             ))}
           </details>
