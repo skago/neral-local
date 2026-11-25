@@ -29,6 +29,7 @@
 | OD-P1-UX-01-R4 | Owner verdict NEEDS_REPAIR on R3 candidate c362e5e; authorize the six-part R4 repair with an exact six-subject budget (basis validation fail-closed, user_fact quote-equality binding, per-figure hedge locality, persistent charged-call disclosure with strict-boolean confirmation, recovery/pending UI, governance+evidence repair) — see the section below | APPROVED |
 | OD-P1-UX-01-R5 | Owner verdict NEEDS_REPAIR on R4 candidate 67aa9cf; authorize the five-part R5 remediation (durable charged replay intent, confirmation ordering/atomicity, web recovery interaction, recovery-semantics regression tests, evidence repair) with exactly the five subjects below, each used at most once in order — see the section below | APPROVED |
 | OD-P1-UX-01-R6 | Owner verdict NEEDS_REPAIR on R5 candidate e3d7aa0; authorize the six-part R6 remediation (strict charged-confirmation binding to one live marker, exact replay-context schema, symmetric request/context comparison, lifecycle cleanup, action-specific recovery UI state, recovery-safety tests + evidence) with exactly the six subjects below, each used at most once in order — see the section below | APPROVED |
+| OD-P1-UX-01-R7 | Owner verdict NEEDS_REPAIR on R6 candidate ba5bc73; authorize the six-part R7 remediation (raw intent-sidecar schema, disclosure-lineage reconciliation, committed-seam sidecar cleanup, real rename error semantics, interaction-tested recovery controls, seam-closure tests + evidence) with exactly the six subjects below, each used at most once in order — see the section below | APPROVED |
 
 `LOCAL-GOV-00` is approved by Owner on 2026-11-20 according to the governance
 document status. This file records decisions only; it contains no credentials or
@@ -558,3 +559,78 @@ preserved.
    commands.txt only the successful final run; diagnostics separate;
    the final candidate committed BEFORE verification; no commit after
    evidence.
+
+## OD-P1-UX-01-R7 — LOCAL-P1-UX-PARITY-01 R7 remediation contract (2026-11-26)
+
+Owner reviewed R6 candidate
+`ba5bc7300c901bfa9d0bfb6fd19f2af1bee426c1` and ruled NEEDS_REPAIR:
+the raw intent sidecar was normalized rather than schema-validated
+(`.get()` defaults and `is True` could mask missing/false fields;
+deleting `supplement_sequence` could silently turn an angle+supplement
+replay into angle-only), disclosure lineage was not reconciled by
+request identity (a failed consumption followed by resume could leave
+two live disclosures for one interrupted request), intent sidecars were
+not cleaned at every committed seam, real `os.rename` error semantics
+were collapsed into one monkeypatch-shaped code, and the recovery
+progress/controls were driven by the global busy flag with a click
+guard released before the async request settled.
+
+Standing boundaries: append-only; fake providers only; no real
+Provider/Ollama calls or cost; no packages/product-ui modification; no
+push/tag/release/deploy/remote; no Gate change; no claim of complete
+SaaS parity or Owner product acceptance; all existing history
+preserved.
+
+1. R6 is followed by R7 with EXACTLY the following six subjects, each
+   used at most once, in this order:
+   `chore: authorize LOCAL-P1-UX-PARITY-01-R7 remediation`;
+   `fix: enforce LOCAL-P1-UX-PARITY-01-R7 intent schema`;
+   `fix: reconcile LOCAL-P1-UX-PARITY-01-R7 disclosure lineage`;
+   `fix: correct LOCAL-P1-UX-PARITY-01-R7 recovery controls`;
+   `test: prove LOCAL-P1-UX-PARITY-01-R7 seam closure`;
+   `chore: finalize LOCAL-P1-UX-PARITY-01-R7 evidence candidate`.
+   The finalize commit carries governance/finalization documentation
+   ONLY — no production code or tests may first land under it.
+2. One dedicated validator for the RAW `analysis_request_intent`
+   sidecar: exact raw key set (code, schema, angle,
+   supplement_sequence, revision, initial, idempotency_key,
+   created_at — both missing and extra keys rejected); `code` exact;
+   `created_at` a non-empty string; raw `initial` passed into
+   validation (no `is True` normalization); no `.get()` defaults for
+   required fields; strict per-field types; idempotency key exact for
+   decision/revision. Invalid sidecar → context null → confirmation
+   returns typed `recovery.no_safe_replay_context`, zero calls, marker
+   retained. Parametrized delete-each-key and wrong-type tests.
+3. Disclosure lineage reconciled by the persisted request identity
+   (idempotency key), never by message text or array order: at most one
+   live charged disclosure per interrupted request; a failed
+   consumption followed by resume must not add a second; pre-existing
+   duplicates reconcile provider-free; successful completion removes
+   every stale duplicate bound to the completed request; context-null
+   markers are never merged with unrelated requests; unrelated charged
+   requests are preserved.
+4. Intent sidecars removed at EVERY committed seam (after_committed,
+   before_done, receipt-ready recovery, normal success) while
+   uncommitted possibly-charged intents are retained for disclosure
+   reconstruction.
+5. Real storage error semantics documented and tested at the actual
+   `os.rename` seam: FileNotFoundError → `recovery.confirmation_stale`
+   (already consumed); other rename failures surface the documented
+   typed interrupted-commit error with zero calls.
+6. Recovery controls: disabled when `busy || activeAction !== null`;
+   `recovery.confirming` only for a charged confirmation; onConfirm/
+   onResume return Promises and the synchronous click guard stays
+   claimed until the Promise settles; ordinary mutations never show
+   charged progress; failure re-enables; two-tab protection remains
+   server-authoritative. Interaction tests must actually invoke click
+   handlers.
+7. Fifteen seam-closure regression tests that fail on the R6 candidate,
+   browser QA with a two-tab/double-confirm loser, and an R6-style
+   evidence run under `docs/evidence/runs/2026-11-26-ui-parity-01-R7/`
+   whose commands.txt contains exactly one final server PID, one
+   health result, one driver invocation/exit, one kill result, one
+   NUMERIC wait exit (never a word), one final pgrep result — with
+   git status stdout/stderr/exit, per-command stdout/stderr/exit,
+   SHA-256s, screenshot inventory, candidate SHA, diagnostics
+   separate, final candidate committed BEFORE verification, no commit
+   after evidence.

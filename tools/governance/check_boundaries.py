@@ -285,6 +285,14 @@ def main() -> int:
             "fix: correct LOCAL-P1-UX-PARITY-01-R6 recovery UI state",
             "test: prove LOCAL-P1-UX-PARITY-01-R6 recovery safety",
             "chore: finalize LOCAL-P1-UX-PARITY-01-R6 evidence candidate",
+            # LOCAL-P1-UX-PARITY-01-R7 remediation subjects (exact-string
+            # only, each used at most once, in this order — OD-P1-UX-01-R7)
+            "chore: authorize LOCAL-P1-UX-PARITY-01-R7 remediation",
+            "fix: enforce LOCAL-P1-UX-PARITY-01-R7 intent schema",
+            "fix: reconcile LOCAL-P1-UX-PARITY-01-R7 disclosure lineage",
+            "fix: correct LOCAL-P1-UX-PARITY-01-R7 recovery controls",
+            "test: prove LOCAL-P1-UX-PARITY-01-R7 seam closure",
+            "chore: finalize LOCAL-P1-UX-PARITY-01-R7 evidence candidate",
         }
         for subject in history:
             if subject and subject not in allowed:
