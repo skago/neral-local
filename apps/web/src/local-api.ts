@@ -1,6 +1,12 @@
 export type ReadBasisKind = "user_fact" | "model_inference" | "unverified";
 
-export type ReadBasisItem = { text: string; kind: ReadBasisKind };
+export type ReadBasisItem = {
+  text: string;
+  kind: ReadBasisKind;
+  source_quote?: string;
+  source_kind?: "problem" | "angle" | "supplement";
+  source_input_sequence?: number;
+};
 
 export type StructuredRead = {
   schema: "local.read.v1";
@@ -18,7 +24,7 @@ export type StructuredRead = {
   provenance: {
     long_term_context_used: boolean;
     prompt_sha256: string;
-    usage: Record<string, number | string>;
+    usage: Record<string, unknown>;
   };
 };
 
@@ -39,12 +45,28 @@ export const READ_LIMITS = {
 } as const;
 
 // Exact key set of one STORED local.read.v1 read (provider fields +
-// pipeline-owned provenance). Extra or missing keys degrade the read.
+// pipeline-owned provenance). `cautions`/`language` are OPTIONAL in the
+// canonical schema (R3): a read may miss either or both. Extra keys, or
+// a missing REQUIRED key, degrade the read.
 export const READ_KEYS = [
   "schema", "readiness", "mode", "judgment", "premise", "known_basis",
   "unknowns", "change_conditions", "next_steps", "recommendation_summary",
   "cautions", "language", "provenance",
 ] as const;
+export const READ_OPTIONAL_KEYS = ["cautions", "language"] as const;
+export const READ_REQUIRED_KEYS = READ_KEYS.filter(
+  (key) => !(READ_OPTIONAL_KEYS as readonly string[]).includes(key),
+) as readonly string[];
+
+// Basis-item key sets mirroring the canonical $defs.basis_item: text/kind
+// required; the R3 source triple only alongside kind=user_fact.
+export const BASIS_ITEM_KEYS = ["text", "kind"] as const;
+export const BASIS_ITEM_SOURCE_KEYS = [
+  "source_quote", "source_kind", "source_input_sequence",
+] as const;
+
+// Whitespace-only strings are NOT allowed (canonical pattern "\S", R3).
+export const READ_NON_WHITESPACE_PATTERN = "\\S";
 
 export const READ_LANGUAGE_PATTERN = "^[a-zA-Z]{2,8}(-[a-zA-Z0-9]{2,8})*$";
 export const READ_ENUMS = {
@@ -70,7 +92,7 @@ export type ReadView = {
       angle?: string;
       based_on_supplement_sequence?: number;
     }
-) & { usage?: Record<string, number | string>; prompt_sha256?: string };
+) & { usage?: Record<string, unknown>; prompt_sha256?: string };
 
 export type SupplementView = { sequence: number; occurred_at: string; text: string };
 
@@ -141,36 +163,56 @@ function asStringArray(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
 
-function asUsage(value: unknown): Record<string, number | string> {
-  if (typeof value !== "object" || value === null) return {};
-  const out: Record<string, number | string> = {};
-  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-    if (typeof item === "number" || typeof item === "string") out[key] = item;
+function asUsage(value: unknown): Record<string, unknown> {
+  // R3: usage mirrors the canonical schema's additionalProperties:true —
+  // provider usage counters are preserved AS-IS (boolean/null/array/
+  // nested objects included); the mapper never filters legal values.
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return {};
   }
-  return out;
+  return { ...(value as Record<string, unknown>) };
 }
 
-// Defensive structured-read mapping (R2 schema parity): the read must
-// match the FULL stored local.read.v1 shape — exact keys (no extras, no
-// missing), exact enums, exact basis-item keys, every maxLength and
-// maxItems, language pattern+length, complete provenance, and a usage
-// that is a non-null non-array object — or the WHOLE read is rejected.
-// No field is ever truncated, filtered, or guessed.
-function toStructuredRead(value: unknown): StructuredRead | null {
+// JSON Schema string lengths count UNICODE CODE POINTS; JS `.length`
+// counts UTF-16 code units (astral chars count 2). Mirror the schema
+// semantics with a code-point iteration (R3).
+function codePointLength(value: string): number {
+  return Array.from(value).length;
+}
+
+// Whitespace-only strings are rejected — canonical pattern "\S" (R3).
+function hasNonWhitespace(value: string): boolean {
+  return /\S/.test(value);
+}
+
+// Defensive structured-read mapping (R2/R3 schema parity): the read must
+// match the FULL stored local.read.v1 shape — every canonical REQUIRED
+// key present, NO key outside the canonical properties (cautions and
+// language are the two optional keys and may be missing), exact enums,
+// basis-item keys within the canonical basis_item set, every maxLength
+// and maxItems by code-point semantics, language pattern+length,
+// complete provenance, and a usage that is a non-null non-array object
+// preserved verbatim — or the WHOLE read is rejected. No field is ever
+// truncated, filtered, or guessed.
+export function toStructuredRead(value: unknown): StructuredRead | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
   const keys = Object.keys(raw);
-  if (keys.length !== READ_KEYS.length
-    || !keys.every((key) => (READ_KEYS as readonly string[]).includes(key))) return null;
+  const allowed = READ_KEYS as readonly string[];
+  // extras rejected, required keys required, optional keys optional
+  if (!keys.every((key) => allowed.includes(key))) return null;
+  for (const key of READ_REQUIRED_KEYS) {
+    if (!(key in raw)) return null;
+  }
   if (raw.schema !== "local.read.v1") return null;
   const { readiness, mode } = raw;
   if (!(READ_ENUMS.readiness as readonly string[]).includes(readiness as string)) return null;
   if (!(READ_ENUMS.mode as readonly string[]).includes(mode as string)) return null;
-  if (typeof raw.judgment !== "string" || !raw.judgment.trim()
-    || raw.judgment.length > READ_LIMITS.judgment) return null;
-  if (typeof raw.premise !== "string" || raw.premise.length > READ_LIMITS.premise) return null;
+  if (typeof raw.judgment !== "string" || !hasNonWhitespace(raw.judgment)
+    || codePointLength(raw.judgment) > READ_LIMITS.judgment) return null;
+  if (typeof raw.premise !== "string" || codePointLength(raw.premise) > READ_LIMITS.premise) return null;
   if (typeof raw.recommendation_summary !== "string"
-    || raw.recommendation_summary.length > READ_LIMITS.recommendationSummary) return null;
+    || codePointLength(raw.recommendation_summary) > READ_LIMITS.recommendationSummary) return null;
   for (const key of ["unknowns", "change_conditions"] as const) {
     const list = raw[key];
     if (!Array.isArray(list) || list.length > READ_LIMITS[key === "unknowns" ? "unknowns" : "changeConditions"]
@@ -186,16 +228,42 @@ function toStructuredRead(value: unknown): StructuredRead | null {
   for (const item of raw.known_basis) {
     if (typeof item !== "object" || item === null || Array.isArray(item)) return null;
     const entryKeys = Object.keys(item as object);
-    if (entryKeys.length !== 2 || !entryKeys.includes("text") || !entryKeys.includes("kind")) return null;
+    const basisAllowed = [...BASIS_ITEM_KEYS, ...BASIS_ITEM_SOURCE_KEYS] as readonly string[];
+    if (!entryKeys.every((key) => basisAllowed.includes(key))) return null;
+    for (const key of BASIS_ITEM_KEYS) {
+      if (!(key in (item as object))) return null;
+    }
     const entry = item as Record<string, unknown>;
-    if (typeof entry.text !== "string" || !entry.text.trim()
-      || entry.text.length > READ_LIMITS.basisText) return null;
+    if (typeof entry.text !== "string" || !hasNonWhitespace(entry.text)
+      || codePointLength(entry.text) > READ_LIMITS.basisText) return null;
     if (!(READ_ENUMS.basisKind as readonly string[]).includes(entry.kind as string)) return null;
-    basis.push({ text: entry.text, kind: entry.kind as ReadBasisKind });
+    // R3 source triple: shape checks mirror the canonical basis_item
+    if (entry.source_quote !== undefined
+      && (typeof entry.source_quote !== "string"
+        || !hasNonWhitespace(entry.source_quote)
+        || codePointLength(entry.source_quote) > READ_LIMITS.basisText)) return null;
+    if (entry.source_kind !== undefined
+      && !["problem", "angle", "supplement"].includes(entry.source_kind as string)) return null;
+    if (entry.source_input_sequence !== undefined
+      && (typeof entry.source_input_sequence !== "number"
+        || !Number.isInteger(entry.source_input_sequence)
+        || entry.source_input_sequence < 1)) return null;
+    const hasSourceFields = entryKeys.some((key) =>
+      (BASIS_ITEM_SOURCE_KEYS as readonly string[]).includes(key));
+    if (hasSourceFields && entry.kind !== "user_fact") return null;
+    basis.push({
+      text: entry.text,
+      kind: entry.kind as ReadBasisKind,
+      ...(entry.source_quote !== undefined ? { source_quote: entry.source_quote } : {}),
+      ...(entry.source_kind !== undefined ? { source_kind: entry.source_kind as ReadBasisItem["source_kind"] } : {}),
+      ...(entry.source_input_sequence !== undefined
+        ? { source_input_sequence: entry.source_input_sequence }
+        : {}),
+    });
   }
   if (raw.language !== undefined
     && (typeof raw.language !== "string"
-      || raw.language.length > READ_LIMITS.languageTag
+      || codePointLength(raw.language) > READ_LIMITS.languageTag
       || !new RegExp(READ_LANGUAGE_PATTERN).test(raw.language))) return null;
   // provenance: exact keys, real digest, boolean flag, and usage that is
   // a non-null, NON-ARRAY object

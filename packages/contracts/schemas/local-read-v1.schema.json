@@ -34,7 +34,7 @@
       "description": "The current read/judgment. Conditional, never an absolute verdict.",
       "type": "string",
       "minLength": 1,
-      "maxLength": 4000
+      "maxLength": 4000, "pattern": "\\S"
     },
     "premise": {
       "description": "The premise the judgment rests on (what must be true for the read to hold).",
@@ -50,19 +50,19 @@
     "unknowns": {
       "description": "Named unknowns — what is not knowable from the description alone.",
       "type": "array",
-      "items": { "type": "string", "minLength": 1 },
+      "items": { "type": "string", "minLength": 1, "pattern": "\\S" },
       "maxItems": 20
     },
     "change_conditions": {
       "description": "What would change this judgment if it turned out true.",
       "type": "array",
-      "items": { "type": "string", "minLength": 1 },
+      "items": { "type": "string", "minLength": 1, "pattern": "\\S" },
       "maxItems": 20
     },
     "next_steps": {
       "description": "A small number of immediately executable next steps.",
       "type": "array",
-      "items": { "type": "string", "minLength": 1 },
+      "items": { "type": "string", "minLength": 1, "pattern": "\\S" },
       "minItems": 0,
       "maxItems": 5
     },
@@ -74,7 +74,7 @@
     "cautions": {
       "description": "Optional risks or caveats attached to the read.",
       "type": "array",
-      "items": { "type": "string", "minLength": 1 },
+      "items": { "type": "string", "minLength": 1, "pattern": "\\S" },
       "maxItems": 10
     },
     "language": {
@@ -111,10 +111,26 @@
       "additionalProperties": false,
       "required": ["text", "kind"],
       "properties": {
-        "text": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1000, "pattern": "\\S" },
         "kind": {
-          "description": "user_fact: stated by the user. model_inference: the model's inference. unverified: neither user-stated nor checkable here.",
+          "description": "user_fact: stated by the user (requires a verifiable source_quote). model_inference: the model's inference. unverified: neither user-stated nor checkable here.",
           "enum": ["user_fact", "model_inference", "unverified"]
+        },
+        "source_quote": {
+          "description": "R3: verbatim quote from the user's own input text that proves this user_fact. The pipeline verifies the quote exists in the referenced input; precise figures must be quoted together with their units.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "pattern": "\\S"
+        },
+        "source_kind": {
+          "description": "Which user input the quote is taken from.",
+          "enum": ["problem", "angle", "supplement"]
+        },
+        "source_input_sequence": {
+          "description": "Sequence number of the supplement event when source_kind is supplement.",
+          "type": "integer",
+          "minimum": 1
         }
       }
     }

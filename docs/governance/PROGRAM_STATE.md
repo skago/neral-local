@@ -831,6 +831,78 @@ read-only structure validator searches for these legacy substrings on
   read, with a parity test reading the canonical schema file). The R2
   evidence run at `docs/evidence/runs/2026-11-25-ui-parity-01-R2/` binds
   the R2 candidate commit; this record does not self-reference SHAs.
+- CORRECTION (R3 review, 2026-11-25, append-only): the Owner ruled the
+  R2 candidate NEEDS_REPAIR. Three R2 claims above did NOT hold against
+  the R3 probes and must not be relied on as stated: (a) "the frontend
+  toStructuredRead mirrors the JSON Schema field-by-field" — it required
+  `cautions`/`language` to be present (the schema says optional),
+  filtered `usage` values down to number|string, and measured maxLength
+  in UTF-16 units instead of code points; (b) the precision-guard claim
+  that "exact figures are legal ONLY inside known_basis items of kind
+  user_fact" — the kind label came from the provider itself (a
+  self-labeled user_fact exempted every figure), a hedge anywhere in a
+  string legalized every figure in it, `Orange`/`strange` satisfied the
+  `range` marker, and full-width `％` was not detected; (c) the recovery
+  claim that a crash-before-receipt "is cleaned with a conservative
+  charged-call disclosure" — the NEXT analyze silently started a second
+  billed call, and a receipt recovery swallowed an explicit
+  angle/supplement request.
+- R3 (OD task LOCAL-P1-UX-PARITY-01-R3, 2026-11-25): repairs all seven
+  R3 findings, append-only on the R2 chain, fake providers only:
+  (1) user_fact provenance — basis items carry source_quote/
+  source_kind/source_input_sequence (canonical schema updated); the
+  pipeline validates quotes against the exact problem/angle/confirmed-
+  supplement texts with figures quoted WITH their units; unprovable
+  claims must be model_inference/unverified
+  (`test_user_fact_without_source_quote_rejected`,
+  `test_user_fact_fabricated_quote_rejected`,
+  `test_user_fact_fabricated_figures_rejected_via_quote`,
+  `test_user_fact_real_quote_with_figure_and_unit_accepted`,
+  `test_user_fact_supplement_quote_wrong_sequence_rejected`,
+  `test_user_fact_http_typed_error_zero_persistence`);
+  (2) precision guard — per-figure clause-scoped hedges, English
+  markers word-boundary matched, full-width ％ recognized, one hedged
+  figure never legalizes another (regressions inside
+  `test_precision_guard_pattern_classes`); the hard guarantee remains
+  scoped to the listed Arabic-numeral pattern classes (disclosed soft
+  boundary unchanged in kind, corrected in behavior);
+  (3) review() — REVIEW_TEMPLATE now carries the recorded outcome
+  summary verbatim alongside problem/decision/latest structured
+  analysis; unique sentinels for decision, outcome, and the three
+  analysis fields, each asserted present exactly once and never
+  substituted (`test_review_prompt_contains_decision_outcome_and_analysis_sentinels`);
+  (4) recovery & billing disclosure — a cleaned possibly-charged
+  unsaved call makes the next analyze return the stable typed
+  `provider.possibly_charged_result_not_saved` (HTTP 409) with NO
+  second call until the user re-runs with
+  `confirm_possibly_charged=true` (`test_crash_before_receipt_discloses_and_cleans`,
+  `test_http_analyze_confirmation_flag_surfaces_disclosure`); a receipt
+  recovery still never bills twice and no longer swallows an explicit
+  request — the state carries a machine-readable `pending_request`
+  (`test_receipt_recovery_with_explicit_angle_returns_pending_request`,
+  `test_receipt_recovery_with_explicit_supplement_returns_pending`);
+  (5) frontend parity — toStructuredRead requires exactly the canonical
+  required keys, allows `cautions`/`language` to be missing, rejects
+  non-canonical keys at every level, preserves usage values verbatim
+  (boolean/null/array/nested), and measures lengths in code points;
+  whitespace-only strings are rejected and that rule is now IN the
+  canonical schema (pattern `\S`) with Python/TS in sync; the parity
+  test drives the runtime mapper itself, including an extra-provenance-
+  key degradation case (`local-schema-parity.test.ts`);
+  (6) blob integrity — every analysis_result reference is checked for
+  blob existence, JSON parseability, and SHA-256 digest match;
+  thread_state/review raise the stable typed
+  `storage.analysis_blob_integrity` error instead of showing an empty
+  analysis or sending an empty prompt, and doctor turns unhealthy with
+  a missing/corrupt/digest_mismatch breakdown
+  (`test_missing_analysis_blob_typed_error`,
+  `test_corrupt_analysis_blob_typed_error`,
+  `test_digest_mismatch_analysis_blob_typed_error`,
+  `test_blob_integrity_blocks_review_empty_prompt`);
+  (7) this governance correction. The R3 evidence run binds the R3
+  final candidate commit; this record does not self-reference SHAs.
 - Boundaries unchanged: no Gate state changes, no claim of complete SaaS
   parity; About Me / long-term-understanding surfaces and provenance
   beyond `long_term_context_used=false` remain LOCAL-P1-UX-PARITY-02.
+  Real Provider acceptance was NOT run (no real provider, no Ollama,
+  no cost); R3 claims are hermetic fake-provider claims only.

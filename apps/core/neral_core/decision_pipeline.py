@@ -49,6 +49,7 @@ from storage.filesystem.neral_vault import projections
 from storage.filesystem.neral_vault.coordinator import (
     append_decision_event, resume as coordinator_resume,
 )
+from storage.filesystem.neral_vault.canonical import canonical_bytes, sha256_hex
 from storage.filesystem.neral_vault.errors import (
     CorruptionError, IdempotencyConflict, LockError, SchemaVersionError,
 )
@@ -78,7 +79,7 @@ REVIEW_TEMPLATE = (
     "decision outcome against the earlier analysis. Produce: (1) whether "
     "the outcome matches the recommendation, (2) risks or follow-ups. "
     "Be concise.\n\nProblem title: {title}\nProblem: {problem}\n"
-    "Decision: {decision}\nAnalysis: {analysis}\n"
+    "Decision: {decision}\nOutcome: {outcome}\nAnalysis: {analysis}\n"
 )
 
 # Target-language phrases for the structured prompt (the provider must
@@ -98,7 +99,8 @@ _TRADITIONAL_ONLY = set(
 )
 
 # JSON shape the provider must return (provenance is pipeline-owned and
-# intentionally absent from the requested shape).
+# intentionally absent from the requested shape). R3: user_fact items
+# carry verifiable source fields pointing back at the user's own text.
 _READ_SHAPE_EXAMPLE = {
     "schema": READ_SCHEMA_VERSION,
     "readiness": "ready | not_ready",
@@ -106,7 +108,11 @@ _READ_SHAPE_EXAMPLE = {
     "judgment": "<conditional judgment in the user's language>",
     "premise": "<the premise this judgment rests on>",
     "known_basis": [
-        {"text": "<one basis item>", "kind": "user_fact | model_inference | unverified"}
+        {"text": "<one basis item>",
+         "kind": "user_fact | model_inference | unverified",
+         "source_quote": "<ONLY for user_fact: verbatim quote from the user's text>",
+         "source_kind": "problem | angle | supplement",
+         "source_input_sequence": "<supplement sequence; ONLY when source_kind=supplement>"}
     ],
     "unknowns": ["<what cannot be known from the description alone>"],
     "change_conditions": ["<what would change this judgment>"],
@@ -133,9 +139,16 @@ def structured_prompt(title: str, problem: str, language: str,
         " and choose the honest mode (direct/conditional/consultative).",
         "- Separate the user's facts (kind user_fact) from your own inferences"
         " (model_inference) and from anything unverified (unverified).",
+        "- Every user_fact item MUST include source_quote (a verbatim quote copied"
+        " exactly from the user's own text below), source_kind (problem|angle|"
+        "supplement), and source_input_sequence when the quote comes from the"
+        " supplement. Quotes containing figures must include the number AND its"
+        " unit exactly as written. A claim you cannot quote is NOT a user_fact —"
+        " mark it model_inference or unverified.",
         "- NEVER invent precise figures (percentages, headcounts, deadlines,"
-        " confidence levels). Numbers must come from the user, or be marked in"
-        " the same sentence as a suggested range/approximation (e.g. 大约/roughly).",
+        " confidence levels). Numbers must come from the user (quoted in a"
+        " user_fact), or be marked in the same clause as a suggested range/"
+        "approximation (e.g. 大约/roughly).",
         "- Give at most 3 next steps, each small and immediately actionable.",
         f"JSON shape: {shape}",
         "",
@@ -350,7 +363,8 @@ class DecisionPipeline:
     def analyze(self, decision_id: str,
                 cancel_check: CANCEL_CHECK | None = None,
                 structured: bool = False, angle: str = "",
-                supplement_sequence: int | None = None) -> dict:
+                supplement_sequence: int | None = None,
+                confirm_possibly_charged: bool = False) -> dict:
         """Run the analysis step.
 
         Default (structured=False) keeps the S2 legacy free-text behavior
@@ -361,12 +375,18 @@ class DecisionPipeline:
         call → result blob → receipt → commit). A re-analysis (one
         already exists) requires a new angle or a confirmed supplement —
         every prior read is retained.
+
+        R3: when recovery cleaned a possibly-charged-but-unsaved provider
+        call, this analyze returns a stable typed
+        ``provider.possibly_charged_result_not_saved`` disclosure instead
+        of silently starting a second billed call. The user must re-run
+        with ``confirm_possibly_charged=True`` to proceed.
         """
         title, problem = self._problem_text(decision_id)
         if structured:
             return self._analyze_structured(
                 decision_id, title, problem, cancel_check, angle,
-                supplement_sequence)
+                supplement_sequence, confirm_possibly_charged)
         if self._find(decision_id, "analysis.ready") is not None \
                 or self._find(decision_id, ANALYSIS_STRUCTURED_TYPE) is not None:
             # idempotent: an analysis already exists (a legacy free-text
@@ -380,7 +400,8 @@ class DecisionPipeline:
     def _analyze_structured(self, decision_id: str, title: str,
                             problem: str, cancel_check: CANCEL_CHECK | None,
                             angle: str,
-                            supplement_sequence: int | None) -> dict:
+                            supplement_sequence: int | None,
+                            confirm_possibly_charged: bool = False) -> dict:
         """R1 flow, serialized per Decision:
 
         resume leftover journals (roll a crash-after-receipt forward, or
@@ -391,6 +412,15 @@ class DecisionPipeline:
         commit) → contract validation INSIDE the boundary (a schema
         failure never commits and honestly leaves a charged-call
         disclosure) → atomic event commit.
+
+        R3 recovery semantics:
+        - a receipt recovery completes the paid analysis with NO second
+          provider call (unchanged); when the user's request carried an
+          explicit angle/supplement the state is returned with a
+          ``pending_request`` marker instead of silently swallowing it;
+        - a cleaned possibly-charged-but-unsaved call raises a stable
+          typed disclosure; only an explicit
+          ``confirm_possibly_charged=True`` re-run may start a new call.
         """
         with self._decision_lock(decision_id):
             # recovery first: a prior crash after the durable receipt
@@ -411,8 +441,35 @@ class DecisionPipeline:
             if resume_report.get("rolled_forward") \
                     and analysis_after > analysis_before:
                 # recovery completed THIS analysis — return it without
-                # any new provider call or extra revision
-                return self.thread_state(decision_id)
+                # any new provider call or extra revision. R3: an explicit
+                # angle/supplement request must not disappear silently.
+                state = self.thread_state(decision_id)
+                if angle.strip() or supplement_sequence is not None:
+                    state["recovered_from_receipt"] = True
+                    state["pending_request"] = {
+                        "reason": "recovered_receipt_precedes_request",
+                        "angle": angle.strip() or None,
+                        "supplement_sequence": supplement_sequence,
+                        "message": "A previously paid analysis result was "
+                                   "recovered first. Re-run the analyze to "
+                                   "create the requested new revision.",
+                    }
+                return state
+            # R3: recovery may have CLEANED a possibly-charged unsaved
+            # call. Never silently start a second billed call on top of
+            # an unresolved disclosure — surface a stable typed
+            # confirmation-required error; the explicit re-run proceeds.
+            charged = [d for d in (resume_report.get("disclosures") or [])
+                       if d.get("code")
+                       == "provider.possibly_charged_result_not_saved"]
+            if charged and not confirm_possibly_charged:
+                message = charged[0].get("message", "")
+                raise PipelineError(
+                    "provider.possibly_charged_result_not_saved",
+                    f"{message} No new provider call was made. Re-run the "
+                    f"analysis to confirm you accept a possibly-charged "
+                    f"second call.",
+                    status=409)
             events = self._read_events(decision_id)
             prior = [e for e in events
                      if e["type"] in ("analysis.ready", ANALYSIS_STRUCTURED_TYPE)]
@@ -432,6 +489,16 @@ class DecisionPipeline:
             revision = sum(1 for e in events
                            if e["type"] == ANALYSIS_STRUCTURED_TYPE) + 1
             key = f"{decision_id}-analysis-structured-{revision}"
+
+            # R3 verifiable-source context: the exact user texts this
+            # prompt was built from (problem + angle + the confirmed
+            # supplement). user_fact items must quote back into these.
+            user_inputs = {
+                "problem": problem,
+                "angle": angle.strip(),
+                "supplements": ({supplement_sequence: supplement_text}
+                                if supplement_sequence is not None else {}),
+            }
 
             # authorize exactly one billed call BEFORE entering the
             # possibly-chargeable boundary
@@ -467,6 +534,7 @@ class DecisionPipeline:
                 obj, errors = parse_and_validate(
                     str(result.get("content", "")),
                     expected_language=language,
+                    user_inputs=user_inputs,
                 )
                 if errors:
                     # typed operable failure; NOTHING is committed (the
@@ -600,6 +668,7 @@ class DecisionPipeline:
         prompt = REVIEW_TEMPLATE.format(
             title=title, problem=problem,
             decision=decision["payload"].get("choice", ""),
+            outcome=outcome["payload"].get("summary", ""),
             analysis=analysis_text)
         return self._provider_step(
             decision_id, prompt, "outcome.review", f"{decision_id}-review",
@@ -660,25 +729,52 @@ class DecisionPipeline:
                                   payload: dict) -> dict:
         """Blob-reference payloads (coordinator provider flow) resolve to
         the stored result; inline payloads (R0 events, recovery) pass
-        through. A missing blob degrades to the reference itself rather
-        than crashing a read path."""
+        through.
+
+        R3 integrity: the referenced blob MUST exist, parse as JSON, and
+        hash to the referenced ``result_sha256``. A missing, corrupt, or
+        digest-mismatched blob raises a stable typed
+        ``storage.analysis_blob_integrity`` error — reads never silently
+        show an empty analysis and review never sends an empty prompt.
+        """
         if payload.get("kind") != "analysis_result":
             return payload
         digest = str(payload.get("result_sha256", ""))
         if not digest or "/" in digest or digest.startswith("."):
-            return payload
+            raise PipelineError(
+                "storage.analysis_blob_integrity",
+                f"analysis event {decision_id} references a malformed "
+                f"result_sha256",
+                status=500)
         blob = (self.vault_root / "decisions" / decision_id
                 / "analyses" / f"{digest}.json")
         try:
             stored = json_loads(blob.read_bytes())
+        except FileNotFoundError:
+            raise PipelineError(
+                "storage.analysis_blob_integrity",
+                f"analysis result blob {digest[:12]}… is missing",
+                status=500) from None
         except (ValueError, OSError):
-            return payload
-        if isinstance(stored, dict):
-            merged = dict(stored)
-            merged.setdefault("recovered_from_receipt",
-                              bool(payload.get("recovered_from_receipt")))
-            return merged
-        return payload
+            raise PipelineError(
+                "storage.analysis_blob_integrity",
+                f"analysis result blob {digest[:12]}… is not readable JSON",
+                status=500) from None
+        if not isinstance(stored, dict):
+            raise PipelineError(
+                "storage.analysis_blob_integrity",
+                f"analysis result blob {digest[:12]}… is not a JSON object",
+                status=500)
+        if sha256_hex(canonical_bytes(stored)) != digest:
+            raise PipelineError(
+                "storage.analysis_blob_integrity",
+                f"analysis result blob {digest[:12]}… does not match its "
+                f"referenced digest",
+                status=500)
+        merged = dict(stored)
+        merged.setdefault("recovered_from_receipt",
+                          bool(payload.get("recovered_from_receipt")))
+        return merged
 
     def thread_state(self, decision_id: str) -> dict:
         """Reconciled S3 shape: UI `phase` + structured fields, plus the
@@ -863,6 +959,13 @@ class DecisionPipeline:
                     healthy_logs = False
                     break
         vault_ok = vault_ok and healthy_logs
+        # R3 blob-integrity: every analysis_result reference must have a
+        # blob that exists, parses, and hashes to its digest — otherwise
+        # doctor is unhealthy.
+        blobs_report = self._check_analysis_blob_integrity()
+        if not blobs_report["ok"]:
+            vault_ok = False
+            detail = detail or blobs_report["detail"]
 
         stored = read_provider(self.runtime_root, self.vault_id)
         provider = {
@@ -910,9 +1013,54 @@ class DecisionPipeline:
                       "detail": detail},
             "provider": provider,
             "permissions": permissions,
+            "analysis_blobs": blobs_report,
             "unsaved_provider_calls": unsaved_calls,
             "hint": hint,
         }
+
+    def _check_analysis_blob_integrity(self) -> dict:
+        """Verify every analysis_result reference: blob exists, parses as
+        JSON, and its canonical SHA-256 equals the referenced digest
+        (R3). Read-only; a failure makes doctor unhealthy."""
+        report: dict[str, Any] = {"ok": True, "checked": 0, "detail": "",
+                                  "missing": 0, "corrupt": 0,
+                                  "digest_mismatch": 0}
+        decisions = self.vault_root / "decisions"
+        if not decisions.is_dir():
+            return report
+        for decision_dir in sorted(decisions.iterdir()):
+            log = decision_dir / "events.jsonl"
+            if not log.is_file():
+                continue
+            for event in parse_log(log.read_bytes()).events:
+                payload = event.get("payload") or {}
+                if not (isinstance(payload, dict)
+                        and payload.get("kind") == "analysis_result"):
+                    continue
+                report["checked"] += 1
+                digest = str(payload.get("result_sha256", ""))
+                blob = decision_dir / "analyses" / f"{digest}.json"
+                try:
+                    stored = json_loads(blob.read_bytes())
+                except FileNotFoundError:
+                    report["missing"] += 1
+                    report["ok"] = False
+                    report["detail"] = (f"missing analysis blob for event "
+                                        f"{event.get('sequence')}")
+                    continue
+                except (ValueError, OSError):
+                    report["corrupt"] += 1
+                    report["ok"] = False
+                    report["detail"] = (f"unreadable analysis blob for "
+                                        f"event {event.get('sequence')}")
+                    continue
+                if not isinstance(stored, dict) \
+                        or sha256_hex(canonical_bytes(stored)) != digest:
+                    report["digest_mismatch"] += 1
+                    report["ok"] = False
+                    report["detail"] = (f"digest mismatch for event "
+                                        f"{event.get('sequence')}")
+        return report
 
     def _scan_unsaved_provider_calls(self) -> int:
         """Count leftover intents journals that entered the possibly-

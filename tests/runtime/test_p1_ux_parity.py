@@ -45,7 +45,9 @@ READ_ZH = {
     "judgment": "若家人照护需求确实已稳定，重返职场的方向是可行的，但建议先明确目标岗位与节奏。",
     "premise": "家人状态稳定意味着你每周可以投入全职工作时间。",
     "known_basis": [
-        {"text": "你已经离职约 1 年半，期间主要在家照顾家人", "kind": "user_fact"},
+        {"text": "你已经离职约 1 年半，期间主要在家照顾家人", "kind": "user_fact",
+         "source_quote": "我已经离职有 1 年半了，一直在家休息和照顾家人",
+         "source_kind": "problem"},
         {"text": "家人状态稳定可能降低照护压力", "kind": "model_inference"},
         {"text": "职场对简历空窗的态度因行业而异", "kind": "unverified"},
     ],
@@ -217,14 +219,31 @@ def test_precision_guard_pattern_classes():
     # by the prompt. Assert the soft boundary honestly here.
     assert validate_provider_read(
         {**READ_ZH, "judgment": "请在两周内完成调研。"}) == []
-    # hedged variants pass
+    # hedged variants pass (R3: the hedge must sit in the SAME clause as
+    # the figure — a hedge in a different clause no longer legalizes it)
     for hedged in (
         "直接入职，成功率大约 90%。",
         "这个选择我打 8/10（建议范围）。",
         "建议面试 15 人左右。",
-        "请在 2 周内完成调研，仅供参考范围。",
+        "请在大约 2 周内完成调研。",
+        "success rate is roughly 95%.",
     ):
         assert validate_provider_read({**READ_ZH, "judgment": hedged}) == [], hedged
+    # R3 per-figure regressions: hedge in ANOTHER clause does not clear
+    # the figure
+    assert any("unhedged precise figure" in e for e in validate_provider_read(
+        {**READ_ZH, "judgment": "大约2周后复盘，成功率90%。"}))
+    assert any("unhedged precise figure" in e for e in validate_provider_read(
+        {**READ_ZH, "judgment": "Orange plan guarantees 95% success."}))
+    assert any("unhedged precise figure" in e for e in validate_provider_read(
+        {**READ_ZH, "judgment": "strange plan, success 95%"}))
+    assert any("unhedged precise figure" in e for e in validate_provider_read(
+        {**READ_ZH, "judgment": "成功率90％"}))
+    # one hedged figure never legalizes another in the same string
+    errors = validate_provider_read(
+        {**READ_ZH, "judgment": "大约 30%，成功率 95%"})
+    assert any("95%" in e for e in errors)
+    assert all("30%" not in e for e in errors)
 
 
 def test_user_fact_exact_figures_stay_legal():
@@ -667,7 +686,8 @@ def test_concurrent_double_click_same_request_typed_refusal(tmp_path):
 def test_crash_before_receipt_discloses_and_cleans(tmp_path):
     # crash inside the possibly-chargeable boundary BEFORE the receipt:
     # no event, conservative disclosure (doctor + resume), and the next
-    # analyze recovers cleanly without duplicating anything
+    # analyze (R3) surfaces a stable typed disclosure instead of silently
+    # starting a second billed call; only an explicit confirmation re-runs
     class SimulatedProcessDeath(BaseException):
         # crash semantics (NOT an Exception): mirrors process death
         # without hijacking pytest's interrupt machinery
@@ -693,19 +713,27 @@ def test_crash_before_receipt_discloses_and_cleans(tmp_path):
     report = pipeline.doctor()
     assert report["unsaved_provider_calls"] == 1
     assert "may have been charged" in (report["hint"] or "")
-    # resume() reports the same disclosure code
-    from storage.filesystem.neral_vault import coordinator as coord
-    resume_report = coord.resume(pipeline._vault(), did)
-    assert any(d["code"] == "provider.possibly_charged_result_not_saved"
-               for d in resume_report["disclosures"])
-    # the next analyze recovers cleanly (journal cleaned, fresh revision 1)
-    pipeline._provider_call = (
-        lambda prompt, cancel_check=None: {
-            "content": json.dumps(READ_ZH, ensure_ascii=False),
-            "usage": {"total_tokens": 9}})
-    state = pipeline.analyze(did, structured=True)
+    # R3: the next analyze WITHOUT confirmation raises the stable typed
+    # disclosure and makes no second provider call (the disclosure stays
+    # visible; nothing is silently cleared)
+    def recovering(prompt, cancel_check=None):
+        calls["count"] += 1
+        return {"content": json.dumps(READ_ZH, ensure_ascii=False),
+                "usage": {"total_tokens": 9}}
+
+    pipeline._provider_call = recovering
+    with pytest.raises(PipelineError) as excinfo:
+        pipeline.analyze(did, structured=True)
+    assert excinfo.value.code == "provider.possibly_charged_result_not_saved"
+    assert excinfo.value.status == 409
+    assert "may have been charged" in excinfo.value.message
+    assert calls["count"] == 1  # no second billed call before consent
+    assert pipeline._find(did, "analysis.structured") is None
+    # the explicit confirmation re-run proceeds with a fresh revision 1
+    state = pipeline.analyze(did, structured=True,
+                             confirm_possibly_charged=True)
     assert state["analysis"]["revision"] == 1
-    assert calls["count"] == 1  # only the crashed call was chargeable
+    assert calls["count"] == 2  # the confirmed second call happened once
     report = pipeline.doctor()
     assert report["unsaved_provider_calls"] == 0
 
@@ -1023,3 +1051,370 @@ def test_http_analyze_language_missing_typed_error(tmp_path, monkeypatch):
     body = r.json()
     assert body["error"]["code"] == "analysis.schema_invalid"
     assert "language is required" in body["error"]["message"]
+
+
+# ---- R3 §1: user_fact must have a verifiable source -----------------------
+
+PROBLEM_WITH_MONEY = (
+    "我想做一个小型投资决策。我目前存款大约 80 万元，"
+    "家庭月开支 2 万元左右。请帮我分析。"
+)
+
+
+def _read_with_user_fact(text, quote=None, skind="problem", seq=None):
+    item = {"text": text, "kind": "user_fact",
+            "source_quote": quote, "source_kind": skind}
+    if seq is not None:
+        item["source_input_sequence"] = seq
+    return {**READ_ZH, "known_basis": [item]}
+
+
+def test_user_fact_without_source_quote_rejected(tmp_path):
+    # the user never mentioned savings; the provider claims a fabricated
+    # deposit as user_fact WITHOUT any quote — typed rejection, zero
+    # analysis events persisted, exactly one (already billed) call
+    def fake(prompt, cancel_check=None):
+        calls["count"] += 1
+        return {"content": json.dumps(
+            _read_with_user_fact("你在银行有 100 万元存款"),
+            ensure_ascii=False), "usage": {}}
+
+    pipeline, calls = make_pipeline(tmp_path, fake=fake)
+    did = pipeline.create_problem("投资", PROBLEM_WITH_MONEY)
+    with pytest.raises(PipelineError) as excinfo:
+        pipeline.analyze(did, structured=True)
+    assert excinfo.value.code == "analysis.schema_invalid"
+    assert "user_fact requires a source_quote" in excinfo.value.message
+    assert calls["count"] == 1
+    assert pipeline._find(did, "analysis.structured") is None
+
+
+def test_user_fact_fabricated_quote_rejected(tmp_path):
+    # quote supplied but does NOT exist in the user's text
+    def fake(prompt, cancel_check=None):
+        return {"content": json.dumps(
+            _read_with_user_fact("你有 100 万元存款",
+                                 quote="我目前存款 100 万元"),
+            ensure_ascii=False), "usage": {}}
+
+    pipeline, calls = make_pipeline(tmp_path, fake=fake)
+    did = pipeline.create_problem("投资", PROBLEM_WITH_MONEY)
+    with pytest.raises(PipelineError) as excinfo:
+        pipeline.analyze(did, structured=True)
+    assert excinfo.value.code == "analysis.schema_invalid"
+    assert "does not exist in the user's problem text" in excinfo.value.message
+    assert pipeline._find(did, "analysis.structured") is None
+
+
+def test_user_fact_fabricated_figures_rejected_via_quote(tmp_path):
+    # invented rates / headcounts / deadlines labeled user_fact: the quote
+    # cannot exist in the user text (the user never wrote them)
+    fabricated = [
+        "该产品历史年化收益率 12%",
+        "已有 3000 人购买该产品",
+        "产品将在 3 个月内清盘",
+    ]
+    for text in fabricated:
+        def fake(prompt, cancel_check=None, text=text):
+            return {"content": json.dumps(
+                _read_with_user_fact(text, quote=text), ensure_ascii=False),
+                "usage": {}}
+
+        pipeline, _calls = make_pipeline(tmp_path, fake=fake)
+        did = pipeline.create_problem("投资", PROBLEM_WITH_MONEY)
+        with pytest.raises(PipelineError) as excinfo:
+            pipeline.analyze(did, structured=True)
+        assert excinfo.value.code == "analysis.schema_invalid", text
+        assert pipeline._find(did, "analysis.structured") is None
+
+
+def test_user_fact_real_quote_with_figure_and_unit_accepted(tmp_path):
+    # a genuine sentence from the problem, figure quoted WITH its unit —
+    # legal and persisted
+    def fake(prompt, cancel_check=None):
+        calls["count"] += 1
+        return {"content": json.dumps(
+            _read_with_user_fact("家庭月开支约 2 万元",
+                                 quote="家庭月开支 2 万元"),
+            ensure_ascii=False), "usage": {}}
+
+    pipeline, calls = make_pipeline(tmp_path, fake=fake)
+    did = pipeline.create_problem("投资", PROBLEM_WITH_MONEY)
+    state = pipeline.analyze(did, structured=True)
+    assert calls["count"] == 1
+    assert state["analysis"]["revision"] == 1
+
+
+def test_user_fact_supplement_quote_wrong_sequence_rejected(tmp_path):
+    # supplement-sourced quote must reference the confirmed supplement
+    def fake(prompt, cancel_check=None):
+        return {"content": json.dumps(
+            _read_with_user_fact("帮手已到位", quote="住家帮手已到位",
+                                 skind="supplement", seq=99),
+            ensure_ascii=False), "usage": {}}
+
+    pipeline, calls = make_pipeline(tmp_path, fake=fake)
+    did = pipeline.create_problem("投资", PROBLEM_WITH_MONEY)
+    pipeline.supplement(did, "住家帮手已到位")
+    seq = [e for e in pipeline._read_events(did)
+           if e["type"] == "supplement.recorded"][0]["sequence"]
+    assert seq != 99
+    with pytest.raises(PipelineError) as excinfo:
+        pipeline.analyze(did, structured=True, supplement_sequence=seq)
+    assert excinfo.value.code == "analysis.schema_invalid"
+    assert "does not exist" in excinfo.value.message
+
+
+def test_user_fact_supplement_quote_accepted(tmp_path):
+    def fake(prompt, cancel_check=None):
+        return {"content": json.dumps(
+            _read_with_user_fact("住家帮手已到位", quote="住家帮手已到位",
+                                 skind="supplement", seq=None),
+            ensure_ascii=False), "usage": {}}
+
+    pipeline, calls = make_pipeline(tmp_path, fake=fake)
+    did = pipeline.create_problem("投资", PROBLEM_WITH_MONEY)
+    pipeline.supplement(did, "住家帮手已到位")
+    seq = [e for e in pipeline._read_events(did)
+           if e["type"] == "supplement.recorded"][0]["sequence"]
+    # provider returns the right sequence at call time
+    def fake2(prompt, cancel_check=None):
+        return {"content": json.dumps(
+            _read_with_user_fact("住家帮手已到位", quote="住家帮手已到位",
+                                 skind="supplement", seq=seq),
+            ensure_ascii=False), "usage": {}}
+
+    pipeline._provider_call = fake2
+    state = pipeline.analyze(did, structured=True, supplement_sequence=seq)
+    assert state["analysis"]["based_on_supplement_sequence"] == seq
+
+
+def test_user_fact_source_fields_only_valid_on_user_fact():
+    # model_inference/unverified items may not carry source fields
+    bad = {**READ_ZH, "known_basis": [
+        {"text": "市场波动可能加大", "kind": "model_inference",
+         "source_quote": "市场波动", "source_kind": "problem"}]}
+    errors = validate_provider_read(bad)
+    assert any("source fields are only valid on user_fact" in e
+               for e in errors)
+
+
+def test_user_fact_http_typed_error_zero_persistence(tmp_path, monkeypatch):
+    monkeypatch.delenv("NERAL_A_FIXTURE_PATH", raising=False)
+    client, headers, state = _bootstrap_client(tmp_path)
+    r = client.post("/api/v1/threads", json={"problem": PROBLEM_WITH_MONEY},
+                    headers=headers)
+    thread_id = r.json()["thread_id"]
+    state.pipeline._provider_call = lambda p, c=None: {
+        "content": json.dumps(
+            _read_with_user_fact("你在银行有 100 万元存款",
+                                 quote="我目前存款 100 万元"),
+            ensure_ascii=False),
+        "usage": {"total_tokens": 1}}
+    r = client.post(f"/api/v1/threads/{thread_id}/analyze",
+                    json={"structured": True}, headers=headers)
+    assert r.status_code == 502
+    body = r.json()
+    assert body["error"]["code"] == "analysis.schema_invalid"
+    assert "source_quote" in body["error"]["message"]
+    # zero analysis events persisted
+    assert state.pipeline._find(thread_id, "analysis.structured") is None
+
+
+# ---- R3 §3: review prompt must carry the real outcome ---------------------
+
+def test_review_prompt_contains_decision_outcome_and_analysis_sentinels(tmp_path):
+    # one unique sentinel per field; each must reach the prompt and none
+    # may be substituted by another
+    decision_sentinel = "DECISION-SENTINEL-X7Q"
+    outcome_sentinel = "OUTCOME-SENTINEL-Q9W"
+    analysis_sentinels = {
+        "judgment": "SENTINEL-JUDGMENT-A1B2",
+        "premise": "SENTINEL-PREMISE-C3D4",
+        "recommendation_summary": "SENTINEL-REC-E5F6",
+    }
+    prompts = []
+
+    def fake(prompt, cancel_check=None):
+        prompts.append(prompt)
+        if "Review the recorded" in prompt:
+            return {"content": "review ok", "usage": {}}
+        return {"content": json.dumps({**READ_ZH, **analysis_sentinels},
+                                       ensure_ascii=False),
+                "usage": {}}
+
+    pipeline, _calls = make_pipeline(tmp_path, fake=fake)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)
+    pipeline.decide(did, decision_sentinel)
+    pipeline.outcome(did, outcome_sentinel)
+    pipeline.review(did)
+    review_prompt = prompts[-1]
+    # decision sentinel present and not replaced by another field
+    assert decision_sentinel in review_prompt
+    # outcome sentinel present (R3: the recorded outcome enters the prompt)
+    assert outcome_sentinel in review_prompt
+    # analysis sentinels present
+    for sentinel in analysis_sentinels.values():
+        assert sentinel in review_prompt, sentinel
+    # no field substituted for another: each sentinel appears exactly once
+    for sentinel in (decision_sentinel, outcome_sentinel,
+                     *analysis_sentinels.values()):
+        assert review_prompt.count(sentinel) == 1, sentinel
+
+
+# ---- R3 §4: receipt recovery must not swallow an explicit request ----------
+
+def _crash_after_receipt(tmp_path):
+    """Run one analyze that dies at the commit point, leaving a durable
+    RECEIPT_READY journal + result blob (no event yet)."""
+    from storage.filesystem.neral_vault import io_durable
+
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    real_append_line = io_durable.append_line
+    state = {"calls": 0}
+
+    def flaky(*args, **kwargs):
+        state["calls"] += 1
+        if state["calls"] == 1:
+            raise OSError("simulated crash at the commit point")
+        return real_append_line(*args, **kwargs)
+
+    import storage.filesystem.neral_vault.coordinator as coord_mod
+    original = coord_mod.io_durable.append_line
+    coord_mod.io_durable.append_line = flaky
+    try:
+        with pytest.raises(PipelineError) as excinfo:
+            pipeline.analyze(did, structured=True)
+        assert excinfo.value.code == "storage.commit_interrupted"
+    finally:
+        coord_mod.io_durable.append_line = original
+    return pipeline, calls, did
+
+
+def test_receipt_recovery_with_explicit_angle_returns_pending_request(tmp_path):
+    pipeline, calls, did = _crash_after_receipt(tmp_path)
+    # recovery first (no second call), but the explicit angle request is
+    # NOT swallowed: the state carries a machine-readable pending_request
+    state = pipeline.analyze(did, structured=True, angle="现金流视角")
+    assert calls["count"] == 1  # recovered, no new billed call
+    assert state["recovered_from_receipt"] is True
+    pending = state["pending_request"]
+    assert pending["reason"] == "recovered_receipt_precedes_request"
+    assert pending["angle"] == "现金流视角"
+    assert state["analysis"]["revision"] == 1
+    # the follow-up analyze (journal now clean) creates the new revision
+    state2 = pipeline.analyze(did, structured=True, angle="现金流视角")
+    assert calls["count"] == 2
+    assert state2["analysis"]["revision"] == 2
+    assert state2["analysis"]["angle"] == "现金流视角"
+
+
+def test_receipt_recovery_with_explicit_supplement_returns_pending(tmp_path):
+    pipeline, calls, did = _crash_after_receipt(tmp_path)
+    pipeline.supplement(did, "我拿到了一份远程 offer")
+    seq = [e for e in pipeline._read_events(did)
+           if e["type"] == "supplement.recorded"][0]["sequence"]
+    state = pipeline.analyze(did, structured=True, supplement_sequence=seq)
+    assert calls["count"] == 1  # no second billed call
+    assert state["pending_request"]["supplement_sequence"] == seq
+    assert "pending_request" in state
+
+
+def test_http_analyze_confirmation_flag_surfaces_disclosure(tmp_path, monkeypatch):
+    monkeypatch.delenv("NERAL_A_FIXTURE_PATH", raising=False)
+    client, headers, state = _bootstrap_client(tmp_path)
+
+    class Death(BaseException):
+        pass
+
+    state.pipeline._provider_call = lambda p, c=None: (_ for _ in ()).throw(Death())
+    r = client.post("/api/v1/threads", json={"problem": PROBLEM_ZH},
+                    headers=headers)
+    thread_id = r.json()["thread_id"]
+    with pytest.raises(Death):
+        client.post(f"/api/v1/threads/{thread_id}/analyze",
+                    json={"structured": True}, headers=headers)
+    state.pipeline._provider_call = lambda p, c=None: {
+        "content": json.dumps(READ_ZH, ensure_ascii=False),
+        "usage": {"total_tokens": 1}}
+    # without confirmation: stable typed disclosure, no second call
+    r = client.post(f"/api/v1/threads/{thread_id}/analyze",
+                    json={"structured": True}, headers=headers)
+    assert r.status_code == 409
+    assert r.json()["error"]["code"] == "provider.possibly_charged_result_not_saved"
+    # with the explicit confirmation: the analysis proceeds
+    r = client.post(f"/api/v1/threads/{thread_id}/analyze",
+                    json={"structured": True,
+                          "confirm_possibly_charged": True},
+                    headers=headers)
+    assert r.status_code == 200
+    assert r.json()["analysis"]["revision"] == 1
+
+
+# ---- R3 §6: analysis blob integrity ----------------------------------------
+
+def _completed_thread(tmp_path):
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)
+    return pipeline, calls, did
+
+
+def _analysis_blob_path(pipeline, did):
+    event = pipeline._find(did, "analysis.structured")
+    digest = event["payload"]["result_sha256"]
+    return (pipeline.vault_root / "decisions" / did
+            / "analyses" / f"{digest}.json"), digest
+
+
+def test_missing_analysis_blob_typed_error(tmp_path):
+    pipeline, _calls, did = _completed_thread(tmp_path)
+    blob, _digest = _analysis_blob_path(pipeline, did)
+    blob.unlink()
+    with pytest.raises(PipelineError) as excinfo:
+        pipeline.thread_state(did)
+    assert excinfo.value.code == "storage.analysis_blob_integrity"
+    report = pipeline.doctor()
+    assert report["healthy"] is False
+    assert report["analysis_blobs"]["missing"] == 1
+
+
+def test_corrupt_analysis_blob_typed_error(tmp_path):
+    pipeline, _calls, did = _completed_thread(tmp_path)
+    blob, _digest = _analysis_blob_path(pipeline, did)
+    blob.write_bytes(b"{not json")
+    with pytest.raises(PipelineError) as excinfo:
+        pipeline.thread_state(did)
+    assert excinfo.value.code == "storage.analysis_blob_integrity"
+    report = pipeline.doctor()
+    assert report["healthy"] is False
+    assert report["analysis_blobs"]["corrupt"] == 1
+
+
+def test_digest_mismatch_analysis_blob_typed_error(tmp_path):
+    pipeline, _calls, did = _completed_thread(tmp_path)
+    blob, _digest = _analysis_blob_path(pipeline, did)
+    stored = json.loads(blob.read_bytes())
+    stored["read"]["judgment"] = "tampered judgment"
+    blob.write_text(json.dumps(stored, ensure_ascii=False))
+    with pytest.raises(PipelineError) as excinfo:
+        pipeline.thread_state(did)
+    assert excinfo.value.code == "storage.analysis_blob_integrity"
+    report = pipeline.doctor()
+    assert report["healthy"] is False
+    assert report["analysis_blobs"]["digest_mismatch"] == 1
+
+
+def test_blob_integrity_blocks_review_empty_prompt(tmp_path):
+    # a corrupted blob must fail review with a typed error rather than
+    # sending an empty analysis to the provider
+    pipeline, _calls, did = _completed_thread(tmp_path)
+    pipeline.decide(did, "先接兼职")
+    pipeline.outcome(did, "试点顺利")
+    blob, _digest = _analysis_blob_path(pipeline, did)
+    blob.write_bytes(b"{broken")
+    with pytest.raises(PipelineError) as excinfo:
+        pipeline.review(did)
+    assert excinfo.value.code == "storage.analysis_blob_integrity"

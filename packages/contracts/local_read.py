@@ -19,15 +19,36 @@ R1 contract-consistency guarantees (LOCAL-P1-UX-PARITY-01-R1):
   missing, null, or a mismatched tag (a Chinese question answered with
   language=en) are all contract failures (R2). Without a pipeline
   context the field stays optional, exactly as the JSON Schema says;
-- precision guard (R2): percentages, x/10 or x/100 scores, explicit
-  score wording, headcounts (N 人/名/位), age (N 岁), deadlines
-  (N 天/周/个月内, M月D日前), bare decimals (0.75), and confidence-worded
-  numbers are rejected unless the SAME string carries a hedge/range
-  marker. The R0 "number appears in the user's text" token exemption is
-  REMOVED — a user's "34 岁" does not legalize "34%" or "访谈 34 人".
-  Exact figures are legal ONLY inside known_basis items of kind
-  ``user_fact``; prose restatement of a user number must carry a hedge
-  marker like other figures.
+
+R3 user_fact verifiable-source rule (LOCAL-P1-UX-PARITY-01-R3):
+- with the pipeline context ``user_inputs`` (problem / angle /
+  confirmed supplements — the exact texts the prompt was built from),
+  every ``known_basis`` item of kind ``user_fact`` MUST carry
+  ``source_quote`` + ``source_kind`` (+ ``source_input_sequence`` for
+  supplements) whose quote verbatim exists in the referenced user text;
+- every precise figure in the item text must appear in the quote
+  TOGETHER WITH its unit (numbers are never legalized by a bare digit
+  match);
+- a user_fact without a provable quote is a contract failure
+  (``analysis.schema_invalid``); the provider's ``kind`` label alone
+  never exempts the precision guard;
+- items that cannot be proven must be ``model_inference`` or
+  ``unverified`` (and then follow the precision guard like all
+  non-user_fact text).
+
+R3 precision guard (per-figure hedges):
+- percentages recognize ASCII ``%`` AND full-width ``％``;
+- English hedge markers match on word boundaries only (``Orange`` and
+  ``strange`` never satisfy ``range``);
+- a hedge marker only clears the precise figure in ITS OWN clause
+  (clauses split on sentence/comma punctuation): one hedged figure never
+  legalizes another unhedged figure in the same string;
+- pattern classes: percentages, x/10 or x/100 scores, explicit score
+  wording, headcounts (N 人/名/位), age (N 岁), deadlines (N 天/周/个月内,
+  M月D日前), bare decimals (0.75), and confidence-worded numbers. Exact
+  figures are legal ONLY inside known_basis items of kind ``user_fact``
+  (with the verifiable-source rule above); prose restatement of a user
+  number must carry a hedge marker like other figures.
 
 HARD vs SOFT guarantee boundary (disclosed): the precision guard is a
 hard guarantee ONLY for the pattern classes listed above; numbers in
@@ -112,10 +133,10 @@ FIELD_SPECS: tuple[dict[str, Any], ...] = (
 # --- precision guard patterns (Arabic-numeral forms only; see module
 # docstring for the hard/soft boundary) ------------------------------------
 _PRECISION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("percentage", re.compile(r"\d+(?:\.\d+)?\s*%")),
+    ("percentage", re.compile(r"\d+(?:\.\d+)?\s*[％%]")),
     ("score-fraction", re.compile(r"\b\d+(?:\.\d+)?\s*/\s*(?:10|100)\b")),
     ("score-worded", re.compile(
-        r"(?:评分|得分|打分|score)[^\d%]{0,6}\d+(?:\.\d+)?", re.IGNORECASE)),
+        r"(?:评分|得分|打分|score)[^\d%％]{0,6}\d+(?:\.\d+)?", re.IGNORECASE)),
     ("headcount", re.compile(r"\d+\s*(?:人|名|位)")),
     ("age", re.compile(r"\d+\s*岁")),
     ("deadline-relative", re.compile(
@@ -124,13 +145,23 @@ _PRECISION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("decimal-confidence", re.compile(r"\b0\.\d+\b")),
     ("confidence-worded", re.compile(
         r"(?:置信度|把握|信心|概率|confidence|probability|certainty)"
-        r"[^\d%]{0,8}\d+(?:\.\d+)?", re.IGNORECASE)),
+        r"[^\d%％]{0,8}\d+(?:\.\d+)?", re.IGNORECASE)),
 )
-_HEDGE_MARKERS = (
+# R3: hedges bind PER FIGURE. A hedge marker only clears the precise figure
+# that sits in the SAME clause (clauses split on sentence/comma punctuation);
+# a hedge elsewhere in the string no longer legalizes every number in it.
+_HEDGE_MARKERS_ZH = (
     "约", "左右", "大致", "大概", "范围", "区间", "量级", "估算", "估计",
-    "建议范围", "roughly", "approximately", "approx", "about ", "range",
-    "estimate", "order of", "suggested",
 )
+# English markers match on WORD BOUNDARIES only: `Orange`/`strange` must
+# never satisfy `range` (R3).
+_HEDGE_MARKERS_EN = re.compile(
+    r"\b(?:roughly|approximately|approx|about|range|ranges|ranging|estimate"
+    r"|estimates|estimated|order\s+of|suggested)\b", re.IGNORECASE)
+# Clause boundaries for hedge scoping (CJK + Latin sentence/clause
+# punctuation and newlines). A figure is hedged only if its clause carries
+# a hedge marker.
+_CLAUSE_SPLIT = re.compile(r"[，。；！？、,;!?…\n]")
 def normalize_language_tag(tag: str) -> str | None:
     trimmed = tag.strip()
     if not _LANGUAGE_RE.match(trimmed):
@@ -170,11 +201,22 @@ def parse_provider_read(content: str | bytes) -> dict:
 def validate_provider_read(
     obj: Any,
     expected_language: str | None = None,
+    user_inputs: dict | None = None,
 ) -> list[str]:
     """Validate the provider-facing shape (everything except provenance).
 
     Returns a list of stable error strings; empty means valid. Never
     raises — missing/null optional fields produce errors, not KeyError.
+
+    R3: ``user_inputs`` (the pipeline context) is ``{"problem": str,
+    "angle": str, "supplements": {sequence: text}}`` — the exact user
+    texts the prompt was built from. In that context every
+    ``known_basis`` item of kind ``user_fact`` MUST carry a verifiable
+    ``source_quote`` (+ ``source_kind``, and ``source_input_sequence``
+    for supplements) that actually exists in the referenced input, with
+    each precise figure quoted together with its unit. An unprovable
+    user_fact is a contract failure; the provider's ``kind`` label alone
+    never exempts the precision guard.
     """
     errors: list[str] = []
     if not isinstance(obj, dict):
@@ -223,6 +265,8 @@ def validate_provider_read(
             errors.extend(_string_list_errors(value, key, spec["max_items"]))
         elif kind == "basis":
             errors.extend(_basis_errors(value, spec["max_items"]))
+
+    errors.extend(_user_fact_source_errors(obj["known_basis"], user_inputs))
 
     # R2: in the pipeline validation context (expected_language given)
     # the language field is REQUIRED and must match — missing, null, or
@@ -299,13 +343,14 @@ def validate_stored_read(obj: Any) -> list[str]:
 def parse_and_validate(
     content: str | bytes,
     expected_language: str | None = None,
+    user_inputs: dict | None = None,
 ) -> tuple[dict | None, list[str]]:
     """Combined strict parse + provider-shape validation."""
     try:
         obj = parse_provider_read(content)
     except ValueError as exc:
         return None, [f"invalid JSON: {exc}"]
-    errors = validate_provider_read(obj, expected_language)
+    errors = validate_provider_read(obj, expected_language, user_inputs)
     if errors:
         return None, errors
     return obj, []
@@ -327,6 +372,10 @@ def _string_list_errors(value: Any, key: str, limit: int) -> list[str]:
     return errors
 
 
+BASIS_SOURCE_KEYS = ("source_quote", "source_kind", "source_input_sequence")
+SOURCE_KIND_VALUES = ("problem", "angle", "supplement")
+
+
 def _basis_errors(value: Any, limit: int) -> list[str]:
     if not isinstance(value, list):
         return ["known_basis must be an array"]
@@ -334,8 +383,14 @@ def _basis_errors(value: Any, limit: int) -> list[str]:
     if len(value) > limit:
         errors.append(f"known_basis exceeds {limit} items")
     for item in value:
-        if not isinstance(item, dict) or set(item.keys()) != {"text", "kind"}:
-            errors.append("known_basis items must be objects with exactly text/kind")
+        if not isinstance(item, dict):
+            errors.append("known_basis items must be objects with text/kind")
+            continue
+        extra = set(item.keys()) - {"text", "kind"} - set(BASIS_SOURCE_KEYS)
+        if extra:
+            errors.append(
+                "known_basis items may only carry text/kind plus "
+                "source_quote/source_kind/source_input_sequence")
             continue
         text = item["text"]
         if not isinstance(text, str) or not text.strip():
@@ -344,30 +399,126 @@ def _basis_errors(value: Any, limit: int) -> list[str]:
             errors.append(f"known_basis text exceeds {MAX_BASIS_TEXT_LENGTH} characters")
         if item["kind"] not in BASIS_KINDS:
             errors.append("known_basis kind must be user_fact|model_inference|unverified")
+        # structural shape of the R3 source fields
+        quote = item.get("source_quote")
+        if "source_quote" in item \
+                and (not isinstance(quote, str) or not quote.strip()
+                     or len(quote) > MAX_BASIS_TEXT_LENGTH):
+            errors.append("source_quote must be a non-empty string of at "
+                          f"most {MAX_BASIS_TEXT_LENGTH} characters")
+        skind = item.get("source_kind")
+        if "source_kind" in item and skind not in SOURCE_KIND_VALUES:
+            errors.append("source_kind must be problem|angle|supplement")
+        seq = item.get("source_input_sequence")
+        if "source_input_sequence" in item \
+                and (not isinstance(seq, int) or isinstance(seq, bool)
+                     or seq < 1):
+            errors.append("source_input_sequence must be a positive integer")
+        if item.get("kind") != "user_fact" \
+                and set(item.keys()) & set(BASIS_SOURCE_KEYS):
+            errors.append("source fields are only valid on user_fact items")
     return errors
 
 
-def _has_hedge(text: str) -> bool:
-    lowered = text.lower()
-    return any(marker in lowered for marker in _HEDGE_MARKERS)
+def _figure_spans(text: str) -> list[str]:
+    """ALL precise-figure matches (hedged or not) — used to require that
+    a user_fact's figures are quoted together with their units."""
+    spans: list[str] = []
+    for _, pattern in _PRECISION_PATTERNS:
+        spans.extend(m.group(0) for m in pattern.finditer(text))
+    return spans
+
+
+def _user_fact_source_errors(value: Any, user_inputs: dict | None) -> list[str]:
+    """R3 verifiable-source rule for user_fact basis items.
+
+    With a pipeline context (``user_inputs``), every user_fact MUST carry
+    source_quote/source_kind whose quote actually exists in the
+    referenced user text, and every precise figure in the item text must
+    appear in the quote together with its unit. Without a context (stored
+    reads being re-validated) only the structural shape applies.
+    """
+    if not isinstance(value, list) or user_inputs is None:
+        return []
+    errors: list[str] = []
+    supplements = user_inputs.get("supplements") or {}
+    for index, item in enumerate(value):
+        if not isinstance(item, dict) or item.get("kind") != "user_fact":
+            continue
+        where = f"known_basis[{index}]"
+        quote = item.get("source_quote")
+        if not isinstance(quote, str) or not quote.strip():
+            errors.append(f"{where}: user_fact requires a source_quote "
+                          f"proving it came from the user's own text; "
+                          f"unprovable claims must be model_inference or "
+                          f"unverified")
+            continue
+        skind = item.get("source_kind")
+        if skind not in SOURCE_KIND_VALUES:
+            errors.append(f"{where}: user_fact requires source_kind "
+                          f"(problem|angle|supplement)")
+            continue
+        if skind == "supplement":
+            seq = item.get("source_input_sequence")
+            if not isinstance(seq, int) or isinstance(seq, bool):
+                errors.append(f"{where}: supplement-sourced user_fact "
+                              f"requires source_input_sequence")
+                continue
+            source_text = str(supplements.get(seq, ""))
+        else:
+            source_text = str(user_inputs.get(skind, "") or "")
+        quote_trimmed = quote.strip()
+        if quote_trimmed not in source_text:
+            errors.append(f"{where}: source_quote does not exist in the "
+                          f"user's {skind} text")
+            continue
+        # precise figures must be quoted WITH their units
+        for span in _figure_spans(str(item.get("text", ""))):
+            if span not in quote_trimmed:
+                errors.append(
+                    f"{where}: precise figure ({span.strip()}) is not "
+                    f"covered by the quoted user text")
+    return errors
+
+
+def _clause_has_hedge(clause: str) -> bool:
+    """A hedge marker inside THIS clause (CJK substring or EN word)."""
+    if any(marker in clause for marker in _HEDGE_MARKERS_ZH):
+        return True
+    return bool(_HEDGE_MARKERS_EN.search(clause))
+
+
+def _unhedged_figure_spans(text: str) -> list[str]:
+    """Precise-figure matches whose own clause carries no hedge marker.
+
+    R3: each figure is judged in its own clause — one hedged figure never
+    legalizes another unhedged one in the same string, and a hedge in a
+    different clause is irrelevant.
+    """
+    spans: list[str] = []
+    for _, pattern in _PRECISION_PATTERNS:
+        for match in pattern.finditer(text):
+            span = match.group(0)
+            clause = _CLAUSE_SPLIT.split(text[:match.start()])[-1] \
+                + span + _CLAUSE_SPLIT.split(text[match.end():])[0]
+            if not _clause_has_hedge(clause):
+                spans.append(span)
+    return spans
 
 
 def _precision_errors(text: Any, where: str) -> list[str]:
     """Hard precision guard for the pattern classes above.
 
-    A match passes ONLY when the string carries a hedge/range marker.
-    Chinese numeral quantities are NOT matched here — that gap is the
-    disclosed soft boundary, not a hard guarantee.
+    A match passes ONLY when ITS OWN clause carries a hedge/range marker
+    (R3). Chinese numeral quantities are NOT matched here — that gap is
+    the disclosed soft boundary, not a hard guarantee.
     """
     if not isinstance(text, str):
         return []
-    matches = [m.group(0) for _, pattern in _PRECISION_PATTERNS
-               if (m := pattern.search(text))]
-    if not matches:
+    spans = _unhedged_figure_spans(text)
+    if not spans:
         return []
-    if _has_hedge(text):
-        return []
-    shown = "；".join(m.strip() for m in matches)
+    shown = "；".join(s.strip() for s in spans)
     return [f"{where}: unhedged precise figure ({shown}) — exact figures "
             f"are only allowed in known_basis user_fact items or with an "
             f"explicit hedge/range marker"]
