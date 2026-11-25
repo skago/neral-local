@@ -382,23 +382,32 @@ def _basis_errors(value: Any, limit: int) -> list[str]:
     errors: list[str] = []
     if len(value) > limit:
         errors.append(f"known_basis exceeds {limit} items")
-    for item in value:
+    for index, item in enumerate(value):
+        where = f"known_basis[{index}]"
         if not isinstance(item, dict):
-            errors.append("known_basis items must be objects with text/kind")
+            errors.append(f"{where}: must be an object with text/kind")
             continue
-        extra = set(item.keys()) - {"text", "kind"} - set(BASIS_SOURCE_KEYS)
+        keys = set(item.keys())
+        extra = keys - {"text", "kind"} - set(BASIS_SOURCE_KEYS)
         if extra:
             errors.append(
-                "known_basis items may only carry text/kind plus "
+                f"{where}: may only carry text/kind plus "
                 "source_quote/source_kind/source_input_sequence")
+            continue
+        # R4 fail-closed: verify the REQUIRED keys exist BEFORE any field
+        # access — a provider JSON with {}, null fields, arrays, wrong
+        # types, or missing text/kind can never raise KeyError/TypeError;
+        # everything returns a stable validation error.
+        if "text" not in keys or "kind" not in keys:
+            errors.append(f"{where}: requires both text and kind")
             continue
         text = item["text"]
         if not isinstance(text, str) or not text.strip():
-            errors.append("known_basis text must be a non-empty string")
+            errors.append(f"{where}: text must be a non-empty string")
         elif len(text) > MAX_BASIS_TEXT_LENGTH:
-            errors.append(f"known_basis text exceeds {MAX_BASIS_TEXT_LENGTH} characters")
+            errors.append(f"{where}: text exceeds {MAX_BASIS_TEXT_LENGTH} characters")
         if item["kind"] not in BASIS_KINDS:
-            errors.append("known_basis kind must be user_fact|model_inference|unverified")
+            errors.append(f"{where}: kind must be user_fact|model_inference|unverified")
         # structural shape of the R3 source fields
         quote = item.get("source_quote")
         if "source_quote" in item \

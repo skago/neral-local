@@ -1418,3 +1418,69 @@ def test_blob_integrity_blocks_review_empty_prompt(tmp_path):
     with pytest.raises(PipelineError) as excinfo:
         pipeline.review(did)
     assert excinfo.value.code == "storage.analysis_blob_integrity"
+
+
+# ---- R4: basis structural validation fails closed (three layers) ---------
+
+import urllib.parse
+
+BAD_BASIS_CASES = {
+    "empty-object": [{}],
+    "missing-text": [{"kind": "user_fact"}],
+    "missing-kind": [{"text": "片段"}],
+    "null-item": [None],
+    "array-item": [["text", "user_fact"]],
+    "number-item": [42],
+    "string-item": ["user_fact"],
+    "text-null": [{"text": None, "kind": "user_fact"}],
+    "kind-null": [{"text": "片段", "kind": None}],
+    "text-number": [{"text": 5, "kind": "user_fact"}],
+    "kind-number": [{"text": "片段", "kind": 7}],
+    "kind-empty": [{"text": "片段", "kind": ""}],
+    "kind-wrong": [{"text": "片段", "kind": "expert_opinion"}],
+    "text-whitespace": [{"text": "   ", "kind": "user_fact"}],
+    "extra-field": [{"text": "片段", "kind": "user_fact", "score": 1}],
+}
+
+
+def _read_with_basis(basis):
+    return {**READ_ZH, "known_basis": basis}
+
+
+def test_validator_basis_bad_shapes_fail_closed():
+    for name, basis in BAD_BASIS_CASES.items():
+        errors = validate_provider_read(_read_with_basis(basis))
+        assert errors, f"{name} must produce validation errors"
+        assert not any("Traceback" in e for e in errors), name
+
+
+def test_pipeline_basis_bad_shapes_typed_error_zero_persist(tmp_path):
+    for name, basis in BAD_BASIS_CASES.items():
+        def fake(prompt, cancel_check=None, _b=basis):
+            calls["count"] += 1
+            return {"content": json.dumps(
+                _read_with_basis(_b), ensure_ascii=False), "usage": {}}
+        pipeline, calls = make_pipeline(tmp_path, fake=fake)
+        did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+        with pytest.raises(PipelineError) as excinfo:
+            pipeline.analyze(did, structured=True)
+        assert excinfo.value.code == "analysis.schema_invalid", name
+        assert excinfo.value.status == 502
+        assert pipeline._find(did, "analysis.structured") is None, name
+        assert len(pipeline._read_events(did)) == 1, name  # zero analysis events
+
+
+def test_http_basis_bad_shapes_typed_502(tmp_path, monkeypatch):
+    monkeypatch.delenv("NERAL_A_FIXTURE_PATH", raising=False)
+    for name, basis in BAD_BASIS_CASES.items():
+        client, headers, state = _bootstrap_client(tmp_path)
+        r = client.post("/api/v1/threads", json={"problem": PROBLEM_ZH},
+                        headers=headers)
+        thread_id = r.json()["thread_id"]
+        state.pipeline._provider_call = lambda p, c=None, _b=basis: {
+            "content": json.dumps(_read_with_basis(_b), ensure_ascii=False),
+            "usage": {}}
+        r = client.post(f"/api/v1/threads/{thread_id}/analyze",
+                        json={"structured": True}, headers=headers)
+        assert r.status_code == 502, name
+        assert r.json()["error"]["code"] == "analysis.schema_invalid", name
