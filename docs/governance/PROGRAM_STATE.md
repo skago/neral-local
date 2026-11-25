@@ -32,7 +32,7 @@ LOCAL-P0-CAP: IMPLEMENTED — G-CAP GATE PASS (M4 Pro proxy, OD-P0-CAP-01)
 G-CAP: GATE_PASS — DEEPSEEK ENGINEERING GATE (M4 Pro proxy per OD-P0-CAP-01)
 G-X: GATE_PASS — DEEPSEEK INDEPENDENT REVIEW (hard boundaries + promotion manifests)
 LOCAL-P1-MVP: IMPLEMENTING (local self-use line, OD-P1-LOCAL-01)
-LOCAL-P1-UX-PARITY-01: R5_REMEDIATION_IMPLEMENTED (OD-P1-UX-01/-R1/-R2/-R4/-R5; evidence bound at docs/evidence/runs/2026-11-25-ui-parity-01-R5/; no Gate change)
+LOCAL-P1-UX-PARITY-01: R6_REMEDIATION_IMPLEMENTED (OD-P1-UX-01/-R1/-R2/-R4/-R5/-R6; evidence bound at docs/evidence/runs/2026-11-26-ui-parity-01-R6/; no Gate change)
 LOCAL-RC-01: NOT_STARTED
 OD-1/2/4/5/6: APPROVED
 OD-3: DEFERRED_TO_P0_B — authorized under the OD-P0-B-LOCAL-01 budget cap
@@ -956,6 +956,37 @@ read-only structure validator searches for these legacy substrings on
   negative fixture). The R5 evidence run at
   `docs/evidence/runs/2026-11-25-ui-parity-01-R5/` binds the R5
   candidate commit; this record does not self-reference SHAs.
+- R6 (OD-P1-UX-01-R6, 2026-11-26): Owner ruled the R5 candidate
+  e3d7aa0 NEEDS_REPAIR — a confirmation was not bound to the specific
+  charged marker being accepted (any confirm consumed every charged
+  marker; stale/unknown identities were indistinguishable from live
+  ones), replay contexts were not schema-validated, request/context
+  comparison was asymmetric, lifecycle cleanup left intent sidecars
+  behind, and recovery progress was driven by the global busy flag.
+  R6, append-only with six exact subjects: confirmations are bound to
+  ONE live marker by the server-returned `confirmation_marker`
+  identity (strict membership against the loaded set; missing/unknown/
+  reused/malformed/path-like identities and confirm-without-marker are
+  typed `recovery.confirmation_stale` 409 with zero calls; only the
+  selected marker is consumed; a failed atomic consume stops typed with
+  zero calls; concurrent/sequential duplicates get one call/revision
+  and a typed loser); replay contexts carry an EXACT schema (strict
+  field set and types, booleans rejected as integers, idempotency key
+  consistent with decision/revision, replay revision equal to the next
+  persisted revision, intent sidecars themselves rejected on unknown
+  keys) and invalid contexts are context-less, never stringified; the
+  request/context comparison is symmetric (saved-null vs supplied,
+  saved vs missing, saved vs different — all typed 422 with zero calls)
+  and the server-persisted context is the sole prompt authority;
+  receipt roll-forwards and successful analyses remove their intent
+  sidecars; the Web layer validates marker payloads defensively
+  (malformed contexts degrade to null and render a generic note
+  without crashing React); recovery progress is action-specific
+  (`recovery-confirm`/`recovery-resume`/null) with a client-side
+  double-click guard while server-side binding stays authoritative.
+  The R6 evidence run at `docs/evidence/runs/2026-11-26-ui-parity-01-R6/`
+  binds the R6 candidate commit; this record does not self-reference
+  SHAs.
 - Boundaries unchanged: no Gate state changes, no claim of complete SaaS
   parity; About Me / long-term-understanding surfaces and provenance
   beyond `long_term_context_used=false` remain LOCAL-P1-UX-PARITY-02.

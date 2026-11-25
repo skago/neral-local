@@ -950,7 +950,17 @@ class DecisionPipeline:
                 or intent.get("idempotency_key") != key \
                 or intent.get("schema") != READ_SCHEMA_VERSION:
             return None
-        # R6: exact-schema validation — anything malformed is context-
+        # R6: the sidecar itself must have EXACTLY the expected keys —
+        # unknown fields mean the sidecar cannot be trusted (its
+        # provenance/shape is broken), so the context is not constructed
+        # from it at all (silently dropping unknown keys would hide
+        # corruption).
+        allowed_intent_keys = {"code", "schema", "angle",
+                               "supplement_sequence", "revision",
+                               "initial", "idempotency_key", "created_at"}
+        if set(intent.keys()) - allowed_intent_keys:
+            return None
+        # exact-schema validation — anything malformed is context-
         # less (never fabricated, never stringified)
         return self._validate_replay_context({
             "schema": intent.get("schema"),

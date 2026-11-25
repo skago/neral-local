@@ -390,3 +390,73 @@ describe("confirmAnalyzeRequest", () => {
     expect(body.supplement_sequence).toBe(4);
   });
 });
+
+// R6 test 8: malformed marker contexts must never crash React or
+// produce an unsafe confirm payload — toThreadView degrades them to
+// context: null (generic recovery message) without guessing.
+describe("toThreadView pending_disclosures defense", () => {
+  async function threadWithDisclosures(entries: unknown[]) {
+    stubFetch({
+      "/api/v1/threads/d-1": {
+        payload: { ...STRUCTURED_THREAD_STATE, pending_disclosures: entries },
+      },
+    });
+    const { thread } = await localApi.getThread("d-1");
+    return thread.pending_disclosures ?? [];
+  }
+
+  it("degrades an object-valued angle to context null", async () => {
+    const out = await threadWithDisclosures([{
+      code: "provider.possibly_charged_result_not_saved",
+      message: "m",
+      marker: "charged-x.json",
+      context: {
+        schema: "local.read.v1", angle: { text: "x" },
+        supplement_sequence: null, revision: 2, initial: false,
+        idempotency_key: "d-1-analysis-structured-2",
+      },
+    }]);
+    expect(out).toHaveLength(1);
+    expect(out[0].context).toBeNull(); // safe generic message path
+  });
+
+  it("degrades an array-valued angle to context null", async () => {
+    const out = await threadWithDisclosures([{
+      code: "provider.possibly_charged_result_not_saved",
+      message: "m",
+      marker: "charged-x.json",
+      context: {
+        schema: "local.read.v1", angle: ["a"],
+        supplement_sequence: null, revision: 2, initial: false,
+        idempotency_key: "d-1-analysis-structured-2",
+      },
+    }]);
+    expect(out[0].context).toBeNull();
+  });
+
+  it("drops entirely malformed entries instead of crashing", async () => {
+    const out = await threadWithDisclosures([
+      null,
+      42,
+      "charged-x.json",
+      { code: "provider.possibly_charged_result_not_saved", message: "ok", marker: "charged-ok.json" },
+    ]);
+    expect(out).toHaveLength(1);
+    expect(out[0].marker).toBe("charged-ok.json");
+  });
+
+  it("keeps a fully valid context intact", async () => {
+    const out = await threadWithDisclosures([{
+      code: "provider.possibly_charged_result_not_saved",
+      message: "m",
+      marker: "charged-x.json",
+      context: {
+        schema: "local.read.v1", angle: "从财务压力角度",
+        supplement_sequence: null, revision: 2, initial: false,
+        idempotency_key: "d-1-analysis-structured-2",
+      },
+    }]);
+    expect(out[0].context?.angle).toBe("从财务压力角度");
+    expect(out[0].context?.initial).toBe(false);
+  });
+});
