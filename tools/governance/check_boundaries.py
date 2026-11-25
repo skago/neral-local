@@ -243,6 +243,13 @@ def main() -> int:
             "fix: correct LOCAL-P1-UX-PARITY-01 web test config",
             "fix: correct LOCAL-P1-UX-PARITY-01 recommendation prefill",
             "fix: correct LOCAL-P1-UX-PARITY-01 set-aside confirmation",
+            # LOCAL-P1-UX-PARITY-01-R1 repair subjects (exact-string only)
+            "fix: correct LOCAL-P1-UX-PARITY-01 read contract validation",
+            "fix: correct LOCAL-P1-UX-PARITY-01 analysis concurrency",
+            "fix: correct LOCAL-P1-UX-PARITY-01 frontend trust boundary",
+            "fix: correct LOCAL-P1-UX-PARITY-01 home lifecycle",
+            "fix: correct LOCAL-P1-UX-PARITY-01 workspace provenance",
+            "chore: finalize LOCAL-P1-UX-PARITY-01-R1 evidence candidate",
         }
         for subject in history:
             if subject and subject not in allowed:

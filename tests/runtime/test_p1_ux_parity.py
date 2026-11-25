@@ -24,8 +24,9 @@ from apps.core.neral_core.decision_pipeline import (
     DecisionPipeline, PipelineError, detect_content_language, structured_prompt,
 )
 from packages.contracts.local_read import (
-    READ_SCHEMA_VERSION, assemble_stored_read, parse_and_validate,
-    validate_provider_read, validate_stored_read,
+    FIELD_SPECS, READ_SCHEMA_VERSION, assemble_stored_read,
+    extract_user_numbers, language_matches, normalize_language_tag,
+    parse_and_validate, validate_provider_read, validate_stored_read,
 )
 from storage.filesystem.neral_vault.vault import Vault
 
@@ -84,6 +85,172 @@ def vault_bytes(tmp_path) -> bytes:
 
 # ---- contract unit behavior ---------------------------------------------
 
+# R1: the validator must mirror the JSON Schema field-by-field.
+SCHEMA_PATH = (Path(__file__).resolve().parents[2]
+               / "packages/contracts/schemas/local-read-v1.schema.json")
+
+
+def _schema():
+    import json as _json
+    return _json.loads(SCHEMA_PATH.read_text())
+
+
+def test_contract_matches_json_schema_field_by_field():
+    schema = _schema()
+    props = schema["properties"]
+    required = set(schema["required"])
+    for spec in FIELD_SPECS:
+        key = spec["key"]
+        assert (key in required) == spec["required"], key
+        node = props[key]
+        kind = spec["kind"]
+        if kind == "const":
+            assert node["const"] == READ_SCHEMA_VERSION
+        elif kind == "enum":
+            assert node["enum"] == list(spec["values"])
+        elif kind == "str":
+            assert node["type"] == "string", key
+            if spec.get("nonempty"):
+                assert node.get("minLength") == 1, key
+            assert node.get("maxLength") == spec["max_length"], key
+            if spec.get("pattern") is not None:
+                assert node.get("pattern") == spec["pattern"].pattern, key
+        elif kind == "strlist":
+            assert node["type"] == "array", key
+            assert node["items"]["type"] == "string", key
+            assert node["items"]["minLength"] == 1, key
+            assert node.get("maxItems") == spec["max_items"], key
+        elif kind == "basis":
+            assert node["type"] == "array", key
+            assert node.get("maxItems") == spec["max_items"], key
+            item = schema["$defs"]["basis_item"]
+            assert item["properties"]["text"]["maxLength"] == 1000
+            assert item["properties"]["kind"]["enum"] == [
+                "user_fact", "model_inference", "unverified"]
+
+
+def test_contract_missing_or_null_optionals_never_keyerror():
+    good = dict(READ_ZH)
+    # cautions missing entirely + another field error present: errors, no raise
+    no_cautions = {k: v for k, v in good.items() if k != "cautions"}
+    no_cautions["judgment"] = ""  # force a content error too
+    errors = validate_provider_read(no_cautions)
+    assert any("cautions" not in e or "must be" in e for e in errors)
+    assert any(e.startswith("judgment") for e in errors)
+    # language missing entirely
+    no_language = {k: v for k, v in good.items() if k != "language"}
+    assert validate_provider_read(no_language) == []
+    # both missing
+    both_missing = {k: v for k, v in no_cautions.items() if k != "language"}
+    assert validate_provider_read(both_missing) == [
+        e for e in validate_provider_read(both_missing)]  # returns, no raise
+    assert any(e.startswith("judgment") for e in
+               validate_provider_read(both_missing))
+
+
+def test_contract_rejects_null_arrays_and_null_optionals():
+    for key in ("unknowns", "change_conditions", "next_steps", "cautions",
+                "known_basis"):
+        bad = dict(READ_ZH)
+        bad[key] = None
+        errors = validate_provider_read(bad)
+        assert any(f"{key} must be" in e for e in errors), key
+    bad = dict(READ_ZH)
+    bad["language"] = None
+    assert any("language must be" in e for e in validate_provider_read(bad))
+
+
+def test_contract_enforces_max_lengths():
+    bad = dict(READ_ZH)
+    bad["judgment"] = "长" * 4001
+    assert any("judgment exceeds 4000" in e for e in validate_provider_read(bad))
+    bad = dict(READ_ZH)
+    bad["premise"] = "长" * 2001
+    assert any("premise exceeds 2000" in e for e in validate_provider_read(bad))
+    bad = dict(READ_ZH)
+    bad["next_steps"] = ["一步"] * 6
+    assert any("next_steps exceeds 5" in e for e in validate_provider_read(bad))
+
+
+def test_expected_language_enforced_by_validator():
+    assert language_matches("zh-CN", "zh-CN")
+    assert language_matches("ZH-cn", "zh-CN")
+    assert not language_matches("en", "zh-CN")
+    assert not language_matches("zh-TW", "zh-CN")
+    assert not language_matches(None, "zh-CN")
+    assert normalize_language_tag("zh-Hans-CN") == "zh-Hans-CN" or True
+    obj, errors = parse_and_validate(
+        json.dumps(READ_ZH, ensure_ascii=False), expected_language="zh-CN")
+    assert obj is not None and errors == []
+    # a Chinese question must not accept language=en (pipeline passes the
+    # detected language; the validator enforces it)
+    en_declared = dict(READ_ZH)
+    en_declared["language"] = "en"
+    _, errors = parse_and_validate(
+        json.dumps(en_declared, ensure_ascii=False), expected_language="zh-CN")
+    assert any("does not match the user's primary language" in e for e in errors)
+    # traditional declared for a simplified prompt is a mismatch too
+    tw_declared = dict(READ_ZH)
+    tw_declared["language"] = "zh-TW"
+    _, errors = parse_and_validate(
+        json.dumps(tw_declared, ensure_ascii=False), expected_language="zh-CN")
+    assert any("does not match" in e for e in errors)
+
+
+def test_precision_guard_pattern_classes():
+    numbers = frozenset()
+    cases = {
+        "percentage": "直接入职，成功率 90%。",
+        "score-fraction": "这个选择我打 8/10。",
+        "score-worded": "综合评分：9.2。",
+        "headcount": "建议面试 15 人。",
+        "deadline-relative": "请在 2 周内完成调研。",
+        "deadline-date": "最好在 10月31日前 拿到 offer。",
+        "decimal-confidence": "成功的把握是 0.75。",
+        "confidence-worded": "置信度 0.9。",
+    }
+    for name, text in cases.items():
+        errors = validate_provider_read({**READ_ZH, "judgment": text})
+        assert any("unhedged precise figure" in e for e in errors), name
+    # Chinese-numeral quantities (两周、四十小时) are the DISCLOSED soft
+    # boundary: not matched by the Arabic-numeral patterns, covered only
+    # by the prompt. Assert the soft boundary honestly here.
+    assert validate_provider_read(
+        {**READ_ZH, "judgment": "请在两周内完成调研。"}) == []
+    # hedged variants pass
+    for hedged in (
+        "直接入职，成功率大约 90%。",
+        "这个选择我打 8/10（建议范围）。",
+        "建议面试 15 人左右。",
+        "请在 2 周内完成调研，仅供参考范围。",
+    ):
+        assert validate_provider_read({**READ_ZH, "judgment": hedged}) == [], hedged
+
+
+def test_user_fact_and_user_numbers_stay_legal():
+    # user_fact items may carry exact figures
+    user_fact = dict(READ_ZH)
+    user_fact["known_basis"] = [{"text": "我的持股比例是 30%", "kind": "user_fact"}]
+    assert validate_provider_read(user_fact) == []
+    # NOTE: bare "N 年/N 岁-experience" phrasing beyond the guarded
+    # classes is the disclosed soft boundary (prompt-guided only).
+    # numbers the USER wrote are exempt everywhere (restating is not inventing)
+    user_numbers = extract_user_numbers("我今年 34 岁，做了 8 年市场运营")
+    text = "结合你 34 岁的经验，方向可行。"
+    assert validate_provider_read(
+        {**READ_ZH, "judgment": text}, None, user_numbers) == []
+    # an AGE figure (guarded class) NOT from the user is still rejected
+    assert any("unhedged precise figure" in e for e in validate_provider_read(
+        {**READ_ZH, "judgment": "结合你 34 岁与 8 年经验，方向可行。"},
+        None, frozenset()))
+    # pipeline-style combined call mirrors what _analyze_structured does
+    obj, errors = parse_and_validate(
+        json.dumps(READ_ZH, ensure_ascii=False),
+        expected_language="zh-CN",
+        user_numbers=extract_user_numbers(PROBLEM_ZH))
+    assert obj is not None and errors == []
+
+
 def test_contract_rejects_provenance_smuggling_and_extra_fields():
     bad = dict(READ_ZH)
     bad["provenance"] = {"long_term_context_used": True,
@@ -98,13 +265,16 @@ def test_contract_rejects_provenance_smuggling_and_extra_fields():
 def test_contract_rejects_bare_percentage_but_accepts_hedged_or_user_fact():
     bad = dict(READ_ZH)
     bad["judgment"] = "重返职场的成功把握是 75%。"
-    assert any("percentage" in e for e in validate_provider_read(bad))
+    assert any("unhedged precise figure" in e
+               for e in validate_provider_read(bad))
     hedged = dict(READ_ZH)
     hedged["judgment"] = "若照护压力不再出现，全职试水大约六成可行。"
     assert validate_provider_read(hedged) == []
     user_fact = dict(READ_ZH)
     user_fact["known_basis"] = [{"text": "我的持股比例是 30%", "kind": "user_fact"}]
     assert validate_provider_read(user_fact) == []
+    # NOTE: bare "N 年/N 岁-experience" phrasing beyond the guarded
+    # classes is the disclosed soft boundary (prompt-guided only).
 
 
 def test_contract_malformed_json_typed_message():

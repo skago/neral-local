@@ -24,6 +24,7 @@
 | OD-P1-LOCAL-02 | Add a visual loopback onboarding surface for init/config/start (single entry point; key → Keychain, loopback-only) | APPROVED |
 | OD-P1-LOCAL-03 | Add a macOS menu-bar launcher as the visual entry point for onboarding/start (Swift .app, launches the CLI) | APPROVED |
 | OD-P1-UX-01 | Authorize LOCAL-P1-UX-PARITY-01: Local-owned structured analysis (`local.read.v1`), scannable workspace, and explicit decision continuation loop, approached from the 2026-11-25 read-only UI audit; no Cloud source/CSS/screenshot copying; no Gate-state change and no claim of complete SaaS parity | APPROVED |
+| OD-P1-UX-01-R1 | Owner verdict NEEDS_REPAIR on candidate f28d3b4; authorize the six-part R1 repair (contract validator/schema consistency + expected-language enforcement, analyze concurrency + durable receipt, frontend trust boundary, Home read_ready group, workspace provenance/a11y, evidence package) — see the section below | APPROVED |
 
 `LOCAL-GOV-00` is approved by Owner on 2026-11-20 according to the governance
 document status. This file records decisions only; it contains no credentials or
@@ -292,3 +293,41 @@ Owner authorized this task with these exact boundaries:
    LOCAL-P1-UX-PARITY-02.
 6. Evidence goes to `docs/evidence/runs/` bound to a real candidate commit;
    append-only git; no push, release, tag, remote, or deploy.
+
+## OD-P1-UX-01-R1 — LOCAL-P1-UX-PARITY-01 R1 repair contract (2026-11-25)
+
+Owner reviewed candidate `f28d3b476ee53822cb39243a660afb832f9622ad` and
+ruled NEEDS_REPAIR. The R1 repair is authorized in this exact order,
+append-only on the R1 baseline, with the same standing boundaries
+(no amend/rebase, fake providers only, no product-ui modification, no
+push/release/deploy, no Gate change):
+
+1. local.read.v1 validator/schema consistency: no KeyError on missing or
+   null `cautions`/`language`; null required arrays rejected; Python
+   validator and JSON Schema aligned field-by-field; expected language
+   passed by the pipeline and enforced; precision-guard test classes
+   completed; user-sourced figures stay legal; the delivery statement
+   must be NARROWED to what the validator actually enforces — precision
+   patterns are a hard guarantee only for their matched classes, not a
+   blanket ban on all invented numbers.
+2. Analyze concurrency and billing durability: concurrent analyze must
+   never call the provider twice and persist one result; the full
+   check-revision → billed boundary → receipt → validation → commit
+   flow must be serialized and durable (coordinator provider receipt or
+   an equivalent); crash-after-provider must recover the result or
+   explicitly disclose a possible billed-but-unsaved call; storage
+   errors (IdempotencyConflict etc.) become stable typed PipelineErrors.
+3. Frontend trust boundary: toStructuredRead validates the full shape;
+   invalid reads degrade to an explicit legacy/corrupt-result UI; no
+   guessing enums.
+4. Home lifecycle: a dedicated read_ready group; analysis_ready leaves
+   "continue thinking"; copy parity in zh-CN/zh-TW/en with order tests.
+5. Workspace explainability/a11y: unique heading ids per revision; real
+   angle display; based_on_supplement_sequence linked to its supplement;
+   DOM test asserts no duplicate ids.
+6. Evidence package R1: driver, dependencies, versions, driver SHA256,
+   full commands and exit codes inside the run dir (never /tmp-only);
+   exact persisted decision.choice/rationale assertions; set-aside
+   confirmation screenshot; screenshot counts must match actual files;
+   PROGRAM_STATE updated (stale "evidence pending"/"no commit follows"
+   claims removed).

@@ -41,7 +41,8 @@ from pathlib import Path
 from typing import Callable, Any
 
 from packages.contracts.local_read import (
-    READ_SCHEMA_VERSION, assemble_stored_read, parse_and_validate,
+    READ_SCHEMA_VERSION, assemble_stored_read, extract_user_numbers,
+    parse_and_validate,
 )
 from providers.config import build_config, read_provider
 from providers.openai_compat import ProviderConfig, ProviderError, chat_completion
@@ -342,7 +343,11 @@ class DecisionPipeline:
         prompt = structured_prompt(title, problem, language, angle,
                                    supplement_text)
         result = self._authorized_call(prompt, cancel_check)
-        obj, errors = parse_and_validate(str(result.get("content", "")))
+        obj, errors = parse_and_validate(
+            str(result.get("content", "")),
+            expected_language=language,
+            user_numbers=extract_user_numbers(problem, angle, supplement_text),
+        )
         if errors:
             # typed operable failure; NOTHING is persisted (no free-text
             # fallback, no retry, no partial commit)
