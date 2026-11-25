@@ -41,8 +41,7 @@ from pathlib import Path
 from typing import Callable, Any
 
 from packages.contracts.local_read import (
-    READ_SCHEMA_VERSION, assemble_stored_read, extract_user_numbers,
-    parse_and_validate,
+    READ_SCHEMA_VERSION, assemble_stored_read, parse_and_validate,
 )
 from providers.config import build_config, read_provider
 from providers.openai_compat import ProviderConfig, ProviderError, chat_completion
@@ -427,7 +426,6 @@ class DecisionPipeline:
                     status=422)
             language = detect_content_language(
                 " ".join(x for x in (problem, angle, supplement_text) if x))
-            user_numbers = extract_user_numbers(problem, angle, supplement_text)
             prompt = structured_prompt(title, problem, language, angle,
                                        supplement_text)
             prompt_sha = self._prompt_sha256(prompt)
@@ -469,7 +467,6 @@ class DecisionPipeline:
                 obj, errors = parse_and_validate(
                     str(result.get("content", "")),
                     expected_language=language,
-                    user_numbers=user_numbers,
                 )
                 if errors:
                     # typed operable failure; NOTHING is committed (the

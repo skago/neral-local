@@ -25,8 +25,8 @@ from apps.core.neral_core.decision_pipeline import (
 )
 from packages.contracts.local_read import (
     FIELD_SPECS, READ_SCHEMA_VERSION, assemble_stored_read,
-    extract_user_numbers, language_matches, normalize_language_tag,
-    parse_and_validate, validate_provider_read, validate_stored_read,
+    language_matches, normalize_language_tag, parse_and_validate,
+    validate_provider_read, validate_stored_read,
 )
 from storage.filesystem.neral_vault.vault import Vault
 
@@ -227,27 +227,47 @@ def test_precision_guard_pattern_classes():
         assert validate_provider_read({**READ_ZH, "judgment": hedged}) == [], hedged
 
 
-def test_user_fact_and_user_numbers_stay_legal():
-    # user_fact items may carry exact figures
+def test_user_fact_exact_figures_stay_legal():
+    # R2: exact figures are legal ONLY in known_basis user_fact items
     user_fact = dict(READ_ZH)
-    user_fact["known_basis"] = [{"text": "我的持股比例是 30%", "kind": "user_fact"}]
+    user_fact["known_basis"] = [
+        {"text": "你今年 34 岁", "kind": "user_fact"},
+        {"text": "已离职 4 年", "kind": "user_fact"},
+        {"text": "每周可投入 15 小时", "kind": "user_fact"},
+    ]
     assert validate_provider_read(user_fact) == []
-    # NOTE: bare "N 年/N 岁-experience" phrasing beyond the guarded
-    # classes is the disclosed soft boundary (prompt-guided only).
-    # numbers the USER wrote are exempt everywhere (restating is not inventing)
-    user_numbers = extract_user_numbers("我今年 34 岁，做了 8 年市场运营")
-    text = "结合你 34 岁的经验，方向可行。"
-    assert validate_provider_read(
-        {**READ_ZH, "judgment": text}, None, user_numbers) == []
-    # an AGE figure (guarded class) NOT from the user is still rejected
+    # the SAME figures in prose fields are rejected even though the user
+    # wrote them (restatement in prose requires a hedge)
     assert any("unhedged precise figure" in e for e in validate_provider_read(
-        {**READ_ZH, "judgment": "结合你 34 岁与 8 年经验，方向可行。"},
-        None, frozenset()))
-    # pipeline-style combined call mirrors what _analyze_structured does
+        {**READ_ZH, "judgment": "结合你 34 岁的经验，方向可行。"}))
+    # hedged prose restatement stays legal
+    assert validate_provider_read(
+        {**READ_ZH, "judgment": "结合你大约 34 岁的经验，方向可行。"}) == []
+
+
+def test_cross_semantic_number_exemption_removed():
+    # R2: a number in the user's text must NOT legalize a DIFFERENT
+    # semantic use of the same token (R0 token-matching is gone)
+    user_text = "我今年 34 岁，已经离职 4 年，每周能投入 15 小时。"
+    cross_cases = {
+        "percent-from-age": "按这个方向走的成功率是 34%。",
+        "deadline-from-years": "建议在 4 周内完成第一次信息访谈。",
+        "headcount-from-hours": "先访谈 15 人再下结论。",
+    }
+    for name, judgment in cross_cases.items():
+        errors = validate_provider_read({**READ_ZH, "judgment": judgment})
+        assert any("unhedged precise figure" in e for e in errors), name
+        # hedging them keeps them legal
+        hedged = {
+            "percent-from-age": "按这个方向走的成功率大约 34%。",
+            "deadline-from-years": "建议在 4 周内完成第一次信息访谈（建议范围）。",
+            "headcount-from-hours": "先访谈 15 人左右再下结论。",
+        }
+        assert validate_provider_read(
+            {**READ_ZH, "judgment": hedged[name]}) == [], name
+    # pipeline-style combined call (no user_numbers parameter anymore)
     obj, errors = parse_and_validate(
-        json.dumps(READ_ZH, ensure_ascii=False),
-        expected_language="zh-CN",
-        user_numbers=extract_user_numbers(PROBLEM_ZH))
+        json.dumps(READ_ZH, ensure_ascii=False), expected_language="zh-CN")
     assert obj is not None and errors == []
 
 

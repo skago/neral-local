@@ -17,12 +17,15 @@ R1 contract-consistency guarantees (LOCAL-P1-UX-PARITY-01-R1):
 - the pipeline passes the EXPECTED language (detected from the user's
   text) and the validator rejects a read whose declared language does
   not match (a Chinese question cannot be answered with language=en);
-- precision guard: percentages, x/10 or x/100 scores, explicit score
-  wording, headcounts (N 人/名/位), deadlines (N 天/周/个月内, M月D日前),
-  bare decimals (0.75), and confidence-worded numbers are rejected
-  unless the SAME string carries a hedge/range marker or every matched
-  number appears in the user's own text (``user_numbers``, extracted by
-  the pipeline). known_basis ``user_fact`` items stay exempt.
+- precision guard (R2): percentages, x/10 or x/100 scores, explicit
+  score wording, headcounts (N 人/名/位), age (N 岁), deadlines
+  (N 天/周/个月内, M月D日前), bare decimals (0.75), and confidence-worded
+  numbers are rejected unless the SAME string carries a hedge/range
+  marker. The R0 "number appears in the user's text" token exemption is
+  REMOVED — a user's "34 岁" does not legalize "34%" or "访谈 34 人".
+  Exact figures are legal ONLY inside known_basis items of kind
+  ``user_fact``; prose restatement of a user number must carry a hedge
+  marker like other figures.
 
 HARD vs SOFT guarantee boundary (disclosed): the precision guard is a
 hard guarantee ONLY for the pattern classes listed above; numbers in
@@ -126,23 +129,6 @@ _HEDGE_MARKERS = (
     "建议范围", "roughly", "approximately", "approx", "about ", "range",
     "estimate", "order of", "suggested",
 )
-_NUMBER_TOKEN_RE = re.compile(r"\d+(?:\.\d+)?")
-
-
-def extract_user_numbers(*texts: str) -> frozenset[str]:
-    """Numeric tokens that appear in the USER's own text.
-
-    Figures matching these tokens are user-sourced and exempt from the
-    precision guard everywhere (restating a user's number is not
-    inventing it).
-    """
-    tokens: set[str] = set()
-    for text in texts:
-        if text:
-            tokens.update(_NUMBER_TOKEN_RE.findall(text))
-    return frozenset(tokens)
-
-
 def normalize_language_tag(tag: str) -> str | None:
     trimmed = tag.strip()
     if not _LANGUAGE_RE.match(trimmed):
@@ -182,7 +168,6 @@ def parse_provider_read(content: str | bytes) -> dict:
 def validate_provider_read(
     obj: Any,
     expected_language: str | None = None,
-    user_numbers: frozenset[str] | None = None,
 ) -> list[str]:
     """Validate the provider-facing shape (everything except provenance).
 
@@ -242,14 +227,13 @@ def validate_provider_read(
             errors.append(
                 f"language {obj['language']!r} does not match the user's "
                 f"primary language {expected_language!r}")
-    # Honesty guard on free text (known_basis user facts and numbers that
-    # appear in the user's own text are exempt).
-    numbers = user_numbers or frozenset()
+    # Honesty guard on free text: ONLY known_basis user_fact items may
+    # carry exact figures (R2 — no cross-semantic token exemption).
     for key in ("judgment", "premise", "recommendation_summary"):
-        errors.extend(_precision_errors(obj[key], key, numbers))
+        errors.extend(_precision_errors(obj[key], key))
     for key in ("unknowns", "change_conditions", "next_steps", "cautions"):
-        errors.extend(_precision_list_errors(obj.get(key), key, numbers))
-    errors.extend(_precision_basis_errors(obj["known_basis"], numbers))
+        errors.extend(_precision_list_errors(obj.get(key), key))
+    errors.extend(_precision_basis_errors(obj["known_basis"]))
     return errors
 
 
@@ -305,14 +289,13 @@ def validate_stored_read(obj: Any) -> list[str]:
 def parse_and_validate(
     content: str | bytes,
     expected_language: str | None = None,
-    user_numbers: frozenset[str] | None = None,
 ) -> tuple[dict | None, list[str]]:
     """Combined strict parse + provider-shape validation."""
     try:
         obj = parse_provider_read(content)
     except ValueError as exc:
         return None, [f"invalid JSON: {exc}"]
-    errors = validate_provider_read(obj, expected_language, user_numbers)
+    errors = validate_provider_read(obj, expected_language)
     if errors:
         return None, errors
     return obj, []
@@ -359,14 +342,12 @@ def _has_hedge(text: str) -> bool:
     return any(marker in lowered for marker in _HEDGE_MARKERS)
 
 
-def _precision_errors(text: Any, where: str,
-                      user_numbers: frozenset[str]) -> list[str]:
+def _precision_errors(text: Any, where: str) -> list[str]:
     """Hard precision guard for the pattern classes above.
 
-    A match passes ONLY when the string carries a hedge/range marker or
-    EVERY matched number is one the user wrote (user_numbers). Chinese
-    numeral quantities are NOT matched here — that gap is the disclosed
-    soft boundary, not a hard guarantee.
+    A match passes ONLY when the string carries a hedge/range marker.
+    Chinese numeral quantities are NOT matched here — that gap is the
+    disclosed soft boundary, not a hard guarantee.
     """
     if not isinstance(text, str):
         return []
@@ -376,29 +357,24 @@ def _precision_errors(text: Any, where: str,
         return []
     if _has_hedge(text):
         return []
-    for match in matches:
-        for number in _NUMBER_TOKEN_RE.findall(match):
-            if number not in user_numbers:
-                return [f"{where}: unhedged precise figure ({match.strip()}) "
-                        f"without user basis (figures must be user-sourced "
-                        f"or explicitly hedged)"]
-    return []
+    shown = "；".join(m.strip() for m in matches)
+    return [f"{where}: unhedged precise figure ({shown}) — exact figures "
+            f"are only allowed in known_basis user_fact items or with an "
+            f"explicit hedge/range marker"]
 
 
-def _precision_list_errors(value: Any, where: str,
-                           user_numbers: frozenset[str]) -> list[str]:
+def _precision_list_errors(value: Any, where: str) -> list[str]:
     if not isinstance(value, list):
         return []
     errors: list[str] = []
     for index, item in enumerate(value):
         if isinstance(item, str):
             errors.extend(f"{where}[{index}]: {e}"
-                          for e in _precision_errors(item, "item", user_numbers))
+                          for e in _precision_errors(item, "item"))
     return errors
 
 
-def _precision_basis_errors(value: Any,
-                            user_numbers: frozenset[str]) -> list[str]:
+def _precision_basis_errors(value: Any) -> list[str]:
     if not isinstance(value, list):
         return []
     errors: list[str] = []
@@ -406,6 +382,6 @@ def _precision_basis_errors(value: Any,
         # user facts may carry exact figures; inferences and unverified
         # items may not
         if isinstance(item, dict) and item.get("kind") in ("model_inference", "unverified"):
-            errors.extend(f"known_basis[{index}]: {e}" for e in _precision_errors(
-                item.get("text"), "item", user_numbers))
+            errors.extend(f"known_basis[{index}]: {e}"
+                          for e in _precision_errors(item.get("text"), "item"))
     return errors
