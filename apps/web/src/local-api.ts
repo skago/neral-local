@@ -22,6 +22,37 @@ export type StructuredRead = {
   };
 };
 
+// Mirrors packages/contracts/schemas/local-read-v1.schema.json field by
+// field; src/local-schema-parity.test.ts asserts the parity by reading
+// the canonical schema file (R2).
+export const READ_LIMITS = {
+  judgment: 4000,
+  premise: 2000,
+  recommendationSummary: 2000,
+  basisText: 1000,
+  languageTag: 35,
+  knownBasis: 20,
+  unknowns: 20,
+  changeConditions: 20,
+  nextSteps: 5,
+  cautions: 10,
+} as const;
+
+// Exact key set of one STORED local.read.v1 read (provider fields +
+// pipeline-owned provenance). Extra or missing keys degrade the read.
+export const READ_KEYS = [
+  "schema", "readiness", "mode", "judgment", "premise", "known_basis",
+  "unknowns", "change_conditions", "next_steps", "recommendation_summary",
+  "cautions", "language", "provenance",
+] as const;
+
+export const READ_LANGUAGE_PATTERN = "^[a-zA-Z]{2,8}(-[a-zA-Z0-9]{2,8})*$";
+export const READ_ENUMS = {
+  readiness: ["ready", "not_ready"],
+  mode: ["direct", "conditional", "consultative"],
+  basisKind: ["user_fact", "model_inference", "unverified"],
+} as const;
+
 // One retained analysis result in history order. Every old free-text
 // summary stays readable and is flagged legacy (never rewritten). A
 // structured payload that fails contract validation degrades to an
@@ -119,44 +150,57 @@ function asUsage(value: unknown): Record<string, number | string> {
   return out;
 }
 
-// Defensive structured-read mapping (R1 trust boundary): the read must
-// match the full local.read.v1 contract — schema constant, exact enums,
-// exact basis kinds, present provenance with a real digest — or it is
-// rejected ENTIRELY (null). The caller degrades to an explicit corrupt
-// view; no field is ever guessed into a plausible value.
+// Defensive structured-read mapping (R2 schema parity): the read must
+// match the FULL stored local.read.v1 shape — exact keys (no extras, no
+// missing), exact enums, exact basis-item keys, every maxLength and
+// maxItems, language pattern+length, complete provenance, and a usage
+// that is a non-null non-array object — or the WHOLE read is rejected.
+// No field is ever truncated, filtered, or guessed.
 function toStructuredRead(value: unknown): StructuredRead | null {
-  if (typeof value !== "object" || value === null) return null;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
+  const keys = Object.keys(raw);
+  if (keys.length !== READ_KEYS.length
+    || !keys.every((key) => (READ_KEYS as readonly string[]).includes(key))) return null;
   if (raw.schema !== "local.read.v1") return null;
-  const readiness = raw.readiness;
-  const mode = raw.mode;
-  if (readiness !== "ready" && readiness !== "not_ready") return null;
-  if (mode !== "direct" && mode !== "conditional" && mode !== "consultative") return null;
-  if (typeof raw.judgment !== "string" || !raw.judgment.trim()) return null;
-  if (typeof raw.premise !== "string") return null;
-  if (typeof raw.recommendation_summary !== "string") return null;
-  if (!Array.isArray(raw.known_basis) || !Array.isArray(raw.unknowns)
-    || !Array.isArray(raw.change_conditions) || !Array.isArray(raw.next_steps)) return null;
+  const { readiness, mode } = raw;
+  if (!(READ_ENUMS.readiness as readonly string[]).includes(readiness as string)) return null;
+  if (!(READ_ENUMS.mode as readonly string[]).includes(mode as string)) return null;
+  if (typeof raw.judgment !== "string" || !raw.judgment.trim()
+    || raw.judgment.length > READ_LIMITS.judgment) return null;
+  if (typeof raw.premise !== "string" || raw.premise.length > READ_LIMITS.premise) return null;
+  if (typeof raw.recommendation_summary !== "string"
+    || raw.recommendation_summary.length > READ_LIMITS.recommendationSummary) return null;
+  for (const key of ["unknowns", "change_conditions"] as const) {
+    const list = raw[key];
+    if (!Array.isArray(list) || list.length > READ_LIMITS[key === "unknowns" ? "unknowns" : "changeConditions"]
+      || !list.every(isNonEmptyString)) return null;
+  }
+  if (!Array.isArray(raw.next_steps) || raw.next_steps.length > READ_LIMITS.nextSteps
+    || !raw.next_steps.every(isNonEmptyString)) return null;
+  if (raw.cautions !== undefined
+    && (!Array.isArray(raw.cautions) || raw.cautions.length > READ_LIMITS.cautions
+      || !raw.cautions.every(isNonEmptyString))) return null;
+  if (!Array.isArray(raw.known_basis) || raw.known_basis.length > READ_LIMITS.knownBasis) return null;
   const basis: ReadBasisItem[] = [];
   for (const item of raw.known_basis) {
-    if (typeof item !== "object" || item === null) return null;
+    if (typeof item !== "object" || item === null || Array.isArray(item)) return null;
+    const entryKeys = Object.keys(item as object);
+    if (entryKeys.length !== 2 || !entryKeys.includes("text") || !entryKeys.includes("kind")) return null;
     const entry = item as Record<string, unknown>;
-    if (typeof entry.text !== "string" || !entry.text.trim()) return null;
-    if (entry.kind !== "user_fact" && entry.kind !== "model_inference"
-      && entry.kind !== "unverified") return null;
-    basis.push({ text: entry.text, kind: entry.kind });
+    if (typeof entry.text !== "string" || !entry.text.trim()
+      || entry.text.length > READ_LIMITS.basisText) return null;
+    if (!(READ_ENUMS.basisKind as readonly string[]).includes(entry.kind as string)) return null;
+    basis.push({ text: entry.text, kind: entry.kind as ReadBasisKind });
   }
-  if (!raw.unknowns.every(isNonEmptyString)
-    || !raw.change_conditions.every(isNonEmptyString)
-    || !raw.next_steps.every(isNonEmptyString) || raw.next_steps.length > 5) return null;
-  if (raw.cautions !== undefined
-    && (!Array.isArray(raw.cautions) || !raw.cautions.every(isNonEmptyString))) return null;
   if (raw.language !== undefined
     && (typeof raw.language !== "string"
-      || !/^[a-zA-Z]{2,8}(-[a-zA-Z0-9]{2,8})*$/.test(raw.language))) return null;
-  // provenance is pipeline-owned and must be complete and well-formed
+      || raw.language.length > READ_LIMITS.languageTag
+      || !new RegExp(READ_LANGUAGE_PATTERN).test(raw.language))) return null;
+  // provenance: exact keys, real digest, boolean flag, and usage that is
+  // a non-null, NON-ARRAY object
   const provRaw = raw.provenance;
-  if (typeof provRaw !== "object" || provRaw === null) return null;
+  if (typeof provRaw !== "object" || provRaw === null || Array.isArray(provRaw)) return null;
   const prov = provRaw as Record<string, unknown>;
   const provKeys = Object.keys(prov);
   if (provKeys.length !== 3
@@ -166,11 +210,11 @@ function toStructuredRead(value: unknown): StructuredRead | null {
   if (typeof prov.long_term_context_used !== "boolean") return null;
   if (typeof prov.prompt_sha256 !== "string"
     || !/^[0-9a-f]{64}$/.test(prov.prompt_sha256)) return null;
-  if (typeof prov.usage !== "object" || prov.usage === null) return null;
+  if (typeof prov.usage !== "object" || prov.usage === null || Array.isArray(prov.usage)) return null;
   return {
     schema: "local.read.v1",
-    readiness,
-    mode,
+    readiness: readiness as StructuredRead["readiness"],
+    mode: mode as StructuredRead["mode"],
     judgment: raw.judgment,
     premise: raw.premise,
     known_basis: basis,

@@ -194,6 +194,68 @@ describe("getThread mapping", () => {
         expect(read.read.known_basis[0].kind).toBe("user_fact");
       }
     });
+
+    // R2 parity degradations: extra fields, over-long strings,
+    // over-limit arrays, malformed usage
+    it("rejects an extra top-level field", async () => {
+      const bad: Record<string, unknown> = { ...validRead(), confidence: 0.75 };
+      const read = await readWith(bad);
+      expect(read.legacy).toBe(true);
+      if (read.legacy) expect(read.corrupt).toBe(true);
+    });
+
+    it("rejects an extra basis-item field", async () => {
+      const bad = validRead() as Record<string, unknown>;
+      bad.known_basis = [{ text: "x", kind: "user_fact", source: "memo" }];
+      const read = await readWith(bad);
+      expect(read.legacy).toBe(true);
+      if (read.legacy) expect(read.corrupt).toBe(true);
+    });
+
+    it("rejects an over-long judgment", async () => {
+      const bad = { ...validRead(), judgment: "长".repeat(4001) };
+      const read = await readWith(bad);
+      expect(read.legacy).toBe(true);
+      if (read.legacy) expect(read.corrupt).toBe(true);
+    });
+
+    it("rejects an over-limit next_steps array", async () => {
+      const bad = { ...validRead(), next_steps: ["一", "二", "三", "四", "五", "六"] };
+      const read = await readWith(bad);
+      expect(read.legacy).toBe(true);
+      if (read.legacy) expect(read.corrupt).toBe(true);
+    });
+
+    it("rejects an over-limit unknowns array", async () => {
+      const bad = { ...validRead(), unknowns: Array.from({ length: 21 }, (_, i) => `u${i}`) };
+      const read = await readWith(bad);
+      expect(read.legacy).toBe(true);
+      if (read.legacy) expect(read.corrupt).toBe(true);
+    });
+
+    it("rejects an over-limit cautions array", async () => {
+      const bad = { ...validRead(), cautions: Array.from({ length: 11 }, (_, i) => `c${i}`) };
+      const read = await readWith(bad);
+      expect(read.legacy).toBe(true);
+      if (read.legacy) expect(read.corrupt).toBe(true);
+    });
+
+    it("rejects usage as an array (must be a non-array object)", async () => {
+      const bad = validRead() as Record<string, unknown>;
+      const prov = { ...(bad.provenance as Record<string, unknown>) };
+      prov.usage = [];
+      bad.provenance = prov;
+      const read = await readWith(bad);
+      expect(read.legacy).toBe(true);
+      if (read.legacy) expect(read.corrupt).toBe(true);
+    });
+
+    it("rejects a too-long or malformed language tag", async () => {
+      const longTag = { ...validRead(), language: "x".repeat(36) };
+      expect((await readWith(longTag)).legacy).toBe(true);
+      const badTag = { ...validRead(), language: "not a tag!" };
+      expect((await readWith(badTag)).legacy).toBe(true);
+    });
   });
 
   it("flags legacy summaries and preserves their text verbatim", async () => {
