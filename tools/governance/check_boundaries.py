@@ -229,6 +229,7 @@ def main() -> int:
             "fix: correct LOCAL-P1-MVP core pipeline writer lock",
             "chore: add LOCAL-P1-MVP menu-bar launcher scope",
             "feat: add LOCAL-P1-MVP menu-bar launcher",
+            "chore: record LOCAL-P1-MVP status handoff",
         }
         for subject in history:
             if subject and subject not in allowed:

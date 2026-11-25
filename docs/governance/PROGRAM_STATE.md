@@ -359,6 +359,12 @@ read-only structure validator searches for these legacy substrings on
   key → Keychain via configure_provider, never echoed/logged, response
   boolean-only); no-subcommand `neral` and `neral setup` open the onboarding
   flow. Commit `e5d8900`.
+- S7 (menu-bar launcher, post-gate addition OD-P1-LOCAL-03): landed `b222c25` —
+  Swift `.app` (swiftc, no new Python dependency): Setup/Start launches the
+  no-subcommand `neral`; Open reads instance.json and opens the instance-host
+  page; Quit SIGTERMs the child; `.app` is a gitignored build artifact.
+- Status handoff for Codex: `docs/roadmap/NERAL_LOCAL_P1_MVP_STATUS_HANDOFF.md`
+  (2026-11-25) — snapshot, gate/slice status, disclosures, open design questions.
 - MVP Gate: NOT_PASSED. Phase 0: NOT_PASSED. This record is not Owner product
   acceptance and not release authorization.
 
