@@ -222,7 +222,14 @@ function ActionPanels({ thread, onAction, busy, t }: {
     <div className="action-area" aria-busy={busy}>
       <div className="action-row">
         <button type="button" className="primary"
-          onClick={() => { setSavedNote(null); setConfirmingReanalyze(false); setPanel("recommendation"); }}
+          onClick={() => {
+            // Record recommendation: prefill the suggestion and open the
+            // confirmation — nothing is recorded until explicit confirm.
+            setSavedNote(null);
+            setConfirmingReanalyze(false);
+            setDecision(recommendation);
+            setPanel("recommendation");
+          }}
           disabled={busy || !recommendation}>
           {t("actions.recordRecommendation")}
         </button>
