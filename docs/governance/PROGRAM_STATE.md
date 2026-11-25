@@ -32,7 +32,7 @@ LOCAL-P0-CAP: IMPLEMENTED — G-CAP GATE PASS (M4 Pro proxy, OD-P0-CAP-01)
 G-CAP: GATE_PASS — DEEPSEEK ENGINEERING GATE (M4 Pro proxy per OD-P0-CAP-01)
 G-X: GATE_PASS — DEEPSEEK INDEPENDENT REVIEW (hard boundaries + promotion manifests)
 LOCAL-P1-MVP: IMPLEMENTING (local self-use line, OD-P1-LOCAL-01)
-LOCAL-P1-UX-PARITY-01: IMPLEMENTING (OD-P1-UX-01; no Gate change)
+LOCAL-P1-UX-PARITY-01: IMPLEMENTED (OD-P1-UX-01; evidence run pending; no Gate change)
 LOCAL-RC-01: NOT_STARTED
 OD-1/2/4/5/6: APPROVED
 OD-3: DEFERRED_TO_P0_B — authorized under the OD-P0-B-LOCAL-01 budget cap
@@ -758,3 +758,38 @@ read-only structure validator searches for these legacy substrings on
 - This state is not a DeepSeek result review, Codex Gate PASS, Owner acceptance,
   PoC execution, or release authorization.
 - Raw evidence is under `docs/evidence/runs/` and is not tracked.
+
+## LOCAL-P1-UX-PARITY-01 implementation record (2026-11-25)
+
+- Scope: OD-P1-UX-01. Local-owned structured analysis (`local.read.v1`
+  contract, packages/contracts/local_read.py + the JSON Schema twin), the
+  scannable Local workspace, the explicit decision continuation loop
+  (record recommendation / different decision / something new / another
+  angle / set aside / why this read), Local-owned zh-CN/zh-TW/en copy
+  layer, content-language html lang, semantic navigation/progress, and
+  responsive layout for 1280px/768px/375px. Input audit:
+  `docs/evidence/runs/2026-11-25-ui-parity/QA_REPORT.md` (read-only,
+  bound to candidate `a45e1bb4b084c85c23ed9311a928ca493c727e1b`).
+- Append-only additions: the structured analysis path appends versioned
+  `analysis.structured` events; legacy free-text summaries stay readable
+  and are marked `legacy=true`; no old record is rewritten. Exactly one
+  billed provider call per analysis action (BudgetLedger cap=1);
+  malformed JSON or contract failure surfaces as a typed
+  `analysis.schema_invalid` error with zero partial persistence and no
+  automatic retry.
+- `packages/product-ui` is NOT modified. The Local surface now owns its
+  copy layer (apps/web/src/i18n/messages) and no longer imports
+  product-ui in production; the POC-only `apps/web/src/real-smoke.tsx`
+  composition was removed from the production entry (the product-ui
+  package itself is untouched for its future ownership transfer).
+- Typecheck drift disclosure: the pre-existing 36-error apps/web tsc
+  drift (24 via product-ui imports, 3 bootstrap.ts global-scope
+  collisions, 9 vite.config.ts missing node types) is resolved at this
+  candidate; `tsc --noEmit` reports 0 errors. The drift that remains
+  elsewhere is none.
+- Boundaries unchanged: no Gate state changes, no claim of complete SaaS
+  parity; About Me / long-term-understanding surfaces and provenance
+  beyond `long_term_context_used=false` remain LOCAL-P1-UX-PARITY-02.
+  The evidence run generated after this commit binds this candidate and
+  no commit follows the evidence; this record deliberately does not
+  self-reference the not-yet-generated candidate SHA or run id.
