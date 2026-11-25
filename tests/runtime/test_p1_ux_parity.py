@@ -324,8 +324,15 @@ def test_structured_analyze_persists_versioned_read_single_call(tmp_path):
     assert calls["count"] == 1
     assert "简体中文" in calls["prompts"][0]
     event = pipeline._find(did, "analysis.structured")
-    assert event["payload"]["schema"] == READ_SCHEMA_VERSION
-    assert event["payload"]["revision"] == 1
+    resolved = pipeline._resolve_analysis_payload(did, event["payload"])
+    assert resolved["schema"] == READ_SCHEMA_VERSION
+    assert resolved["revision"] == 1
+    # R1: the event carries a durable blob reference; the read lives in
+    # analyses/<sha>.json
+    assert event["payload"]["kind"] == "analysis_result"
+    blob = (tmp_path / "Neral" / "decisions" / did / "analyses"
+            / f"{event['payload']['result_sha256']}.json")
+    assert blob.is_file()
     # zero-leak: prompt instructions and fake key never reach the Vault
     blob = vault_bytes(tmp_path)
     assert FAKE_KEY.encode() not in blob
@@ -576,3 +583,187 @@ def test_web_surface_list_threads_paused_flag(tmp_path, monkeypatch):
     r = client.get("/api/v1/threads")
     row = next(row for row in r.json()["threads"] if row["thread_id"] == thread_id)
     assert row["paused"] is True and row["phase"] == "draft"
+
+
+# ---- R1: concurrency, billing durability, storage error mapping ---------
+
+def test_concurrent_analyzes_serialize_and_all_persist(tmp_path):
+    # two concurrent analyze requests (double-click with different
+    # reasons): serialized per Decision — provider calls == persisted
+    # revisions, never two calls with one lost result
+    import threading
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    results: list[tuple[str, dict | None]] = []
+    errors: list[Exception] = []
+
+    def run(angle):
+        try:
+            results.append((angle, pipeline.analyze(did, structured=True,
+                                                    angle=angle)))
+        except Exception as exc:  # noqa: BLE001 — collected, not leaked
+            errors.append(exc)
+
+    threads = [threading.Thread(target=run, args=("财务角度",)),
+               threading.Thread(target=run, args=("家庭角度",))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors, errors
+    assert calls["count"] == 2  # both billed
+    state = pipeline.thread_state(did)
+    reads = state["reads"]
+    assert [r["revision"] for r in reads] == [1, 2]
+    assert {reads[0]["angle"], reads[1]["angle"]} == {"财务角度", "家庭角度"}
+
+
+def test_concurrent_double_click_same_request_typed_refusal(tmp_path):
+    # double-click WITHOUT a reason: the first analyzes, the serialized
+    # second is refused with a typed 422 — no second provider call
+    import threading
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    errors: list[Exception] = []
+
+    def run():
+        try:
+            pipeline.analyze(did, structured=True)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=run), threading.Thread(target=run)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert calls["count"] == 1
+    refused = [e for e in errors
+               if isinstance(e, PipelineError)
+               and e.code == "analysis.reanalysis_reason_required"]
+    assert len(refused) == 1 and refused[0].status == 422
+
+
+def test_crash_before_receipt_discloses_and_cleans(tmp_path):
+    # crash inside the possibly-chargeable boundary BEFORE the receipt:
+    # no event, conservative disclosure (doctor + resume), and the next
+    # analyze recovers cleanly without duplicating anything
+    class SimulatedProcessDeath(BaseException):
+        # crash semantics (NOT an Exception): mirrors process death
+        # without hijacking pytest's interrupt machinery
+        pass
+
+    def crashing(prompt, cancel_check=None):
+        calls["count"] += 1
+        raise SimulatedProcessDeath()
+
+    pipeline, calls = make_pipeline(tmp_path, fake=crashing)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    with pytest.raises(SimulatedProcessDeath):
+        pipeline.analyze(did, structured=True)
+    assert calls["count"] == 1
+    assert pipeline._find(did, "analysis.structured") is None
+    # a journal with provider_called and NO receipt remains on disk
+    intents = sorted((tmp_path / "Neral" / "decisions" / did / "intents")
+                     .glob("*.json"))
+    assert len(intents) == 1
+    journal = json.loads(intents[0].read_bytes())
+    assert journal["provider_called"] is True and "receipt" not in journal
+    # doctor discloses the possibly-charged unsaved call
+    report = pipeline.doctor()
+    assert report["unsaved_provider_calls"] == 1
+    assert "may have been charged" in (report["hint"] or "")
+    # resume() reports the same disclosure code
+    from storage.filesystem.neral_vault import coordinator as coord
+    resume_report = coord.resume(pipeline._vault(), did)
+    assert any(d["code"] == "provider.possibly_charged_result_not_saved"
+               for d in resume_report["disclosures"])
+    # the next analyze recovers cleanly (journal cleaned, fresh revision 1)
+    pipeline._provider_call = (
+        lambda prompt, cancel_check=None: {
+            "content": json.dumps(READ_ZH, ensure_ascii=False),
+            "usage": {"total_tokens": 9}})
+    state = pipeline.analyze(did, structured=True)
+    assert state["analysis"]["revision"] == 1
+    assert calls["count"] == 1  # only the crashed call was chargeable
+    report = pipeline.doctor()
+    assert report["unsaved_provider_calls"] == 0
+
+
+def test_crash_after_receipt_recovers_result_without_second_call(tmp_path):
+    # crash AFTER the durable receipt but BEFORE the event commit: the
+    # next analyze rolls the receipt forward into its event — the paid
+    # result is saved, and NO second provider call happens
+    from storage.filesystem.neral_vault import coordinator as coord
+    from storage.filesystem.neral_vault import io_durable
+
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    real_append_line = io_durable.append_line
+    state = {"calls": 0}
+
+    def flaky(*args, **kwargs):
+        state["calls"] += 1
+        if state["calls"] == 1:
+            raise OSError("simulated crash at the commit point")
+        return real_append_line(*args, **kwargs)
+
+    with pytest.raises(PipelineError) as excinfo:
+        # io_durable is a shared module object; patch through the
+        # coordinator's reference (same module instance)
+        import storage.filesystem.neral_vault.coordinator as coord_mod
+        original = coord_mod.io_durable.append_line
+        coord_mod.io_durable.append_line = flaky
+        try:
+            pipeline.analyze(did, structured=True)
+        finally:
+            coord_mod.io_durable.append_line = original
+    assert excinfo.value.code == "storage.commit_interrupted"
+    assert excinfo.value.retryable is True
+    assert calls["count"] == 1
+    # the receipt is durable on disk with the result blob
+    intents = sorted((tmp_path / "Neral" / "decisions" / did / "intents")
+                     .glob("*.json"))
+    assert len(intents) == 1
+    journal = json.loads(intents[0].read_bytes())
+    assert journal["state"] == "RECEIPT_READY" and journal.get("receipt")
+    # retry: rolls the receipt forward — result saved, no second call
+    result_state = pipeline.analyze(did, structured=True)
+    assert calls["count"] == 1  # NO second billed call
+    analysis = result_state["analysis"]
+    assert analysis["revision"] == 1 and analysis["legacy"] is False
+    assert analysis["read"]["judgment"] == READ_ZH["judgment"]
+    assert analysis.get("recovered_from_receipt") is True
+    # journal cleaned up after roll-forward
+    assert not list((tmp_path / "Neral" / "decisions" / did / "intents")
+                    .glob("*.json"))
+
+
+def test_storage_errors_map_to_typed_pipeline_errors(tmp_path, monkeypatch):
+    import apps.core.neral_core.decision_pipeline as pipeline_mod
+    from storage.filesystem.neral_vault.errors import IdempotencyConflict, LockError
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+
+    def raise_conflict(*args, **kwargs):
+        raise IdempotencyConflict("duplicate_conflict", "key bound elsewhere")
+
+    monkeypatch.setattr(pipeline_mod, "append_decision_event", raise_conflict)
+    with pytest.raises(PipelineError) as excinfo:
+        pipeline.analyze(did, structured=True)
+    assert excinfo.value.code == "storage.idempotency_conflict"
+    assert excinfo.value.status == 409
+
+    def raise_lock(*args, **kwargs):
+        raise LockError("writer busy")
+
+    monkeypatch.setattr(pipeline_mod, "append_decision_event", raise_lock)
+    with pytest.raises(PipelineError) as excinfo:
+        pipeline.analyze(did, structured=True)
+    assert excinfo.value.code == "storage.writer_busy"
+    assert excinfo.value.status == 503 and excinfo.value.retryable is True
+    # non-analysis mutations are mapped too
+    monkeypatch.setattr(pipeline_mod, "append_decision_event", raise_conflict)
+    with pytest.raises(PipelineError) as excinfo:
+        pipeline.supplement(did, "补充信息")
+    assert excinfo.value.code == "storage.idempotency_conflict"

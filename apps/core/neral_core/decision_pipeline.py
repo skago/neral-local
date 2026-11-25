@@ -47,7 +47,12 @@ from packages.contracts.local_read import (
 from providers.config import build_config, read_provider
 from providers.openai_compat import ProviderConfig, ProviderError, chat_completion
 from storage.filesystem.neral_vault import projections
-from storage.filesystem.neral_vault.coordinator import append_decision_event
+from storage.filesystem.neral_vault.coordinator import (
+    append_decision_event, resume as coordinator_resume,
+)
+from storage.filesystem.neral_vault.errors import (
+    CorruptionError, IdempotencyConflict, LockError, SchemaVersionError,
+)
 from storage.filesystem.neral_vault.events import parse_log
 from storage.filesystem.neral_vault.vault import Vault
 
@@ -247,6 +252,12 @@ class DecisionPipeline:
         # back to opening per call.
         self._vault_obj = vault
         self._lock = threading.Lock()
+        # R1: per-Decision serialization for the analyze flow (check prior
+        # revisions → possibly-chargeable boundary → receipt → validate →
+        # commit). The Core is single-process, so a process-level
+        # per-Decision lock IS the production serialization; different
+        # Decisions never block each other.
+        self._decision_locks: dict[str, threading.Lock] = {}
         if provider_call is not None:
             self._provider_call = provider_call
         else:
@@ -254,6 +265,48 @@ class DecisionPipeline:
                 self.runtime_root, self.vault_id, {})
 
     # ---- helpers ---------------------------------------------------------
+
+    def _decision_lock(self, decision_id: str) -> threading.Lock:
+        with self._lock:
+            lock = self._decision_locks.get(decision_id)
+            if lock is None:
+                lock = threading.Lock()
+                self._decision_locks[decision_id] = lock
+            return lock
+
+    def _append_event(self, decision_id: str, event_type: str, payload,
+                      idempotency_key: str | None = None,
+                      provider_flow=None):
+        """Coordinator append with storage errors mapped to typed
+        PipelineErrors — IdempotencyConflict and LockError must never
+        leak as raw 500s (R1)."""
+        try:
+            return append_decision_event(
+                self._vault(), decision_id, event_type, payload,
+                idempotency_key=idempotency_key, provider_call=provider_flow)
+        except PipelineError:
+            raise
+        except IdempotencyConflict as exc:
+            raise PipelineError("storage.idempotency_conflict", str(exc),
+                                status=409) from exc
+        except LockError as exc:
+            raise PipelineError("storage.writer_busy",
+                                "another vault mutation is in progress; "
+                                "retry shortly", status=503,
+                                retryable=True) from exc
+        except CorruptionError as exc:
+            raise PipelineError("storage.corrupt", str(exc), status=500) from exc
+        except SchemaVersionError as exc:
+            raise PipelineError("storage.schema_version", str(exc),
+                                status=500) from exc
+        except OSError as exc:
+            # interrupted at the durable commit point: the event line may
+            # be torn; a retry resumes from the durable receipt (no new
+            # provider call)
+            raise PipelineError("storage.commit_interrupted",
+                                "the commit was interrupted; retrying "
+                                "recovers from the receipt", status=503,
+                                retryable=True) from exc
 
     def _vault(self) -> Vault:
         return self._vault_obj if self._vault_obj is not None \
@@ -289,8 +342,8 @@ class DecisionPipeline:
     def create_problem(self, title: str, problem: str) -> str:
         decision_id = f"d-{uuid.uuid4().hex[:12]}"
         with self._lock:
-            append_decision_event(
-                self._vault(), decision_id, "problem.recorded",
+            self._append_event(
+                decision_id, "problem.recorded",
                 {"title": title, "problem": problem},
                 idempotency_key=f"{decision_id}-problem")
         return decision_id
@@ -304,7 +357,9 @@ class DecisionPipeline:
         Default (structured=False) keeps the S2 legacy free-text behavior
         unchanged. structured=True runs the local.read.v1 contract: strict
         JSON in the user's primary language, contract-validated, appended
-        as a versioned analysis.structured event. A re-analysis (one
+        as a versioned analysis.structured event through the coordinator's
+        §5.5 provider boundary (durable journal → possibly-chargeable
+        call → result blob → receipt → commit). A re-analysis (one
         already exists) requires a new angle or a confirmed supplement —
         every prior read is retained.
         """
@@ -327,57 +382,117 @@ class DecisionPipeline:
                             problem: str, cancel_check: CANCEL_CHECK | None,
                             angle: str,
                             supplement_sequence: int | None) -> dict:
-        events = self._read_events(decision_id)
-        prior = [e for e in events
-                 if e["type"] in ("analysis.ready", ANALYSIS_STRUCTURED_TYPE)]
-        supplement_text = ""
-        if supplement_sequence is not None:
-            supplement_text = self._supplement_text(events, supplement_sequence)
-        if prior and not angle.strip() and not supplement_text:
-            raise PipelineError(
-                "analysis.reanalysis_reason_required",
-                "a new analysis needs a new angle or a confirmed supplement",
-                status=422)
-        language = detect_content_language(
-            " ".join(x for x in (problem, angle, supplement_text) if x))
-        prompt = structured_prompt(title, problem, language, angle,
-                                   supplement_text)
-        result = self._authorized_call(prompt, cancel_check)
-        obj, errors = parse_and_validate(
-            str(result.get("content", "")),
-            expected_language=language,
-            user_numbers=extract_user_numbers(problem, angle, supplement_text),
-        )
-        if errors:
-            # typed operable failure; NOTHING is persisted (no free-text
-            # fallback, no retry, no partial commit)
-            raise PipelineError(
-                "analysis.schema_invalid",
-                f"provider response failed the {READ_SCHEMA_VERSION} "
-                f"contract: {'; '.join(errors[:5])}",
-                status=502)
-        revision = sum(1 for e in events
-                       if e["type"] == ANALYSIS_STRUCTURED_TYPE) + 1
-        prompt_sha = self._prompt_sha256(prompt)
-        read = assemble_stored_read(
-            obj, long_term_context_used=False,  # About Me stays UX-PARITY-02
-            prompt_sha256=prompt_sha, usage=result.get("usage") or {})
-        payload: dict[str, Any] = {
-            "schema": READ_SCHEMA_VERSION,
-            "revision": revision,
-            "read": read,
-            "prompt_sha256": prompt_sha,
-            "usage": read["provenance"]["usage"],
-        }
-        if angle.strip():
-            payload["angle"] = angle.strip()
-        if supplement_sequence is not None:
-            payload["based_on_supplement_sequence"] = supplement_sequence
-        with self._lock:
-            append_decision_event(
-                self._vault(), decision_id, ANALYSIS_STRUCTURED_TYPE, payload,
-                idempotency_key=f"{decision_id}-analysis-structured-{revision}")
-        return self.thread_state(decision_id)
+        """R1 flow, serialized per Decision:
+
+        resume leftover journals (roll a crash-after-receipt forward, or
+        clean a crash-before-receipt with the charged disclosure) →
+        check prior revisions → authorize the single billed call →
+        coordinator provider boundary (durable provider_called journal
+        BEFORE the call, result blob + durable receipt BEFORE the
+        commit) → contract validation INSIDE the boundary (a schema
+        failure never commits and honestly leaves a charged-call
+        disclosure) → atomic event commit.
+        """
+        with self._decision_lock(decision_id):
+            # recovery first: a prior crash after the durable receipt
+            # MUST roll forward into its event here (no second provider
+            # call); a crash before the receipt is cleaned with the
+            # conservative possibly-charged disclosure. When recovery
+            # completes a prior analysis, this action returns it without
+            # any new provider call.
+            resume_report = coordinator_resume(self._vault(), decision_id)
+            if resume_report.get("rolled_forward"):
+                return self.thread_state(decision_id)
+            events = self._read_events(decision_id)
+            prior = [e for e in events
+                     if e["type"] in ("analysis.ready", ANALYSIS_STRUCTURED_TYPE)]
+            supplement_text = ""
+            if supplement_sequence is not None:
+                supplement_text = self._supplement_text(events, supplement_sequence)
+            if prior and not angle.strip() and not supplement_text:
+                raise PipelineError(
+                    "analysis.reanalysis_reason_required",
+                    "a new analysis needs a new angle or a confirmed supplement",
+                    status=422)
+            language = detect_content_language(
+                " ".join(x for x in (problem, angle, supplement_text) if x))
+            user_numbers = extract_user_numbers(problem, angle, supplement_text)
+            prompt = structured_prompt(title, problem, language, angle,
+                                       supplement_text)
+            prompt_sha = self._prompt_sha256(prompt)
+            revision = sum(1 for e in events
+                           if e["type"] == ANALYSIS_STRUCTURED_TYPE) + 1
+            key = f"{decision_id}-analysis-structured-{revision}"
+
+            # authorize exactly one billed call BEFORE entering the
+            # possibly-chargeable boundary
+            ledger = BudgetLedger(cap=1)
+            authorized, refusal = ledger.authorize()
+            if not authorized:
+                raise PipelineError("provider.budget_exceeded", refusal,
+                                    status=429)
+            if cancel_check is not None and cancel_check():
+                raise PipelineError("provider.cancelled",
+                                    "cancelled before the provider call",
+                                    status=400)
+
+            def provider_flow(ctx: dict) -> dict:
+                """Runs INSIDE the coordinator boundary: the durable
+                provider_called journal is already on disk, so a crash
+                from here on is disclosed conservatively even if the
+                request never reached the wire."""
+                if cancel_check is not None and cancel_check():
+                    raise PipelineError("provider.cancelled",
+                                        "cancelled inside the provider "
+                                        "boundary", status=400)
+                try:
+                    result = self._provider_call(prompt, cancel_check)
+                except ProviderError as exc:
+                    raise PipelineError(
+                        exc.code if exc.code.startswith("provider.")
+                        else f"provider.{exc.code}",
+                        exc.detail or exc.code,
+                        status=STATUS_BY_CODE.get(exc.code, 502),
+                        retryable=exc.retryable) from exc
+                ledger.record()
+                obj, errors = parse_and_validate(
+                    str(result.get("content", "")),
+                    expected_language=language,
+                    user_numbers=user_numbers,
+                )
+                if errors:
+                    # typed operable failure; NOTHING is committed (the
+                    # journal stays provider_called without a receipt —
+                    # resume discloses the possibly-charged call honestly;
+                    # no free-text fallback, no retry)
+                    raise PipelineError(
+                        "analysis.schema_invalid",
+                        f"provider response failed the {READ_SCHEMA_VERSION} "
+                        f"contract: {'; '.join(errors[:5])}",
+                        status=502)
+                read = assemble_stored_read(
+                    obj, long_term_context_used=False,  # About Me stays UX-PARITY-02
+                    prompt_sha256=prompt_sha, usage=result.get("usage") or {})
+                stored_result: dict[str, Any] = {
+                    "schema": READ_SCHEMA_VERSION,
+                    "revision": revision,
+                    "read": read,
+                    "prompt_sha256": prompt_sha,
+                    "usage": read["provenance"]["usage"],
+                }
+                if angle.strip():
+                    stored_result["angle"] = angle.strip()
+                if supplement_sequence is not None:
+                    stored_result["based_on_supplement_sequence"] = supplement_sequence
+                return {
+                    "provider_call_id": key,
+                    "result": stored_result,
+                }
+
+            self._append_event(decision_id, ANALYSIS_STRUCTURED_TYPE,
+                               None, idempotency_key=key,
+                               provider_flow=provider_flow)
+            return self.thread_state(decision_id)
 
     def supplement(self, decision_id: str, text: str) -> dict:
         """Record user-added information (Something new came up).
@@ -392,8 +507,8 @@ class DecisionPipeline:
         with self._lock:
             seq = sum(1 for e in self._read_events(decision_id)
                       if e["type"] == "supplement.recorded") + 1
-            append_decision_event(
-                self._vault(), decision_id, "supplement.recorded",
+            self._append_event(
+                decision_id, "supplement.recorded",
                 {"text": text}, idempotency_key=f"{decision_id}-supplement-{seq}")
         return self.thread_state(decision_id)
 
@@ -403,8 +518,8 @@ class DecisionPipeline:
         if self._find(decision_id, "decision.paused") is not None:
             return self.thread_state(decision_id)
         with self._lock:
-            append_decision_event(
-                self._vault(), decision_id, "decision.paused", {},
+            self._append_event(
+                decision_id, "decision.paused", {},
                 idempotency_key=f"{decision_id}-pause")
         return self.thread_state(decision_id)
 
@@ -422,8 +537,8 @@ class DecisionPipeline:
         if self._find(decision_id, "decision.recorded") is not None:
             return self.thread_state(decision_id)
         with self._lock:
-            append_decision_event(
-                self._vault(), decision_id, "decision.recorded",
+            self._append_event(
+                decision_id, "decision.recorded",
                 {"choice": decision, "rationale": rationale},
                 idempotency_key=f"{decision_id}-decision")
         return self.thread_state(decision_id)
@@ -437,8 +552,8 @@ class DecisionPipeline:
                 "outcome requires a recorded decision",
                 status=409)
         with self._lock:
-            append_decision_event(
-                self._vault(), decision_id, "outcome.recorded",
+            self._append_event(
+                decision_id, "outcome.recorded",
                 {"summary": summary},
                 idempotency_key=f"{decision_id}-outcome")
         return self.thread_state(decision_id)
@@ -522,12 +637,36 @@ class DecisionPipeline:
             **(extra_payload or {}),
         }
         with self._lock:
-            append_decision_event(
-                self._vault(), decision_id, event_type, payload,
+            self._append_event(
+                decision_id, event_type, payload,
                 idempotency_key=f"{key_base}-{seq}")
         return self.thread_state(decision_id)
 
     # ---- reads -----------------------------------------------------------
+
+    def _resolve_analysis_payload(self, decision_id: str,
+                                  payload: dict) -> dict:
+        """Blob-reference payloads (coordinator provider flow) resolve to
+        the stored result; inline payloads (R0 events, recovery) pass
+        through. A missing blob degrades to the reference itself rather
+        than crashing a read path."""
+        if payload.get("kind") != "analysis_result":
+            return payload
+        digest = str(payload.get("result_sha256", ""))
+        if not digest or "/" in digest or digest.startswith("."):
+            return payload
+        blob = (self.vault_root / "decisions" / decision_id
+                / "analyses" / f"{digest}.json")
+        try:
+            stored = json_loads(blob.read_bytes())
+        except (ValueError, OSError):
+            return payload
+        if isinstance(stored, dict):
+            merged = dict(stored)
+            merged.setdefault("recovered_from_receipt",
+                              bool(payload.get("recovered_from_receipt")))
+            return merged
+        return payload
 
     def thread_state(self, decision_id: str) -> dict:
         """Reconciled S3 shape: UI `phase` + structured fields, plus the
@@ -575,20 +714,28 @@ class DecisionPipeline:
                 state["phase"] = "analysis_ready"
                 state["lifecycle_stage"] = "analyzed"
             elif event["type"] == ANALYSIS_STRUCTURED_TYPE:
+                # R1: the coordinator provider flow commits a reference
+                # payload ({kind: analysis_result, result_sha256, …}) with
+                # the stored result in analyses/<sha>.json; R0-era events
+                # carry the result inline. Resolve both.
+                payload = self._resolve_analysis_payload(decision_id,
+                                                         event["payload"])
                 structured_read = {
                     "legacy": False,
                     "sequence": event["sequence"],
                     "occurred_at": event.get("occurred_at", ""),
-                    "revision": event["payload"].get("revision", 0),
-                    "read": event["payload"].get("read", {}),
-                    "prompt_sha256": event["payload"].get("prompt_sha256", ""),
-                    "usage": event["payload"].get("usage", {}),
+                    "revision": payload.get("revision", 0),
+                    "read": payload.get("read", {}),
+                    "prompt_sha256": payload.get("prompt_sha256", ""),
+                    "usage": payload.get("usage", {}),
                 }
-                if event["payload"].get("angle"):
-                    structured_read["angle"] = event["payload"]["angle"]
-                if event["payload"].get("based_on_supplement_sequence") is not None:
+                if payload.get("angle"):
+                    structured_read["angle"] = payload["angle"]
+                if payload.get("based_on_supplement_sequence") is not None:
                     structured_read["based_on_supplement_sequence"] = \
-                        event["payload"]["based_on_supplement_sequence"]
+                        payload["based_on_supplement_sequence"]
+                if payload.get("recovered_from_receipt"):
+                    structured_read["recovered_from_receipt"] = True
                 state["reads"].append(structured_read)
                 state["analysis"] = dict(structured_read)
                 state["phase"] = "analysis_ready"
@@ -731,14 +878,52 @@ class DecisionPipeline:
                    and mode_of(vault_json) == "0o600"),
             "baseline": {"vault_root": "0o700", "vault_json": "0o600"},
         }
+        # R1 billing-durability disclosure: a leftover journal that
+        # entered the possibly-chargeable provider boundary without a
+        # durable receipt may mean a charged call whose result was never
+        # saved. Surfaced here (read-only scan) so recovery is honest;
+        # the next structured analyze on that Decision rolls it forward
+        # or cleans it.
+        unsaved_calls = self._scan_unsaved_provider_calls()
+        if unsaved_calls:
+            disclosure = (
+                f"{unsaved_calls} provider call(s) may have been charged "
+                f"but not saved (interrupted analysis). The next analysis "
+                f"of those Decisions cleans this up; nothing retries "
+                f"automatically.")
+            hint = f"{hint} {disclosure}" if hint else disclosure
         return {
             "healthy": vault_ok,
             "vault": {"ok": vault_ok, "root": str(self.vault_root),
                       "detail": detail},
             "provider": provider,
             "permissions": permissions,
+            "unsaved_provider_calls": unsaved_calls,
             "hint": hint,
         }
+
+    def _scan_unsaved_provider_calls(self) -> int:
+        """Count leftover intents journals that entered the possibly-
+        chargeable boundary without a durable receipt, across all
+        Decisions (read-only; resume() is the cleanup path)."""
+        count = 0
+        decisions = self.vault_root / "decisions"
+        if not decisions.is_dir():
+            return 0
+        for decision_dir in sorted(decisions.iterdir()):
+            intents = decision_dir / "intents"
+            if not intents.is_dir():
+                continue
+            for journal_file in intents.glob("*.json"):
+                try:
+                    journal = json_loads(journal_file.read_bytes())
+                except (ValueError, OSError):
+                    continue
+                if isinstance(journal, dict) \
+                        and journal.get("provider_called") \
+                        and not journal.get("receipt"):
+                    count += 1
+        return count
 
 
 def json_loads(data: bytes) -> dict:
