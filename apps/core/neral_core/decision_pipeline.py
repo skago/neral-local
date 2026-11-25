@@ -53,7 +53,8 @@ from storage.filesystem.neral_vault.canonical import canonical_bytes, sha256_hex
 from storage.filesystem.neral_vault.errors import (
     CorruptionError, IdempotencyConflict, LockError, SchemaVersionError,
 )
-from storage.filesystem.neral_vault.events import parse_log
+from storage.filesystem.neral_vault.events import parse_log, utc_now
+from storage.filesystem.neral_vault import io_durable
 from storage.filesystem.neral_vault.vault import Vault
 
 import os
@@ -442,35 +443,45 @@ class DecisionPipeline:
             if resume_report.get("rolled_forward") \
                     and analysis_after > analysis_before:
                 # recovery completed THIS analysis — return it without
-                # any new provider call or extra revision. R3: an explicit
-                # angle/supplement request must not disappear silently.
-                state = self.thread_state(decision_id)
+                # any new provider call or extra revision. R3/R4: an
+                # explicit angle/supplement request must not disappear
+                # silently — persist it so the UI can offer "resume" and
+                # a restart cannot lose it.
                 if angle.strip() or supplement_sequence is not None:
-                    state["recovered_from_receipt"] = True
-                    state["pending_request"] = {
+                    self._write_marker(decision_id, {
+                        "code": "pending_request",
                         "reason": "recovered_receipt_precedes_request",
                         "angle": angle.strip() or None,
                         "supplement_sequence": supplement_sequence,
                         "message": "A previously paid analysis result was "
                                    "recovered first. Re-run the analyze to "
                                    "create the requested new revision.",
-                    }
+                    }, name=self.PENDING_REQUEST_MARKER)
+                state = self.thread_state(decision_id)
+                if angle.strip() or supplement_sequence is not None:
+                    state["recovered_from_receipt"] = True
                 return state
-            # R3: recovery may have CLEANED a possibly-charged unsaved
-            # call. Never silently start a second billed call on top of
-            # an unresolved disclosure — surface a stable typed
-            # confirmation-required error; the explicit re-run proceeds.
-            charged = [d for d in (resume_report.get("disclosures") or [])
-                       if d.get("code")
-                       == "provider.possibly_charged_result_not_saved"]
-            if charged and not confirm_possibly_charged:
-                message = charged[0].get("message", "")
+            # R4: a possibly-charged unsaved call is a PERSISTENT
+            # confirmation-required marker. resume() writes fresh markers
+            # for disclosures it just cleaned; until the user confirms
+            # with a strict JSON boolean true, EVERY analyze returns the
+            # same stable 409 and NO provider call is made.
+            for d in (resume_report.get("disclosures") or []):
+                if d.get("code") == self.CHARGED_CODE:
+                    self._write_charged_marker(decision_id, d)
+            charged_markers = [m for m in self._read_markers(decision_id)
+                               if m["code"] == self.CHARGED_CODE]
+            if charged_markers and confirm_possibly_charged is not True:
                 raise PipelineError(
-                    "provider.possibly_charged_result_not_saved",
-                    f"{message} No new provider call was made. Re-run the "
-                    f"analysis to confirm you accept a possibly-charged "
-                    f"second call.",
+                    self.CHARGED_CODE,
+                    "A previous provider call may have been charged but "
+                    "its result was not saved. No new provider call was "
+                    "made. Confirm to accept a possibly-charged second "
+                    "call.",
                     status=409)
+            if charged_markers and confirm_possibly_charged is True:
+                for m in charged_markers:
+                    self._consume_marker(decision_id, m["marker"])
             events = self._read_events(decision_id)
             prior = [e for e in events
                      if e["type"] in ("analysis.ready", ANALYSIS_STRUCTURED_TYPE)]
@@ -569,6 +580,10 @@ class DecisionPipeline:
             self._append_event(decision_id, ANALYSIS_STRUCTURED_TYPE,
                                None, idempotency_key=key,
                                provider_flow=provider_flow)
+            # a successful new analysis consumes a pending request
+            pr = self._disclosures_dir(decision_id) / self.PENDING_REQUEST_MARKER
+            if pr.is_file():
+                self._consume_marker(decision_id, self.PENDING_REQUEST_MARKER)
             return self.thread_state(decision_id)
 
     def supplement(self, decision_id: str, text: str) -> dict:
@@ -599,6 +614,56 @@ class DecisionPipeline:
                 decision_id, "decision.paused", {},
                 idempotency_key=f"{decision_id}-pause")
         return self.thread_state(decision_id)
+
+    # ---- R4: persistent charged-call disclosure + pending request ------
+
+    PENDING_REQUEST_MARKER = "pending-request.json"
+    CHARGED_CODE = "provider.possibly_charged_result_not_saved"
+
+    def _disclosures_dir(self, decision_id: str) -> Path:
+        return self.vault_root / "decisions" / decision_id / "disclosures"
+
+    def _read_markers(self, decision_id: str) -> list[dict]:
+        d = self._disclosures_dir(decision_id)
+        if not d.is_dir():
+            return []
+        out: list[dict] = []
+        for f in sorted(d.glob("*.json")):
+            try:
+                payload = json_loads(f.read_bytes())
+            except (ValueError, OSError):
+                continue
+            if isinstance(payload, dict) and payload.get("code"):
+                out.append({"marker": f.name, **payload})
+        return out
+
+    def _write_marker(self, decision_id: str, payload: dict,
+                      name: str | None = None) -> None:
+        d = self._disclosures_dir(decision_id)
+        d.mkdir(parents=True, exist_ok=True)
+        body = dict(payload)
+        body.setdefault("created_at", utc_now())
+        io_durable.atomic_write(d, name or f"{uuid.uuid4().hex}.json",
+                                canonical_bytes(body), "disclosure:marker")
+
+    def _consume_marker(self, decision_id: str, marker: str) -> bool:
+        """Atomic consume: the rename succeeds for exactly one caller."""
+        src_path = self._disclosures_dir(decision_id) / marker
+        dst = self._disclosures_dir(decision_id) / f".consumed-{uuid.uuid4().hex}-{marker}"
+        try:
+            os.rename(src_path, dst)
+        except OSError:
+            return False
+        dst.unlink(missing_ok=True)
+        return True
+
+    def _write_charged_marker(self, decision_id: str,
+                              disclosure: dict) -> None:
+        self._write_marker(decision_id, {
+            "code": self.CHARGED_CODE,
+            "message": disclosure.get("message", ""),
+            "mutation_id": disclosure.get("mutation_id", ""),
+        }, name=f"charged-{disclosure.get('mutation_id', uuid.uuid4().hex)}.json")
 
     def _supplement_text(self, events: list[dict], sequence: int) -> str:
         for event in events:
@@ -802,7 +867,8 @@ class DecisionPipeline:
                                  "analysis": None, "decision": None,
                                  "outcome": None, "review": None,
                                  "reads": [], "supplements": [],
-                                 "paused": False}
+                                 "paused": False,
+                                 "pending_disclosures": []}
         for event in events:
             state["events"].append({"type": event["type"],
                                     "sequence": event["sequence"]})
@@ -875,6 +941,17 @@ class DecisionPipeline:
                                    "legacy": True}
                 state["phase"] = "review_ready"
                 state["lifecycle_stage"] = "reviewed"
+        # R4: persistent confirmation-required markers and the pending
+        # request survive restarts — surface them on every read.
+        markers = self._read_markers(decision_id)
+        state["pending_disclosures"] = [
+            {"code": m["code"], "message": m.get("message", ""),
+             "marker": m["marker"]}
+            for m in markers
+            if m["code"] == self.CHARGED_CODE]
+        pending_request = [m for m in markers if m["code"] == "pending_request"]
+        if pending_request:
+            state["pending_request"] = pending_request[-1]
         return state
 
     def list_threads(self) -> list[dict]:

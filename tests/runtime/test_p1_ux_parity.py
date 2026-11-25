@@ -1628,3 +1628,200 @@ def test_hedge_window_bounds_binding():
     text = "大约在团队合作氛围良好的前提下，成功率 90%。"
     errors = validate_provider_read({**READ_ZH, "judgment": text})
     assert any("unhedged precise figure" in e for e in errors)
+
+
+# ---- R4: persistent charged-call disclosure + strict confirmation -------
+
+class _SimulatedCrash(BaseException):
+    pass
+
+
+def test_disclosure_persists_across_unconfirmed_retries(tmp_path):
+    # crash inside the boundary before the receipt → persistent marker:
+    # THREE consecutive unconfirmed retries all see the SAME stable 409
+    # and the provider is never called again
+    def crashing(prompt, cancel_check=None):
+        calls["count"] += 1
+        raise _SimulatedCrash()
+
+    pipeline, calls = make_pipeline(tmp_path, fake=crashing)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    with pytest.raises(_SimulatedCrash):
+        pipeline.analyze(did, structured=True)
+    assert calls["count"] == 1
+    for _ in range(3):
+        with pytest.raises(PipelineError) as excinfo:
+            pipeline.analyze(did, structured=True)
+        assert excinfo.value.code == "provider.possibly_charged_result_not_saved"
+        assert excinfo.value.status == 409
+    assert calls["count"] == 1  # never increased
+    # marker visible on reads
+    state = pipeline.thread_state(did)
+    assert state["pending_disclosures"][0]["code"] \
+        == "provider.possibly_charged_result_not_saved"
+
+
+def test_disclosure_survives_core_restart(tmp_path):
+    def crashing(prompt, cancel_check=None):
+        calls["count"] += 1
+        raise _SimulatedCrash()
+
+    pipeline, calls = make_pipeline(tmp_path, fake=crashing)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    with pytest.raises(_SimulatedCrash):
+        pipeline.analyze(did, structured=True)
+    # a brand-new pipeline instance = the Core restarted on the same vault
+    restarted, _calls2 = make_pipeline(tmp_path)
+    with pytest.raises(PipelineError) as excinfo:
+        restarted.analyze(did, structured=True)
+    assert excinfo.value.code == "provider.possibly_charged_result_not_saved"
+    assert _calls2["count"] == 0
+
+
+def test_confirm_consumes_marker_exactly_once(tmp_path):
+    def crashing(prompt, cancel_check=None):
+        calls["count"] += 1
+        raise _SimulatedCrash()
+
+    pipeline, calls = make_pipeline(tmp_path, fake=crashing)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    with pytest.raises(_SimulatedCrash):
+        pipeline.analyze(did, structured=True)
+    pipeline._provider_call = (lambda p, c=None: {
+        "content": json.dumps(READ_ZH, ensure_ascii=False),
+        "usage": {"total_tokens": 3}})
+    state = pipeline.analyze(did, structured=True,
+                             confirm_possibly_charged=True)
+    assert state["analysis"]["revision"] == 1
+    assert calls["count"] == 1  # only the crashed call; the confirm made its own via the swapped fake
+    assert pipeline.thread_state(did)["pending_disclosures"] == []
+    # after consumption a normal analyze is no longer gated
+    pipeline._provider_call = crashing
+    with pytest.raises(_SimulatedCrash):
+        pipeline.analyze(did, structured=True, angle="新角度")
+    assert calls["count"] == 2  # the gate is gone; the call went through
+
+
+def test_concurrent_confirmations_single_call(tmp_path):
+    import threading
+    def crashing(prompt, cancel_check=None):
+        calls["count"] += 1
+        raise _SimulatedCrash()
+
+    pipeline, calls = make_pipeline(tmp_path, fake=crashing)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    with pytest.raises(_SimulatedCrash):
+        pipeline.analyze(did, structured=True)
+    outcomes: list[Exception | None] = []
+
+    pipeline._provider_call = (lambda p, c=None: {
+        "content": json.dumps(READ_ZH, ensure_ascii=False),
+        "usage": {"total_tokens": 3}})
+
+    def confirm():
+        try:
+            pipeline.analyze(did, structured=True,
+                             confirm_possibly_charged=True)
+            outcomes.append(None)
+        except Exception as exc:  # noqa: BLE001
+            outcomes.append(exc)
+
+    threads = [threading.Thread(target=confirm) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert calls["count"] == 1  # exactly ONE of the two confirms called
+    ok = [o for o in outcomes if o is None]
+    refused = [o for o in outcomes if isinstance(o, PipelineError)]
+    assert len(ok) == 1 and len(refused) == 1
+
+
+def test_http_confirm_requires_strict_boolean(tmp_path, monkeypatch):
+    monkeypatch.delenv("NERAL_A_FIXTURE_PATH", raising=False)
+    client, headers, state = _bootstrap_client(tmp_path)
+    r = client.post("/api/v1/threads", json={"problem": PROBLEM_ZH},
+                    headers=headers)
+    thread_id = r.json()["thread_id"]
+
+    state_calls = {"count": 0}
+
+    def crashing(prompt, cancel_check=None):
+        state_calls["count"] += 1
+        raise _SimulatedCrash()
+
+    state.pipeline._provider_call = crashing
+    with pytest.raises(_SimulatedCrash):
+        state.pipeline.analyze(thread_id, structured=True)
+    # one unconfirmed cycle persists the marker (409, no provider call)
+    r = client.post(f"/api/v1/threads/{thread_id}/analyze",
+                    json={"structured": True}, headers=headers)
+    assert r.status_code == 409
+    assert r.json()["error"]["code"] == "provider.possibly_charged_result_not_saved"
+    assert state_calls["count"] == 1
+    # non-boolean confirm values are typed 422 — never coerced to true
+    for bad in ("true", "false", 1, 0, {}, [], None):
+        r = client.post(f"/api/v1/threads/{thread_id}/analyze",
+                        json={"structured": True,
+                              "confirm_possibly_charged": bad},
+                        headers=headers)
+        assert r.status_code == 422, bad
+        assert r.json()["error"]["code"] == "request.invalid", bad
+    # the rejected requests made no provider call and kept the marker
+    assert state.pipeline.thread_state(thread_id)["pending_disclosures"]
+    assert state_calls["count"] == 1
+    # strict boolean true via HTTP gates correctly
+    state.pipeline._provider_call = (lambda p, c=None: {
+        "content": json.dumps(READ_ZH, ensure_ascii=False), "usage": {}})
+    r = client.post(f"/api/v1/threads/{thread_id}/analyze",
+                    json={"structured": True, "confirm_possibly_charged": True},
+                    headers=headers)
+    assert r.status_code == 200
+    assert r.json()["pending_disclosures"] == []
+
+
+def test_pending_request_marker_survives_restart_and_resume(tmp_path):
+    def crashing(prompt, cancel_check=None):
+        calls["count"] += 1
+        raise _SimulatedCrash()
+
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)
+    pipeline._provider_call = (lambda p, c=None: {
+        "content": json.dumps(READ_ZH, ensure_ascii=False),
+        "usage": {"total_tokens": 1}})
+    # here we verify the pending-request marker lifecycle: recovery with
+    # an explicit angle persists it; a restart still shows it; an
+    # explicit re-run consumes it.
+    from storage.filesystem.neral_vault import io_durable
+    from storage.filesystem.neral_vault import coordinator as coord_mod
+    real_append_line = io_durable.append_line
+    state_counter = {"n": 0}
+
+    def flaky(*args, **kwargs):
+        state_counter["n"] += 1
+        if state_counter["n"] == 1:
+            raise OSError("crash at commit point")
+        return real_append_line(*args, **kwargs)
+
+    coord_mod.io_durable.append_line = flaky
+    try:
+        with pytest.raises(PipelineError):
+            pipeline.analyze(did, structured=True, angle="从财务压力角度")
+    finally:
+        coord_mod.io_durable.append_line = real_append_line
+    # restart: a fresh pipeline recovers the receipt AND persists the
+    # pending request marker for the swallowed angle
+    restarted, calls2 = make_pipeline(tmp_path)
+    state = restarted.analyze(did, structured=True, angle="从财务压力角度")
+    assert state.get("recovered_from_receipt") is True
+    pr = restarted.thread_state(did).get("pending_request")
+    assert pr and pr["angle"] == "从财务压力角度"
+    assert pr["reason"] == "recovered_receipt_precedes_request"
+    # explicit re-run consumes the marker and creates the next revision
+    # (the recovered receipt carried revision 2; this is revision 3)
+    state2 = restarted.analyze(did, structured=True, angle="从财务压力角度")
+    assert state2["analysis"]["revision"] == 3
+    assert state2["analysis"]["angle"] == "从财务压力角度"
+    assert restarted.thread_state(did).get("pending_request") is None

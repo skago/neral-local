@@ -279,15 +279,22 @@ async def _run_pipeline_action(request: Request, action: str,
             # structured=true runs the local.read.v1 path (strict JSON,
             # typed schema errors, zero partial persistence). Re-analysis
             # requires the angle/supplement the user explicitly supplied.
-            # R3: confirm_possibly_charged is the user's explicit second
-            # consent after a possibly-charged-but-unsaved call disclosure.
+            # R3/R4: confirm_possibly_charged is the user's explicit
+            # second consent after a possibly-charged-but-unsaved call.
+            # R4: ONLY a strict JSON boolean is accepted — "true", "false",
+            # 1, 0, {}, [], and null are typed 422s, never coerced.
+            raw_confirm = body.get("confirm_possibly_charged", False)
+            if not isinstance(raw_confirm, bool):
+                return _error(
+                    "request.invalid",
+                    "confirm_possibly_charged must be a JSON boolean",
+                    422)
             state = await asyncio.to_thread(
                 pipeline.analyze, thread_id,
                 structured=bool(body.get("structured") or False),
                 angle=str(body.get("angle") or ""),
                 supplement_sequence=body.get("supplement_sequence"),
-                confirm_possibly_charged=bool(
-                    body.get("confirm_possibly_charged") or False),
+                confirm_possibly_charged=raw_confirm,
             )
         elif action == "supplement":
             # Something new came up: explicit user submission; stored
