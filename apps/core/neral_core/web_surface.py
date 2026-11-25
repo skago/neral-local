@@ -295,6 +295,10 @@ async def _run_pipeline_action(request: Request, action: str,
                 angle=str(body.get("angle") or ""),
                 supplement_sequence=body.get("supplement_sequence"),
                 confirm_possibly_charged=raw_confirm,
+                # R6: the marker identity returned by the server; the
+                # pipeline binds the confirmation to that ONE live
+                # marker (never a client-constructed filesystem path).
+                confirmation_marker=body.get("confirmation_marker"),
             )
         elif action == "supplement":
             # Something new came up: explicit user submission; stored

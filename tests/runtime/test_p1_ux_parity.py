@@ -733,7 +733,8 @@ def test_crash_before_receipt_discloses_and_cleans(tmp_path):
     assert pipeline._find(did, "analysis.structured") is None
     # the explicit confirmation re-run proceeds with a fresh revision 1
     state = pipeline.analyze(did, structured=True,
-                             confirm_possibly_charged=True)
+                             confirm_possibly_charged=True,
+                             confirmation_marker=_live_marker(pipeline, did))
     assert state["analysis"]["revision"] == 1
     assert calls["count"] == 2  # the confirmed second call happened once
     report = pipeline.doctor()
@@ -1346,10 +1347,14 @@ def test_http_analyze_confirmation_flag_surfaces_disclosure(tmp_path, monkeypatc
                     json={"structured": True}, headers=headers)
     assert r.status_code == 409
     assert r.json()["error"]["code"] == "provider.possibly_charged_result_not_saved"
-    # with the explicit confirmation: the analysis proceeds
+    # with the explicit confirmation bound to the server-returned
+    # marker identity: the analysis proceeds
+    markers = client.get(f"/api/v1/threads/{thread_id}",
+                         headers=headers).json()["pending_disclosures"]
     r = client.post(f"/api/v1/threads/{thread_id}/analyze",
                     json={"structured": True,
-                          "confirm_possibly_charged": True},
+                          "confirm_possibly_charged": True,
+                          "confirmation_marker": markers[-1]["marker"]},
                     headers=headers)
     assert r.status_code == 200
     assert r.json()["analysis"]["revision"] == 1
@@ -1687,11 +1692,16 @@ def test_confirm_consumes_marker_exactly_once(tmp_path):
     did = pipeline.create_problem("重返职场", PROBLEM_ZH)
     with pytest.raises(_SimulatedCrash):
         pipeline.analyze(did, structured=True)
+    # one unconfirmed cycle materializes the marker (409)
+    with pytest.raises(PipelineError) as excinfo:
+        pipeline.analyze(did, structured=True)
+    assert excinfo.value.code == "provider.possibly_charged_result_not_saved"
     pipeline._provider_call = (lambda p, c=None: {
         "content": json.dumps(READ_ZH, ensure_ascii=False),
         "usage": {"total_tokens": 3}})
     state = pipeline.analyze(did, structured=True,
-                             confirm_possibly_charged=True)
+                             confirm_possibly_charged=True,
+                             confirmation_marker=_live_marker(pipeline, did))
     assert state["analysis"]["revision"] == 1
     assert calls["count"] == 1  # only the crashed call; the confirm made its own via the swapped fake
     assert pipeline.thread_state(did)["pending_disclosures"] == []
@@ -1712,16 +1722,23 @@ def test_concurrent_confirmations_single_call(tmp_path):
     did = pipeline.create_problem("重返职场", PROBLEM_ZH)
     with pytest.raises(_SimulatedCrash):
         pipeline.analyze(did, structured=True)
+    # materialize the marker (one 409 cycle)
+    with pytest.raises(PipelineError) as excinfo:
+        pipeline.analyze(did, structured=True)
+    assert excinfo.value.code == "provider.possibly_charged_result_not_saved"
     outcomes: list[Exception | None] = []
 
     pipeline._provider_call = (lambda p, c=None: {
         "content": json.dumps(READ_ZH, ensure_ascii=False),
         "usage": {"total_tokens": 3}})
 
+    marker = _live_marker(pipeline, did)
+
     def confirm():
         try:
             pipeline.analyze(did, structured=True,
-                             confirm_possibly_charged=True)
+                             confirm_possibly_charged=True,
+                             confirmation_marker=marker)
             outcomes.append(None)
         except Exception as exc:  # noqa: BLE001
             outcomes.append(exc)
@@ -1773,8 +1790,11 @@ def test_http_confirm_requires_strict_boolean(tmp_path, monkeypatch):
     # strict boolean true via HTTP gates correctly
     state.pipeline._provider_call = (lambda p, c=None: {
         "content": json.dumps(READ_ZH, ensure_ascii=False), "usage": {}})
+    markers = client.get(f"/api/v1/threads/{thread_id}",
+                         headers=headers).json()["pending_disclosures"]
     r = client.post(f"/api/v1/threads/{thread_id}/analyze",
-                    json={"structured": True, "confirm_possibly_charged": True},
+                    json={"structured": True, "confirm_possibly_charged": True,
+                          "confirmation_marker": markers[-1]["marker"]},
                     headers=headers)
     assert r.status_code == 200
     assert r.json()["pending_disclosures"] == []
@@ -1829,6 +1849,12 @@ def test_pending_request_marker_survives_restart_and_resume(tmp_path):
 
 # ---- R5: charged re-analysis recovery semantics (fail on 67aa9cf) --------
 
+def _live_marker(pipeline, did):
+    """The server-returned identity of the live charged marker."""
+    markers = pipeline.thread_state(did)["pending_disclosures"]
+    return markers[-1]["marker"] if markers else None
+
+
 def _crash_angle_reanalysis(pipeline, did, angle):
     """Crash an angle re-analysis INSIDE the possibly-chargeable boundary
     (after the durable journal + intent sidecar)."""
@@ -1870,8 +1896,9 @@ def test_charged_angle_reanalysis_full_recovery_lifecycle(tmp_path):
                 "usage": {}}
 
     restarted._provider_call = working
-    state = restarted.analyze(did, structured=True,
-                              confirm_possibly_charged=True)
+    state = restarted.analyze(did, structured=True, angle="从财务压力角度",
+                              confirm_possibly_charged=True,
+                              confirmation_marker=_live_marker(restarted, did))
     assert state["analysis"]["revision"] == 2
     assert state["analysis"]["angle"] == "从财务压力角度"
     assert calls2["count"] == 1
@@ -1905,8 +1932,9 @@ def test_charged_supplement_reanalysis_full_recovery_lifecycle(tmp_path):
                 "usage": {}}
 
     restarted._provider_call = working
-    result = restarted.analyze(did, structured=True,
-                               confirm_possibly_charged=True)
+    result = restarted.analyze(did, structured=True, supplement_sequence=seq,
+                               confirm_possibly_charged=True,
+                               confirmation_marker=_live_marker(restarted, did))
     assert result["analysis"]["revision"] == 2
     assert result["analysis"]["based_on_supplement_sequence"] == seq
     assert calls2["count"] == 1
@@ -1935,7 +1963,8 @@ def test_confirmation_without_safe_replay_context_typed_error(tmp_path):
 
     restarted, calls2 = make_pipeline(tmp_path)
     with pytest.raises(PipelineError) as excinfo:
-        restarted.analyze(did, structured=True, confirm_possibly_charged=True)
+        restarted.analyze(did, structured=True, confirm_possibly_charged=True,
+                          confirmation_marker=_live_marker(restarted, did))
     assert excinfo.value.code == "recovery.no_safe_replay_context"
     assert excinfo.value.status == 409
     assert calls2["count"] == 0  # zero calls
@@ -1960,8 +1989,13 @@ def test_confirmation_without_reason_keeps_marker(tmp_path):
     intent.write_bytes(json.dumps(payload, ensure_ascii=False).encode())
 
     restarted, calls2 = make_pipeline(tmp_path)
+    # materialize the marker (409 cycle); the context carries no angle
     with pytest.raises(PipelineError) as excinfo:
-        restarted.analyze(did, structured=True, confirm_possibly_charged=True)
+        restarted.analyze(did, structured=True)
+    assert excinfo.value.code == "provider.possibly_charged_result_not_saved"
+    with pytest.raises(PipelineError) as excinfo:
+        restarted.analyze(did, structured=True, confirm_possibly_charged=True,
+                          confirmation_marker=_live_marker(restarted, did))
     assert excinfo.value.code == "analysis.reanalysis_reason_required"
     assert excinfo.value.status == 422
     assert calls2["count"] == 0
@@ -1977,8 +2011,12 @@ def test_precall_cancellation_keeps_marker(tmp_path):
 
     restarted, calls2 = make_pipeline(tmp_path)
     with pytest.raises(PipelineError) as excinfo:
-        restarted.analyze(did, structured=True,
+        restarted.analyze(did, structured=True)  # materializes the marker
+    assert excinfo.value.code == "provider.possibly_charged_result_not_saved"
+    with pytest.raises(PipelineError) as excinfo:
+        restarted.analyze(did, structured=True, angle="从财务压力角度",
                           confirm_possibly_charged=True,
+                          confirmation_marker=_live_marker(restarted, did),
                           cancel_check=lambda: True)
     assert excinfo.value.code == "provider.cancelled"
     assert calls2["count"] == 0
@@ -2005,11 +2043,13 @@ def test_concurrent_confirmations_one_call_one_revision(tmp_path):
 
     restarted._provider_call = working
     outcomes: list[Exception | None] = []
+    confirm_marker = _live_marker(restarted, did)
 
     def confirm():
         try:
-            restarted.analyze(did, structured=True,
-                              confirm_possibly_charged=True)
+            restarted.analyze(did, structured=True, angle="从财务压力角度",
+                              confirm_possibly_charged=True,
+                              confirmation_marker=confirm_marker)
             outcomes.append(None)
         except Exception as exc:  # noqa: BLE001
             outcomes.append(exc)
@@ -2057,8 +2097,9 @@ def test_charged_and_pending_intents_do_not_discard_each_other(tmp_path):
                 "usage": {}}
 
     restarted._provider_call = working
-    state = restarted.analyze(did, structured=True,
-                              confirm_possibly_charged=True)
+    state = restarted.analyze(did, structured=True, angle="从财务压力角度",
+                              confirm_possibly_charged=True,
+                              confirmation_marker=_live_marker(restarted, did))
     assert state["analysis"]["angle"] == "从财务压力角度"
     after = restarted.thread_state(did)
     assert after["pending_disclosures"] == []  # charged consumed
@@ -2093,6 +2134,7 @@ def test_initial_analysis_crash_confirmation_still_works(tmp_path):
 
     restarted._provider_call = working
     state = restarted.analyze(did, structured=True,
-                              confirm_possibly_charged=True)
+                              confirm_possibly_charged=True,
+                              confirmation_marker=_live_marker(restarted, did))
     assert state["analysis"]["revision"] == 1
     assert calls2["count"] == 1

@@ -35,6 +35,7 @@ uses the real adapter.
 from __future__ import annotations
 
 import hashlib
+import re
 import threading
 import uuid
 from pathlib import Path
@@ -366,7 +367,8 @@ class DecisionPipeline:
                 cancel_check: CANCEL_CHECK | None = None,
                 structured: bool = False, angle: str = "",
                 supplement_sequence: int | None = None,
-                confirm_possibly_charged: bool = False) -> dict:
+                confirm_possibly_charged: bool = False,
+                confirmation_marker: str | None = None) -> dict:
         """Run the analysis step.
 
         Default (structured=False) keeps the S2 legacy free-text behavior
@@ -388,7 +390,8 @@ class DecisionPipeline:
         if structured:
             return self._analyze_structured(
                 decision_id, title, problem, cancel_check, angle,
-                supplement_sequence, confirm_possibly_charged)
+                supplement_sequence, confirm_possibly_charged,
+                confirmation_marker)
         if self._find(decision_id, "analysis.ready") is not None \
                 or self._find(decision_id, ANALYSIS_STRUCTURED_TYPE) is not None:
             # idempotent: an analysis already exists (a legacy free-text
@@ -403,7 +406,8 @@ class DecisionPipeline:
                             problem: str, cancel_check: CANCEL_CHECK | None,
                             angle: str,
                             supplement_sequence: int | None,
-                            confirm_possibly_charged: bool = False) -> dict:
+                            confirm_possibly_charged: bool = False,
+                            confirmation_marker: str | None = None) -> dict:
         """R1 flow, serialized per Decision:
 
         resume leftover journals (roll a crash-after-receipt forward, or
@@ -504,11 +508,19 @@ class DecisionPipeline:
                     "made. Confirm to accept a possibly-charged second "
                     "call." + preserved_note,
                     status=409)
-            if charged_markers and confirm_possibly_charged is True:
-                # R5 ordering: validate EVERYTHING before consuming the
-                # marker — a 4xx here keeps the marker visible and makes
-                # zero provider calls.
-                context = charged_markers[0].get("context")
+            # R6: a confirmation is bound to ONE live marker by identity.
+            selected_marker: dict | None = None
+            if confirm_possibly_charged is True:
+                if not charged_markers:
+                    # nothing live to confirm — stale/already-consumed
+                    raise PipelineError(
+                        "recovery.confirmation_stale",
+                        "There is no live charged-call marker to confirm "
+                        "(already consumed or resolved). Zero provider "
+                        "calls were made.", status=409)
+                selected_marker = self._select_confirmation_marker(
+                    charged_markers, confirmation_marker)
+                context = selected_marker.get("context")
                 if not isinstance(context, dict) \
                         or context.get("schema") != READ_SCHEMA_VERSION:
                     raise PipelineError(
@@ -517,23 +529,31 @@ class DecisionPipeline:
                         "context; the request cannot be reproduced. Zero "
                         "provider calls were made and the marker is kept.",
                         status=409)
-                ctx_angle = str(context.get("angle") or "")
+                # R5 ordering retained: validate EVERYTHING before
+                # consuming — a 4xx here keeps the marker visible and
+                # makes zero provider calls.
+                ctx_angle = context.get("angle")
                 ctx_seq = context.get("supplement_sequence")
-                if angle.strip() and ctx_angle and angle.strip() != ctx_angle:
+                if ctx_angle is None and angle.strip():
+                    raise PipelineError(
+                        "recovery.replay_context_mismatch",
+                        "The preserved context has no angle but the "
+                        "request supplied one.", status=422)
+                if ctx_angle is not None and angle.strip() != ctx_angle:
                     raise PipelineError(
                         "recovery.replay_context_mismatch",
                         "The supplied angle does not match the preserved "
                         "replay context.", status=422)
-                if supplement_sequence is not None and ctx_seq is not None \
-                        and supplement_sequence != ctx_seq:
+                if (ctx_seq is None) != (supplement_sequence is None) \
+                        or (ctx_seq is not None
+                            and supplement_sequence != ctx_seq):
                     raise PipelineError(
                         "recovery.replay_context_mismatch",
                         "The supplied supplement sequence does not match "
                         "the preserved replay context.", status=422)
-                # adopt the preserved context as authoritative
-                angle = ctx_angle
-                if ctx_seq is not None:
-                    supplement_sequence = ctx_seq
+                # adopt the server-persisted context as the sole authority
+                angle = str(ctx_angle or "")
+                supplement_sequence = ctx_seq
                 events = self._read_events(decision_id)
                 supplement_text = ""
                 if supplement_sequence is not None:
@@ -621,8 +641,17 @@ class DecisionPipeline:
                     raise PipelineError("provider.cancelled",
                                         "cancelled inside the provider "
                                         "boundary", status=400)
-                for m in charged_markers:
-                    self._consume_marker(decision_id, m["marker"])
+                # R6: consume ONLY the selected, bound marker; a failed
+                # atomic consume stops typed with zero provider calls
+                # (the durable journal below this point recreates the
+                # honest disclosure).
+                if selected_marker is not None and not self._consume_marker(
+                        decision_id, selected_marker["marker"]):
+                    raise PipelineError(
+                        "recovery.confirmation_stale",
+                        "The charged-call marker was already consumed by "
+                        "another confirmation. Zero provider calls were "
+                        "made.", status=409)
                 try:
                     result = self._provider_call(prompt, cancel_check)
                 except ProviderError as exc:
@@ -763,6 +792,39 @@ class DecisionPipeline:
             return False
         dst.unlink(missing_ok=True)
         return True
+
+    _MARKER_ID_RE = re.compile(r"charged-[A-Za-z0-9-]+\.json")
+
+    def _select_confirmation_marker(self, charged_markers: list[dict],
+                                    confirmation_marker: str | None) -> dict:
+        """R6: bind the confirmation to ONE live marker by identity.
+
+        Missing, non-string, malformed, path-like, or unknown identities
+        — and identities not in the already-loaded live set (reused or
+        already consumed) — are a stable typed stale refusal with zero
+        provider calls. The filesystem is never touched with client
+        input: membership is checked against the loaded marker list.
+        """
+        import re as _re
+        if not isinstance(confirmation_marker, str) \
+                or not confirmation_marker.strip():
+            raise PipelineError(
+                "recovery.confirmation_stale",
+                "A confirmation requires the marker identity returned by "
+                "the server. Zero provider calls were made.", status=409)
+        marker_id = confirmation_marker.strip()
+        if not _re.fullmatch(self._MARKER_ID_RE, marker_id):
+            raise PipelineError(
+                "recovery.confirmation_stale",
+                "The confirmation marker identity is malformed. Zero "
+                "provider calls were made.", status=409)
+        for marker in charged_markers:
+            if marker.get("marker") == marker_id:
+                return marker
+        raise PipelineError(
+            "recovery.confirmation_stale",
+            "The confirmation marker is unknown or already consumed. "
+            "Zero provider calls were made.", status=409)
 
     def _write_charged_marker(self, decision_id: str,
                               disclosure: dict,

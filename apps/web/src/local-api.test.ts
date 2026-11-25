@@ -334,17 +334,21 @@ describe("listThreads", () => {
 // R5: the confirm click must send the preserved context plus a LITERAL
 // JSON boolean true — never a string/number coercion.
 describe("confirmAnalyzeRequest", () => {
-  it("builds the exact confirm payload from the replay context", async () => {
+  it("builds the exact confirm payload from the replay context + marker", async () => {
     const { confirmAnalyzeRequest } = await import("./local-api");
-    const request = confirmAnalyzeRequest({
-      schema: "local.read.v1",
-      angle: "从财务压力角度",
-      supplement_sequence: 4,
-      initial: false,
-      revision: 2,
-    });
+    const request = confirmAnalyzeRequest(
+      {
+        schema: "local.read.v1",
+        angle: "从财务压力角度",
+        supplement_sequence: 4,
+        initial: false,
+        revision: 2,
+      },
+      "charged-abc123.json",
+    );
     expect(request).toEqual({
       confirmPossiblyCharged: true, // literal boolean
+      confirmationMarker: "charged-abc123.json",
       angle: "从财务压力角度",
       supplementSequence: 4,
     });
@@ -352,26 +356,36 @@ describe("confirmAnalyzeRequest", () => {
     expect(request.confirmPossiblyCharged).toBe(true);
   });
 
-  it("sends no context fields when the marker has none", async () => {
+  it("always carries the marker identity, even with no context", async () => {
     const { confirmAnalyzeRequest } = await import("./local-api");
-    expect(confirmAnalyzeRequest(null)).toEqual({ confirmPossiblyCharged: true });
-    expect(confirmAnalyzeRequest(undefined)).toEqual({ confirmPossiblyCharged: true });
-    expect(confirmAnalyzeRequest({ schema: "local.read.v1" }))
-      .toEqual({ confirmPossiblyCharged: true });
+    expect(confirmAnalyzeRequest(null, "charged-x.json")).toEqual({
+      confirmPossiblyCharged: true,
+      confirmationMarker: "charged-x.json",
+    });
+    expect(confirmAnalyzeRequest(undefined, null)).toEqual({
+      confirmPossiblyCharged: true,
+      confirmationMarker: "",
+    });
+    expect(confirmAnalyzeRequest({ schema: "local.read.v1" }, "charged-y.json"))
+      .toEqual({ confirmPossiblyCharged: true, confirmationMarker: "charged-y.json" });
   });
 
-  it("the analyze body carries literal true and the preserved context", async () => {
+  it("the analyze body carries literal true, the marker, and the context", async () => {
     const { confirmAnalyzeRequest } = await import("./local-api");
     const spy = stubFetch({ "/api/v1/threads/d-1/analyze": { payload: STRUCTURED_THREAD_STATE } });
-    await localApi.analyze("d-1", confirmAnalyzeRequest({
-      schema: "local.read.v1",
-      angle: "从财务压力角度",
-      supplement_sequence: 4,
-    }));
+    await localApi.analyze("d-1", confirmAnalyzeRequest(
+      {
+        schema: "local.read.v1",
+        angle: "从财务压力角度",
+        supplement_sequence: 4,
+      },
+      "charged-abc123.json",
+    ));
     const [, init] = lastCallTo(spy, "/api/v1/threads/d-1/analyze");
     const body = JSON.parse(String(init.body));
     expect(body.confirm_possibly_charged).toBe(true);
     expect(typeof body.confirm_possibly_charged).toBe("boolean");
+    expect(body.confirmation_marker).toBe("charged-abc123.json");
     expect(body.angle).toBe("从财务压力角度");
     expect(body.supplement_sequence).toBe(4);
   });

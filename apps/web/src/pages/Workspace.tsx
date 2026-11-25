@@ -524,12 +524,14 @@ export function Workspace({ id }: { id: string }) {
             disclosures={thread.pending_disclosures ?? []}
             pendingRequest={thread.pending_request ?? null}
             recoveredFromReceipt={thread.recovered_from_receipt}
-            onConfirm={(context) => {
-              // R5: send the PRESERVED replay context together with the
+            onConfirm={(disclosure) => {
+              // R5/R6: send the PRESERVED replay context AND the
+              // server-returned marker identity together with the
               // strict boolean true; a failure surfaces via error and
               // the marker stays (action() re-enables in `finally`).
               void action(() => localApi.analyze(
-                id, confirmAnalyzeRequest(context)));
+                id, confirmAnalyzeRequest(disclosure.context,
+                                          disclosure.marker)));
             }}
             onResume={() => {
               const pending = thread.pending_request;

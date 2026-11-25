@@ -128,11 +128,16 @@ export type PendingDisclosure = {
   context?: ReplayContext | null;
 };
 
-// The EXACT request a confirm click sends: the preserved replay context
-// plus a literal JSON boolean true — nothing else, never a coercion.
-export function confirmAnalyzeRequest(context: ReplayContext | null | undefined) {
+// The EXACT request a confirm click sends: the server-returned marker
+// identity (R6 binding), the preserved replay context, and a literal
+// JSON boolean true — nothing else, never a coercion.
+export function confirmAnalyzeRequest(
+  context: ReplayContext | null | undefined,
+  confirmationMarker: string | null | undefined,
+) {
   return {
     confirmPossiblyCharged: true,
+    confirmationMarker: confirmationMarker ?? "",
     ...(context?.angle ? { angle: context.angle } : {}),
     ...(context?.supplement_sequence != null
       ? { supplementSequence: context.supplement_sequence }
@@ -473,6 +478,7 @@ export const localApi = {
     angle?: string;
     supplementSequence?: number;
     confirmPossiblyCharged?: boolean;
+    confirmationMarker?: string;
   }) =>
     mutateThread(`/api/v1/threads/${encodeURIComponent(id)}/analyze`, {
       structured: true,
@@ -480,10 +486,14 @@ export const localApi = {
       ...(options?.supplementSequence !== undefined
         ? { supplement_sequence: options.supplementSequence }
         : {}),
-      // R4: only a strict JSON boolean true is ever sent, and only from
-      // the user's explicit confirm click — never automatically.
+      // R4/R6: only a strict JSON boolean true is ever sent, and only
+      // from the user's explicit confirm click — never automatically.
+      // R6: the confirmation is bound to the server-returned marker.
       ...(options?.confirmPossiblyCharged !== undefined
         ? { confirm_possibly_charged: options.confirmPossiblyCharged }
+        : {}),
+      ...(options?.confirmationMarker !== undefined
+        ? { confirmation_marker: options.confirmationMarker }
         : {}),
     }),
   decide: (id: string, choice: string, rationale?: string) =>

@@ -15,7 +15,7 @@ export function RecoveryBanners({ disclosures, pendingRequest, recoveredFromRece
   pendingRequest: PendingRequest | null;
   recoveredFromReceipt?: boolean;
   busy: boolean;
-  onConfirm: (context: PendingDisclosure["context"]) => void;
+  onConfirm: (disclosure: PendingDisclosure) => void;
   onResume: () => void;
   // the parent Workspace passes its own translator (production uses the
   // Intl context; static DOM tests pass a key-passthrough fake)
@@ -51,9 +51,10 @@ export function RecoveryBanners({ disclosures, pendingRequest, recoveredFromRece
               type="button"
               className="primary"
               disabled={busy}
+              data-confirm-marker={charged!.marker}
               data-confirm-angle={charged!.context?.angle ?? ""}
               data-confirm-seq={charged!.context?.supplement_sequence ?? ""}
-              onClick={() => onConfirm(charged!.context)}
+              onClick={() => onConfirm(charged!)}
             >
               {t("recovery.confirmCta")}
             </button>

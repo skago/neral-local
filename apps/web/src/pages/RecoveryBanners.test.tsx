@@ -88,7 +88,7 @@ describe("RecoveryBanners", () => {
     expect(idleHtml).not.toMatch(/<button[^>]*disabled=""/);
   });
 
-  it("carries the preserved replay context on the confirm button", () => {
+  it("carries the marker identity + preserved context on the confirm button", () => {
     const context = {
       schema: "local.read.v1", angle: "从财务压力角度",
       supplement_sequence: 4, initial: false, revision: 2,
@@ -97,6 +97,7 @@ describe("RecoveryBanners", () => {
       disclosures: [{ ...charged, context }],
       busy: true,
     });
+    expect(html).toContain('data-confirm-marker="charged-m1.json"');
     expect(html).toContain('data-confirm-angle="从财务压力角度"');
     expect(html).toContain('data-confirm-seq="4"');
   });
@@ -105,5 +106,7 @@ describe("RecoveryBanners", () => {
     const html = render({ disclosures: [{ ...charged, context: null }] });
     expect(html).toContain('data-confirm-angle=""');
     expect(html).toContain('data-confirm-seq=""');
+    // the marker identity is still bound (the server refuses it as stale)
+    expect(html).toContain('data-confirm-marker="charged-m1.json"');
   });
 });
