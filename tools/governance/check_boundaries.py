@@ -257,6 +257,19 @@ def main() -> int:
             "fix: correct LOCAL-P1-UX-PARITY-01 language enforcement",
             "fix: correct LOCAL-P1-UX-PARITY-01 frontend schema parity",
             "chore: finalize LOCAL-P1-UX-PARITY-01-R2 evidence candidate",
+            # R3 subject committed WITHOUT allowlisting (process
+            # deviation); its allowlist entry is authorized retroactively
+            # by OD-P1-UX-01-R4 clause 1 — exact string, never reused
+            ("fix: LOCAL-P1-UX-PARITY-01-R3 — verifiable user_fact sources, "
+             "per-figure precision guard, outcome review, confirmation-"
+             "gated recovery, canonical schema parity, blob integrity"),
+            # LOCAL-P1-UX-PARITY-01-R4 repair subjects (exact-string only)
+            "fix: correct LOCAL-P1-UX-PARITY-01-R4 basis validation",
+            "fix: correct LOCAL-P1-UX-PARITY-01-R4 user_fact quote binding",
+            "fix: correct LOCAL-P1-UX-PARITY-01-R4 hedge locality",
+            "fix: correct LOCAL-P1-UX-PARITY-01-R4 disclosure persistence",
+            "feat: add LOCAL-P1-UX-PARITY-01-R4 recovery UI",
+            "chore: finalize LOCAL-P1-UX-PARITY-01-R4 evidence candidate",
         }
         for subject in history:
             if subject and subject not in allowed:

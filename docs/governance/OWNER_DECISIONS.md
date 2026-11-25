@@ -26,6 +26,7 @@
 | OD-P1-UX-01 | Authorize LOCAL-P1-UX-PARITY-01: Local-owned structured analysis (`local.read.v1`), scannable workspace, and explicit decision continuation loop, approached from the 2026-11-25 read-only UI audit; no Cloud source/CSS/screenshot copying; no Gate-state change and no claim of complete SaaS parity | APPROVED |
 | OD-P1-UX-01-R1 | Owner verdict NEEDS_REPAIR on candidate f28d3b4; authorize the six-part R1 repair (contract validator/schema consistency + expected-language enforcement, analyze concurrency + durable receipt, frontend trust boundary, Home read_ready group, workspace provenance/a11y, evidence package) — see the section below | APPROVED |
 | OD-P1-UX-01-R2 | Owner verdict NEEDS_REPAIR on R1 candidate 3c94400; authorize the six-part R2 repair (review blob resolution + sentinel prompt tests, resume scoping for non-analysis mutations, cross-semantic number exemption removal, mandatory expected language, frontend schema parity, evidence reproducibility) — see the section below | APPROVED |
+| OD-P1-UX-01-R4 | Owner verdict NEEDS_REPAIR on R3 candidate c362e5e; authorize the six-part R4 repair with an exact six-subject budget (basis validation fail-closed, user_fact quote-equality binding, per-figure hedge locality, persistent charged-call disclosure with strict-boolean confirmation, recovery/pending UI, governance+evidence repair) — see the section below | APPROVED |
 
 `LOCAL-GOV-00` is approved by Owner on 2026-11-20 according to the governance
 document status. This file records decisions only; it contains no credentials or
@@ -368,3 +369,56 @@ append-only on the R1 baseline, with the same standing boundaries:
    driver path, recorded server PID and exit codes, server shut down at
    the end, commands.txt holds only final valid commands (failures
    marked diagnostic), QA re-run bound to the new final candidate SHA.
+
+## OD-P1-UX-01-R4 — LOCAL-P1-UX-PARITY-01 R4 repair contract (2026-11-25)
+
+Owner reviewed R3 candidate
+`c362e5ebc8e10877d82e78045403f836e031e4f2` and ruled NEEDS_REPAIR.
+Inherited process deviations being repaired alongside (recorded here so
+no non-existent OD is ever cited): the R3 commit landed WITHOUT an OD
+record and WITHOUT allowlisting its subject, so `make check` failed at
+the R3 baseline; clause 1 authorizes the exact retroactive allowlist
+entry for that one historical subject.
+
+R4 authorization, append-only on c362e5e, fake providers only, no
+product-ui modification, no push/tag/release/deploy, no Gate change:
+
+1. Governance repair + budget: the R3 subject enters the allowlist
+   verbatim (never reused), and the R4 budget is EXACTLY the following
+   six subjects, each used at most once:
+   `fix: correct LOCAL-P1-UX-PARITY-01-R4 basis validation`;
+   `fix: correct LOCAL-P1-UX-PARITY-01-R4 user_fact quote binding`;
+   `fix: correct LOCAL-P1-UX-PARITY-01-R4 hedge locality`;
+   `fix: correct LOCAL-P1-UX-PARITY-01-R4 disclosure persistence`;
+   `feat: add LOCAL-P1-UX-PARITY-01-R4 recovery UI`;
+   `chore: finalize LOCAL-P1-UX-PARITY-01-R4 evidence candidate`.
+2. `_basis_errors` must verify required keys (text/kind) BEFORE any
+   field access; missing text, missing kind, empty objects, null,
+   arrays, wrong types, and extra fields all return stable validation
+   errors; provider JSON can never produce KeyError/TypeError; pipeline
+   and HTTP map to typed `analysis.schema_invalid` with zero analysis
+   events; validator/pipeline/HTTP parametrized tests.
+3. user_fact binding is quote-equality: `user_fact.text` must equal the
+   normalized `source_quote`, the quote must exist verbatim in the
+   referenced problem/angle/confirmed supplement (correct sequence), all
+   figures and units in the text must be covered by the quote verbatim,
+   wrong source_kind/sequence is rejected, and unprovable claims must be
+   model_inference/unverified. No semantic inference.
+4. Hedges bind per figure by PROXIMITY and direction: each precision
+   match is judged independently; a hedge clears only the figure it
+   directly modifies (adjacent, no clause punctuation or other figure in
+   between); one hedged figure never legalizes another.
+5. Charged-call disclosure becomes a PERSISTENT confirmation-required
+   marker: every unconfirmed analyze returns the same stable 409 with
+   provider calls unchanged; only a strict JSON boolean `true` confirms
+   (`"true"`/`"false"`/1/`{}`/`[]`/null are typed 422); confirmation
+   atomically consumes the marker and performs exactly one new call;
+   the marker survives Core restart; concurrent confirmations produce
+   one call. UI: persistent pending_request/recovered_from_receipt/
+   disclosure surfaces with explicit confirm/decline/resume buttons and
+   no automatic retries or costs.
+6. Evidence: final R4 candidate committed BEFORE verification; `make
+   check` must genuinely exit 0; a NEW R4 evidence run with R4-titled
+   DEPENDENCIES.md, actual SHA-256s, full stdout/stderr, PID, health,
+   numeric exit codes, shutdown probe; commands.txt only from the actual
+   candidate; no commit after evidence.
