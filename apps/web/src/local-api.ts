@@ -110,7 +110,35 @@ export type ThreadSummary = {
 // R4: persistent charged-call disclosure + pending request markers
 // (vault-side state; they survive restarts until explicitly confirmed /
 // consumed by a successful new analysis).
-export type PendingDisclosure = { code: string; message: string; marker: string };
+// R5: the safe replay context carried by a charged-call marker
+// (resolved from the durable request-intent sidecar; null when no safe
+// replay can be constructed).
+export type ReplayContext = {
+  schema?: string;
+  angle?: string | null;
+  supplement_sequence?: number | null;
+  revision?: number;
+  initial?: boolean;
+  idempotency_key?: string;
+};
+export type PendingDisclosure = {
+  code: string;
+  message: string;
+  marker: string;
+  context?: ReplayContext | null;
+};
+
+// The EXACT request a confirm click sends: the preserved replay context
+// plus a literal JSON boolean true — nothing else, never a coercion.
+export function confirmAnalyzeRequest(context: ReplayContext | null | undefined) {
+  return {
+    confirmPossiblyCharged: true,
+    ...(context?.angle ? { angle: context.angle } : {}),
+    ...(context?.supplement_sequence != null
+      ? { supplementSequence: context.supplement_sequence }
+      : {}),
+  };
+}
 export type PendingRequest = {
   marker?: string;
   code?: string;

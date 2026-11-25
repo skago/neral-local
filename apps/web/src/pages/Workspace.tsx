@@ -6,6 +6,7 @@ import { workspaceContentLanguage } from "../lib/content-lang";
 import { linkHandler } from "../app-navigation";
 import { Shell, ErrorNote, WorkingLine } from "../shell";
 import { RecoveryBanners } from "./RecoveryBanners";
+import { confirmAnalyzeRequest } from "../local-api";
 
 type ActionPanel = null | "recommendation" | "different" | "newInfo" | "angle";
 
@@ -519,13 +520,16 @@ export function Workspace({ id }: { id: string }) {
           || thread.pending_request ? (
           <RecoveryBanners
             t={t}
+            busy={busy}
             disclosures={thread.pending_disclosures ?? []}
             pendingRequest={thread.pending_request ?? null}
             recoveredFromReceipt={thread.recovered_from_receipt}
-            onConfirm={() => {
-              void action(() => localApi.analyze(id, {
-                confirmPossiblyCharged: true,
-              }));
+            onConfirm={(context) => {
+              // R5: send the PRESERVED replay context together with the
+              // strict boolean true; a failure surfaces via error and
+              // the marker stays (action() re-enables in `finally`).
+              void action(() => localApi.analyze(
+                id, confirmAnalyzeRequest(context)));
             }}
             onResume={() => {
               const pending = thread.pending_request;

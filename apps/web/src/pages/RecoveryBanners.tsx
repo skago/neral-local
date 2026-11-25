@@ -1,22 +1,27 @@
 import { useState } from "react";
 import type { PendingDisclosure, PendingRequest } from "../local-api";
 
-// R4: persistent recovery surfaces for the Workspace. Purely
+// R4/R5: persistent recovery surfaces for the Workspace. Purely
 // presentational and exported for DOM tests. NOTHING here retries or
 // spends automatically: the confirm button is the only path that sends
 // `confirm_possibly_charged: true`, and only on an explicit click.
-export function RecoveryBanners({ disclosures, pendingRequest, recoveredFromReceipt, onConfirm, onResume, t }: {
+// R5: the confirm/resume buttons are disabled by the PARENT-controlled
+// busy state — a failed confirmation always re-enables them (no
+// component-local stuck flag) — and the preserved replay context
+// travels with the click (data attributes make it observable in
+// static DOM tests).
+export function RecoveryBanners({ disclosures, pendingRequest, recoveredFromReceipt, busy, onConfirm, onResume, t }: {
   disclosures: PendingDisclosure[];
   pendingRequest: PendingRequest | null;
   recoveredFromReceipt?: boolean;
-  onConfirm: () => void;
+  busy: boolean;
+  onConfirm: (context: PendingDisclosure["context"]) => void;
   onResume: () => void;
   // the parent Workspace passes its own translator (production uses the
   // Intl context; static DOM tests pass a key-passthrough fake)
   t: (key: string) => string;
 }) {
   const [declined, setDeclined] = useState(false);
-  const [confirming, setConfirming] = useState(false);
 
   const charged = disclosures.find(
     (d) => d.code === "provider.possibly_charged_result_not_saved");
@@ -35,16 +40,22 @@ export function RecoveryBanners({ disclosures, pendingRequest, recoveredFromRece
           <p>{charged!.message || t("recovery.chargedBody")}</p>
           <p className="muted">{t("recovery.chargedBody")}</p>
           <div className="action-row">
-            <button type="button" className="primary" disabled={confirming}
-              onClick={() => { setConfirming(true); onConfirm(); }}>
+            <button
+              type="button"
+              className="primary"
+              disabled={busy}
+              data-confirm-angle={charged!.context?.angle ?? ""}
+              data-confirm-seq={charged!.context?.supplement_sequence ?? ""}
+              onClick={() => onConfirm(charged!.context)}
+            >
               {t("recovery.confirmCta")}
             </button>
-            <button type="button" disabled={confirming}
+            <button type="button" disabled={busy}
               onClick={() => setDeclined(true)}>
               {t("recovery.declineCta")}
             </button>
           </div>
-          {confirming ? (
+          {busy ? (
             <p className="working" role="status" aria-busy="true">
               <progress aria-hidden="true" /> {t("recovery.confirming")}
             </p>
@@ -63,7 +74,8 @@ export function RecoveryBanners({ disclosures, pendingRequest, recoveredFromRece
               {" "}#{pendingRequest.supplement_sequence}</p>
           ) : null}
           <div className="action-row">
-            <button type="button" className="primary" onClick={onResume}>
+            <button type="button" className="primary" disabled={busy}
+              onClick={onResume}>
               {t("recovery.resumeCta")}
             </button>
           </div>

@@ -30,6 +30,7 @@ function render(props: Partial<Parameters<typeof RecoveryBanners>[0]> = {}) {
     <RecoveryBanners
       disclosures={[]}
       pendingRequest={null}
+      busy={false}
       onConfirm={() => undefined}
       onResume={() => undefined}
       t={t}
@@ -76,5 +77,33 @@ describe("RecoveryBanners", () => {
     const html = render({ disclosures: [charged] });
     expect(html).not.toContain("fetch(");
     expect(html).not.toContain("confirm_possibly_charged");
+  });
+
+  // R5: busy is parent-controlled — the confirm button disables while a
+  // confirmation runs and RE-ENABLES on failure (busy back to false).
+  it("disables the confirm button while busy and re-enables after", () => {
+    const busyHtml = render({ disclosures: [charged], busy: true });
+    expect(busyHtml).toMatch(/disabled=""/);
+    const idleHtml = render({ disclosures: [charged], busy: false });
+    expect(idleHtml).not.toMatch(/<button[^>]*disabled=""/);
+  });
+
+  it("carries the preserved replay context on the confirm button", () => {
+    const context = {
+      schema: "local.read.v1", angle: "从财务压力角度",
+      supplement_sequence: 4, initial: false, revision: 2,
+    };
+    const html = render({
+      disclosures: [{ ...charged, context }],
+      busy: true,
+    });
+    expect(html).toContain('data-confirm-angle="从财务压力角度"');
+    expect(html).toContain('data-confirm-seq="4"');
+  });
+
+  it("omits context attributes when no safe replay exists", () => {
+    const html = render({ disclosures: [{ ...charged, context: null }] });
+    expect(html).toContain('data-confirm-angle=""');
+    expect(html).toContain('data-confirm-seq=""');
   });
 });

@@ -1087,7 +1087,7 @@ class DecisionPipeline:
         markers = self._read_markers(decision_id)
         state["pending_disclosures"] = [
             {"code": m["code"], "message": m.get("message", ""),
-             "marker": m["marker"]}
+             "marker": m["marker"], "context": m.get("context")}
             for m in markers
             if m["code"] == self.CHARGED_CODE]
         pending_request = [m for m in markers if m["code"] == "pending_request"]
