@@ -274,7 +274,28 @@ async def _run_pipeline_action(request: Request, action: str,
     thread_id = request.path_params["thread_id"]
     try:
         if action == "analyze":
-            state = await asyncio.to_thread(pipeline.analyze, thread_id)
+            # LOCAL-P1-UX-PARITY-01: the body selects the contract. Default
+            # (no structured flag) keeps the legacy free-text behavior;
+            # structured=true runs the local.read.v1 path (strict JSON,
+            # typed schema errors, zero partial persistence). Re-analysis
+            # requires the angle/supplement the user explicitly supplied.
+            state = await asyncio.to_thread(
+                pipeline.analyze, thread_id,
+                structured=bool(body.get("structured") or False),
+                angle=str(body.get("angle") or ""),
+                supplement_sequence=body.get("supplement_sequence"),
+            )
+        elif action == "supplement":
+            # Something new came up: explicit user submission; stored
+            # provider-free. A later analysis needs re-confirmation.
+            text = str(body.get("text") or body.get("supplement") or "").strip()
+            if not text:
+                return _error("request.invalid",
+                              "text is required for the supplement step", 422)
+            state = await asyncio.to_thread(pipeline.supplement, thread_id, text)
+        elif action == "pause":
+            # Set aside: append-only pause event; provider is never called.
+            state = await asyncio.to_thread(pipeline.pause, thread_id)
         elif action == "decide":
             decision = str(body.get("decision") or body.get("choice") or "").strip()
             if not decision:

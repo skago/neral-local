@@ -16,6 +16,17 @@ stream frames). No silent fallback, no silent retry: a provider failure
 raises a typed PipelineError and persists NOTHING — a Decision can never
 silently fabricate an analysis or half-commit.
 
+LOCAL-P1-UX-PARITY-01 adds the structured analysis contract
+(`local.read.v1`, packages/contracts/local_read.py): with
+``structured=True`` the analyze step asks the provider for strict JSON in
+the user's primary language, validates it against the contract, and
+persists a versioned ``analysis.structured`` event. Parse or schema
+failures surface as typed errors with zero partial persistence and no
+automatic retry. Legacy free-text summaries stay readable and are marked
+``legacy=true``; old records are never rewritten. Re-analysis (a new
+angle or a user-confirmed supplement) appends a new revision and keeps
+every prior read.
+
 Persistence goes through the accepted D vault mutation coordinator
 (append_decision_event). `provider_call` is the injected provider
 boundary seam (D packet §4.3 pattern): tests inject a fake; production
@@ -29,6 +40,9 @@ import uuid
 from pathlib import Path
 from typing import Callable, Any
 
+from packages.contracts.local_read import (
+    READ_SCHEMA_VERSION, assemble_stored_read, parse_and_validate,
+)
 from providers.config import build_config, read_provider
 from providers.openai_compat import ProviderConfig, ProviderError, chat_completion
 from storage.filesystem.neral_vault import projections
@@ -41,6 +55,10 @@ import stat
 
 CANCEL_CHECK = Callable[[], bool]
 PROVIDER_CALL = Callable[[str, CANCEL_CHECK | None], dict]
+
+# Event type of one structured analysis result (append-only; one event
+# per revision, never overwritten).
+ANALYSIS_STRUCTURED_TYPE = "analysis.structured"
 
 # Instruction template for the analysis step. NEVER persisted or logged;
 # only its sha256 (with the problem text) is recorded on the event.
@@ -57,6 +75,90 @@ REVIEW_TEMPLATE = (
     "Be concise.\n\nProblem title: {title}\nProblem: {problem}\n"
     "Decision: {decision}\nAnalysis: {analysis}\n"
 )
+
+# Target-language phrases for the structured prompt (the provider must
+# return every value in the user's primary language).
+LANGUAGE_PHRASES = {
+    "zh-CN": "Simplified Chinese (简体中文)",
+    "zh-TW": "Traditional Chinese (繁體中文)",
+    "ja": "Japanese (日本語)",
+    "ko": "Korean (한국어)",
+    "en": "English",
+}
+
+# Traditional-only ideographs: their presence marks zh-TW over zh-CN
+# (simplified text never contains these code points).
+_TRADITIONAL_ONLY = set(
+    "國們來後說話讀書寫語開關長實現對這麼為還無個時間問題飛車馬鳥雲氣樂會裡點頭髮應該轉"
+)
+
+# JSON shape the provider must return (provenance is pipeline-owned and
+# intentionally absent from the requested shape).
+_READ_SHAPE_EXAMPLE = {
+    "schema": READ_SCHEMA_VERSION,
+    "readiness": "ready | not_ready",
+    "mode": "direct | conditional | consultative",
+    "judgment": "<conditional judgment in the user's language>",
+    "premise": "<the premise this judgment rests on>",
+    "known_basis": [
+        {"text": "<one basis item>", "kind": "user_fact | model_inference | unverified"}
+    ],
+    "unknowns": ["<what cannot be known from the description alone>"],
+    "change_conditions": ["<what would change this judgment>"],
+    "next_steps": ["<immediately actionable step; at most 3>"],
+    "recommendation_summary": "<one-sentence suggestion>",
+    "cautions": ["<optional caveat>"],
+    "language": "<BCP47 tag, e.g. zh-CN>",
+}
+
+
+def structured_prompt(title: str, problem: str, language: str,
+                      angle: str = "", supplement: str = "") -> str:
+    """Build the structured-analysis instruction. In-memory only."""
+    import json as _json
+
+    phrase = LANGUAGE_PHRASES.get(language, language)
+    shape = _json.dumps(_READ_SHAPE_EXAMPLE, ensure_ascii=False, indent=2)
+    parts = [
+        "You are a local decision-support assistant. Analyze the decision below.",
+        f"Respond with ONLY one JSON object matching the shape below — no markdown"
+        f" fences, no commentary. Write EVERY value in {phrase}.",
+        "Rules:",
+        "- The judgment must not be an absolute verdict: state the premise it rests on"
+        " and choose the honest mode (direct/conditional/consultative).",
+        "- Separate the user's facts (kind user_fact) from your own inferences"
+        " (model_inference) and from anything unverified (unverified).",
+        "- NEVER invent precise figures (percentages, headcounts, deadlines,"
+        " confidence levels). Numbers must come from the user, or be marked in"
+        " the same sentence as a suggested range/approximation (e.g. 大约/roughly).",
+        "- Give at most 3 next steps, each small and immediately actionable.",
+        f"JSON shape: {shape}",
+        "",
+        f"Problem title: {title}",
+        f"Problem: {problem}",
+    ]
+    if angle.strip():
+        parts.append(f"Read the problem from this NEW angle the user chose: {angle.strip()}")
+    if supplement.strip():
+        parts.append(f"New information the user added (treat as user_fact): {supplement.strip()}")
+    return "\n".join(parts)
+
+
+def detect_content_language(text: str) -> str:
+    """Best-effort primary-language detection for the decision text.
+
+    zh-TW/zh-CN split by traditional-only ideographs; kana → ja; hangul
+    → ko; anything else falls back to en (disclosed MVP limitation: the
+    prompt then asks for English).
+    """
+    if any("\u3040" <= ch <= "\u30ff" for ch in text):
+        return "ja"
+    if any("\uac00" <= ch <= "\ud7af" for ch in text):
+        return "ko"
+    if any("\u4e00" <= ch <= "\u9fff" for ch in text):
+        return "zh-TW" if any(ch in _TRADITIONAL_ONLY for ch in text) else "zh-CN"
+    return "en"
+
 
 STATUS_BY_CODE = {
     "provider.auth_failed": 502,
@@ -193,15 +295,122 @@ class DecisionPipeline:
         return decision_id
 
     def analyze(self, decision_id: str,
-                cancel_check: CANCEL_CHECK | None = None) -> dict:
+                cancel_check: CANCEL_CHECK | None = None,
+                structured: bool = False, angle: str = "",
+                supplement_sequence: int | None = None) -> dict:
+        """Run the analysis step.
+
+        Default (structured=False) keeps the S2 legacy free-text behavior
+        unchanged. structured=True runs the local.read.v1 contract: strict
+        JSON in the user's primary language, contract-validated, appended
+        as a versioned analysis.structured event. A re-analysis (one
+        already exists) requires a new angle or a confirmed supplement —
+        every prior read is retained.
+        """
         title, problem = self._problem_text(decision_id)
-        if self._find(decision_id, "analysis.ready") is not None:
-            # idempotent: the analysis for this decision already exists
+        if structured:
+            return self._analyze_structured(
+                decision_id, title, problem, cancel_check, angle,
+                supplement_sequence)
+        if self._find(decision_id, "analysis.ready") is not None \
+                or self._find(decision_id, ANALYSIS_STRUCTURED_TYPE) is not None:
+            # idempotent: an analysis already exists (a legacy free-text
+            # summary or a structured read) — never mix contracts silently
             return self.thread_state(decision_id)
         prompt = ANALYSIS_TEMPLATE.format(title=title, problem=problem)
         return self._provider_step(
             decision_id, prompt, "analysis.ready", f"{decision_id}-analysis",
             cancel_check, extra_payload={"title": title})
+
+    def _analyze_structured(self, decision_id: str, title: str,
+                            problem: str, cancel_check: CANCEL_CHECK | None,
+                            angle: str,
+                            supplement_sequence: int | None) -> dict:
+        events = self._read_events(decision_id)
+        prior = [e for e in events
+                 if e["type"] in ("analysis.ready", ANALYSIS_STRUCTURED_TYPE)]
+        supplement_text = ""
+        if supplement_sequence is not None:
+            supplement_text = self._supplement_text(events, supplement_sequence)
+        if prior and not angle.strip() and not supplement_text:
+            raise PipelineError(
+                "analysis.reanalysis_reason_required",
+                "a new analysis needs a new angle or a confirmed supplement",
+                status=422)
+        language = detect_content_language(
+            " ".join(x for x in (problem, angle, supplement_text) if x))
+        prompt = structured_prompt(title, problem, language, angle,
+                                   supplement_text)
+        result = self._authorized_call(prompt, cancel_check)
+        obj, errors = parse_and_validate(str(result.get("content", "")))
+        if errors:
+            # typed operable failure; NOTHING is persisted (no free-text
+            # fallback, no retry, no partial commit)
+            raise PipelineError(
+                "analysis.schema_invalid",
+                f"provider response failed the {READ_SCHEMA_VERSION} "
+                f"contract: {'; '.join(errors[:5])}",
+                status=502)
+        revision = sum(1 for e in events
+                       if e["type"] == ANALYSIS_STRUCTURED_TYPE) + 1
+        prompt_sha = self._prompt_sha256(prompt)
+        read = assemble_stored_read(
+            obj, long_term_context_used=False,  # About Me stays UX-PARITY-02
+            prompt_sha256=prompt_sha, usage=result.get("usage") or {})
+        payload: dict[str, Any] = {
+            "schema": READ_SCHEMA_VERSION,
+            "revision": revision,
+            "read": read,
+            "prompt_sha256": prompt_sha,
+            "usage": read["provenance"]["usage"],
+        }
+        if angle.strip():
+            payload["angle"] = angle.strip()
+        if supplement_sequence is not None:
+            payload["based_on_supplement_sequence"] = supplement_sequence
+        with self._lock:
+            append_decision_event(
+                self._vault(), decision_id, ANALYSIS_STRUCTURED_TYPE, payload,
+                idempotency_key=f"{decision_id}-analysis-structured-{revision}")
+        return self.thread_state(decision_id)
+
+    def supplement(self, decision_id: str, text: str) -> dict:
+        """Record user-added information (Something new came up).
+
+        Append-only; provider-free. A NEW analysis only happens after the
+        user explicitly re-runs analyze with this supplement confirmed.
+        """
+        text = str(text or "").strip()
+        if not text:
+            raise PipelineError("supplement.empty",
+                                "supplement text is required", status=422)
+        with self._lock:
+            seq = sum(1 for e in self._read_events(decision_id)
+                      if e["type"] == "supplement.recorded") + 1
+            append_decision_event(
+                self._vault(), decision_id, "supplement.recorded",
+                {"text": text}, idempotency_key=f"{decision_id}-supplement-{seq}")
+        return self.thread_state(decision_id)
+
+    def pause(self, decision_id: str) -> dict:
+        """Set aside: append a pause event only. Provider-free, reversible
+        in the sense that it never blocks any later user action."""
+        if self._find(decision_id, "decision.paused") is not None:
+            return self.thread_state(decision_id)
+        with self._lock:
+            append_decision_event(
+                self._vault(), decision_id, "decision.paused", {},
+                idempotency_key=f"{decision_id}-pause")
+        return self.thread_state(decision_id)
+
+    def _supplement_text(self, events: list[dict], sequence: int) -> str:
+        for event in events:
+            if event["type"] == "supplement.recorded" \
+                    and event["sequence"] == sequence:
+                return str(event["payload"].get("text", ""))
+        raise PipelineError("supplement.not_found",
+                            f"no supplement with sequence {sequence}",
+                            status=404)
 
     def decide(self, decision_id: str, decision: str,
                rationale: str = "") -> dict:
@@ -232,25 +441,45 @@ class DecisionPipeline:
     def review(self, decision_id: str,
                cancel_check: CANCEL_CHECK | None = None) -> dict:
         title, problem = self._problem_text(decision_id)
-        analysis = self._find(decision_id, "analysis.ready")
+        legacy = self._find(decision_id, "analysis.ready")
+        structured = [e for e in self._read_events(decision_id)
+                      if e["type"] == ANALYSIS_STRUCTURED_TYPE]
         decision = self._find(decision_id, "decision.recorded")
         outcome = self._find(decision_id, "outcome.recorded")
-        if analysis is None or decision is None or outcome is None:
+        if (legacy is None and not structured) or decision is None \
+                or outcome is None:
             raise PipelineError(
                 "decision.review_prerequisites_missing",
                 "review requires persisted analysis, decision and outcome",
                 status=409)
+        # review context comes from the LATEST read (structured judgment
+        # fields or the legacy free text), never from a rewrite of history
+        analysis_text = ""
+        if structured and (legacy is None
+                           or structured[-1]["sequence"] > legacy["sequence"]):
+            read = structured[-1]["payload"].get("read", {})
+            analysis_text = "；".join(
+                str(read.get(key, "")) for key in
+                ("judgment", "premise", "recommendation_summary")
+                if read.get(key))
+        else:
+            analysis_text = str((legacy or {}).get("payload", {})
+                                .get("content", ""))
         prompt = REVIEW_TEMPLATE.format(
             title=title, problem=problem,
             decision=decision["payload"].get("choice", ""),
-            analysis=analysis["payload"].get("content", ""))
+            analysis=analysis_text)
         return self._provider_step(
             decision_id, prompt, "outcome.review", f"{decision_id}-review",
             cancel_check)
 
-    def _provider_step(self, decision_id: str, prompt: str, event_type: str,
-                       key_base: str, cancel_check: CANCEL_CHECK | None,
-                       extra_payload: dict | None = None) -> dict:
+    def _authorized_call(self, prompt: str,
+                         cancel_check: CANCEL_CHECK | None) -> dict:
+        """One BudgetLedger-capped provider call with typed error mapping.
+
+        Exactly one billed call per action; a failure raises a typed
+        PipelineError and nothing is persisted by this helper.
+        """
         ledger = BudgetLedger(cap=1)
         authorized, refusal = ledger.authorize()
         if not authorized:
@@ -273,6 +502,12 @@ class DecisionPipeline:
                 status=STATUS_BY_CODE.get(exc.code, 502),
                 retryable=exc.retryable) from exc
         ledger.record()
+        return result
+
+    def _provider_step(self, decision_id: str, prompt: str, event_type: str,
+                       key_base: str, cancel_check: CANCEL_CHECK | None,
+                       extra_payload: dict | None = None) -> dict:
+        result = self._authorized_call(prompt, cancel_check)
         seq = sum(1 for e in self._read_events(decision_id)
                   if e["type"] == event_type) + 1
         payload = {
@@ -296,6 +531,14 @@ class DecisionPipeline:
         phase: draft → analysis_ready → decided → outcome_recorded →
         review_ready (the P1 real flow; there is no `submitted` step —
         create records the problem directly).
+
+        LOCAL-P1-UX-PARITY-01 additions (append-only, additive keys):
+        - `reads`: EVERY analysis result in sequence order, each marked
+          legacy (free-text analysis.ready) or structured (a local.read.v1
+          revision). History is never collapsed or rewritten.
+        - `analysis`: the latest read in the S3 consumer shape, with an
+          additive `legacy` flag (True for old free-text results).
+        - `supplements` / `paused`: the S8-C explicit-loop records.
         """
         events = self._read_events(decision_id)
         if not events:
@@ -304,7 +547,9 @@ class DecisionPipeline:
         state: dict[str, Any] = {"thread_id": decision_id, "events": [],
                                  "phase": "draft", "lifecycle_stage": "draft",
                                  "analysis": None, "decision": None,
-                                 "outcome": None, "review": None}
+                                 "outcome": None, "review": None,
+                                 "reads": [], "supplements": [],
+                                 "paused": False}
         for event in events:
             state["events"].append({"type": event["type"],
                                     "sequence": event["sequence"]})
@@ -312,13 +557,45 @@ class DecisionPipeline:
                 state["title"] = event["payload"].get("title", "")
                 state["problem"] = event["payload"].get("problem", "")
             elif event["type"] == "analysis.ready":
-                state["analysis"] = {
+                legacy_read = {
+                    "legacy": True,
+                    "sequence": event["sequence"],
+                    "occurred_at": event.get("occurred_at", ""),
                     "summary": event["payload"].get("content", ""),
                     "usage": event["payload"].get("usage", {}),
                     "prompt_sha256": event["payload"].get("prompt_sha256", ""),
                 }
+                state["reads"].append(legacy_read)
+                state["analysis"] = dict(legacy_read)
                 state["phase"] = "analysis_ready"
                 state["lifecycle_stage"] = "analyzed"
+            elif event["type"] == ANALYSIS_STRUCTURED_TYPE:
+                structured_read = {
+                    "legacy": False,
+                    "sequence": event["sequence"],
+                    "occurred_at": event.get("occurred_at", ""),
+                    "revision": event["payload"].get("revision", 0),
+                    "read": event["payload"].get("read", {}),
+                    "prompt_sha256": event["payload"].get("prompt_sha256", ""),
+                    "usage": event["payload"].get("usage", {}),
+                }
+                if event["payload"].get("angle"):
+                    structured_read["angle"] = event["payload"]["angle"]
+                if event["payload"].get("based_on_supplement_sequence") is not None:
+                    structured_read["based_on_supplement_sequence"] = \
+                        event["payload"]["based_on_supplement_sequence"]
+                state["reads"].append(structured_read)
+                state["analysis"] = dict(structured_read)
+                state["phase"] = "analysis_ready"
+                state["lifecycle_stage"] = "analyzed"
+            elif event["type"] == "supplement.recorded":
+                state["supplements"].append({
+                    "sequence": event["sequence"],
+                    "occurred_at": event.get("occurred_at", ""),
+                    "text": event["payload"].get("text", ""),
+                })
+            elif event["type"] == "decision.paused":
+                state["paused"] = True
             elif event["type"] == "decision.recorded":
                 state["decision"] = {"choice": event["payload"].get("choice",
                                                                     ""),
@@ -333,7 +610,8 @@ class DecisionPipeline:
                 state["lifecycle_stage"] = "outcome_recorded"
             elif event["type"] == "outcome.review":
                 state["review"] = {"summary": event["payload"].get("content",
-                                                                   "")}
+                                                                   ""),
+                                   "legacy": True}
                 state["phase"] = "review_ready"
                 state["lifecycle_stage"] = "reviewed"
         return state
@@ -359,11 +637,12 @@ class DecisionPipeline:
             title = ""
             stage = "draft"
             outcome_summary = ""
+            paused = False
             if log.is_file():
                 for event in parse_log(log.read_bytes()).events:
                     if event["type"] == "problem.recorded":
                         title = event["payload"].get("title", "")
-                    if event["type"] == "analysis.ready":
+                    if event["type"] in ("analysis.ready", ANALYSIS_STRUCTURED_TYPE):
                         stage = "analysis_ready"
                     if event["type"] == "decision.recorded":
                         stage = "decided"
@@ -372,9 +651,12 @@ class DecisionPipeline:
                         outcome_summary = str(event["payload"].get("summary", ""))
                     if event["type"] == "outcome.review":
                         stage = "review_ready"
+                    if event["type"] == "decision.paused":
+                        paused = True
             rows.append({"thread_id": decision_dir.name, "title": title,
                          "phase": stage, "lifecycle_stage": stage,
                          "outcome_summary": outcome_summary,
+                         "paused": paused,
                          "event_count": m.get("event_count", 0),
                          "updated_at": c.get("updated_at", "")})
         return rows
@@ -382,7 +664,8 @@ class DecisionPipeline:
     def stream_events(self, decision_id: str) -> list[dict]:
         """Persisted-state events for SSE; never fabricated."""
         events = [{"event": "analysis_started", "sequence": 1}]
-        if self._find(decision_id, "analysis.ready") is not None:
+        if self._find(decision_id, "analysis.ready") is not None \
+                or self._find(decision_id, ANALYSIS_STRUCTURED_TYPE) is not None:
             events.append({"event": "analysis_ready", "sequence": 2})
         return events
 
