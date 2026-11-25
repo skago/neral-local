@@ -232,6 +232,7 @@ def main() -> int:
             "chore: record LOCAL-P1-MVP status handoff",
             "fix: correct LOCAL-P1-MVP menu-bar launcher",
             "fix: correct LOCAL-P1-MVP bootstrap host",
+            "fix: correct LOCAL-P1-MVP launcher duplicate launch",
         }
         for subject in history:
             if subject and subject not in allowed:

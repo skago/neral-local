@@ -23,6 +23,8 @@ private var globalDelegate: AppDelegate?
 private var globalStatusItem: NSStatusItem?
 
 private let bundleIdentifier = "local.neral.menubar"
+private let duplicateLaunchNotification = Notification.Name(
+    "local.neral.menubar.duplicateLaunch")
 
 private func repoRoot() -> URL? {
     // <repo>/packaging/menubar/NeralLocalMenuBar.app -> <repo>
@@ -73,6 +75,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.menu = menu
         statusItem = item
         globalStatusItem = item  // extra strong retention for the lifetime
+
+        // a duplicate launch (Spotlight/Finder click while already
+        // running) must give VISIBLE feedback, not a silent exit
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(duplicateLaunchDetected(_:)),
+            name: duplicateLaunchNotification, object: nil)
 
         // first launch: acknowledge visibly — this app has no window, so
         // the ONLY surface is the brain icon in the menu bar (it can sit
@@ -132,6 +140,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.open(url!)
     }
 
+    @objc func duplicateLaunchDetected(_ notification: Notification) {
+        let a = NSAlert()
+        a.messageText = "Neral Local is already running"
+        a.informativeText = "Look for the brain icon in the top-right menu "
+            + "bar and click it (if the bar is crowded, it may be inside "
+            + "the » overflow). Use it to set up, start, open, or quit."
+        a.runModal()
+    }
+
     @objc func quit(_ sender: Any?) {
         if let child = child, child.isRunning {
             child.terminate()  // SIGTERM reaches the foreground Core
@@ -144,10 +161,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct NeralLocalMenuBarApp {
     static func main() {
         // single-instance guard: a second copy would stack a second,
-        // confusing brain icon in the menu bar
+        // confusing brain icon — but the duplicate click must still give
+        // VISIBLE feedback: signal the running instance to show where
+        // the icon lives, then exit
         let running = NSRunningApplication.runningApplications(
             withBundleIdentifier: bundleIdentifier)
         if running.count > 1 {
+            DistributedNotificationCenter.default().postNotificationName(
+                duplicateLaunchNotification, object: nil,
+                deliverImmediately: true)
             exit(0)
         }
         let app = NSApplication.shared
