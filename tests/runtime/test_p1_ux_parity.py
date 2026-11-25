@@ -958,3 +958,68 @@ def test_visible_event_journal_does_not_block_new_analysis(tmp_path):
     assert calls["count"] == 2  # a genuine new analysis ran
     assert state["analysis"]["revision"] == 2
     assert not list(tmp_intents(pipeline, did).glob("*.json"))
+
+
+# ---- R2: expected language is mandatory in the pipeline context ---------
+
+def test_expected_language_makes_language_required():
+    base = {k: v for k, v in READ_ZH.items() if k != "language"}
+    # missing language + expected → rejected
+    _, errors = parse_and_validate(json.dumps(base, ensure_ascii=False),
+                                   expected_language="zh-CN")
+    assert any("language is required" in e for e in errors)
+    # null language + expected → rejected
+    null_lang = dict(base)
+    null_lang["language"] = None
+    _, errors = parse_and_validate(json.dumps(null_lang, ensure_ascii=False),
+                                   expected_language="zh-CN")
+    assert any("language is required" in e for e in errors)
+    # mismatch → rejected
+    en_lang = dict(base)
+    en_lang["language"] = "en"
+    _, errors = parse_and_validate(json.dumps(en_lang, ensure_ascii=False),
+                                   expected_language="zh-CN")
+    assert any("does not match" in e for e in errors)
+    # matching → accepted
+    ok = dict(base)
+    ok["language"] = "zh-CN"
+    obj, errors = parse_and_validate(json.dumps(ok, ensure_ascii=False),
+                                     expected_language="zh-CN")
+    assert obj is not None and errors == []
+    # without a pipeline context language stays optional (schema rule)
+    assert validate_provider_read(base) == []
+
+
+def test_pipeline_rejects_read_without_language(tmp_path):
+    def fake(prompt, cancel_check=None):
+        calls["count"] += 1
+        read = {k: v for k, v in READ_ZH.items() if k != "language"}
+        return {"content": json.dumps(read, ensure_ascii=False),
+                "usage": {"total_tokens": 1}}
+
+    pipeline, calls = make_pipeline(tmp_path, fake=fake)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    with pytest.raises(PipelineError) as excinfo:
+        pipeline.analyze(did, structured=True)
+    assert excinfo.value.code == "analysis.schema_invalid"
+    assert "language is required" in excinfo.value.message
+    assert pipeline._find(did, "analysis.structured") is None
+
+
+def test_http_analyze_language_missing_typed_error(tmp_path, monkeypatch):
+    monkeypatch.delenv("NERAL_A_FIXTURE_PATH", raising=False)
+    client, headers, state = _bootstrap_client(tmp_path)
+    r = client.post("/api/v1/threads", json={"problem": PROBLEM_ZH},
+                    headers=headers)
+    thread_id = r.json()["thread_id"]
+    state.pipeline._provider_call = lambda p, c=None: {
+        "content": json.dumps(
+            {k: v for k, v in READ_ZH.items() if k != "language"},
+            ensure_ascii=False),
+        "usage": {"total_tokens": 1}}
+    r = client.post(f"/api/v1/threads/{thread_id}/analyze",
+                    json={"structured": True}, headers=headers)
+    assert r.status_code == 502
+    body = r.json()
+    assert body["error"]["code"] == "analysis.schema_invalid"
+    assert "language is required" in body["error"]["message"]

@@ -15,8 +15,10 @@ R1 contract-consistency guarantees (LOCAL-P1-UX-PARITY-01-R1):
   is a type error exactly like the JSON Schema;
 - required arrays passed as null are rejected;
 - the pipeline passes the EXPECTED language (detected from the user's
-  text) and the validator rejects a read whose declared language does
-  not match (a Chinese question cannot be answered with language=en);
+  text); in that context the language field is REQUIRED and must match —
+  missing, null, or a mismatched tag (a Chinese question answered with
+  language=en) are all contract failures (R2). Without a pipeline
+  context the field stays optional, exactly as the JSON Schema says;
 - precision guard (R2): percentages, x/10 or x/100 scores, explicit
   score wording, headcounts (N 人/名/位), age (N 岁), deadlines
   (N 天/周/个月内, M月D日前), bare decimals (0.75), and confidence-worded
@@ -222,8 +224,16 @@ def validate_provider_read(
         elif kind == "basis":
             errors.extend(_basis_errors(value, spec["max_items"]))
 
-    if expected_language is not None and "language" in obj:
-        if not language_matches(obj["language"], expected_language):
+    # R2: in the pipeline validation context (expected_language given)
+    # the language field is REQUIRED and must match — missing, null, or
+    # mismatched tags are all contract failures. The general schema keeps
+    # language optional; this context rule is the documented narrowing.
+    if expected_language is not None:
+        if "language" not in obj or obj["language"] is None:
+            errors.append(
+                "language is required and must match the user's primary "
+                f"language {expected_language!r}")
+        elif not language_matches(obj["language"], expected_language):
             errors.append(
                 f"language {obj['language']!r} does not match the user's "
                 f"primary language {expected_language!r}")
