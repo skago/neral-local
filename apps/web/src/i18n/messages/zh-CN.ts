@@ -39,6 +39,7 @@ export const zhCN = {
     emptyTitle: "这里还是空的",
     emptyHint: "在上方开始你的第一个决定。所有内容都留在这台 Mac 上。",
     groupThinking: "继续思考",
+    groupReadReady: "已有判断",
     groupDecided: "已记录决定",
     groupWaiting: "等待结果",
     groupDone: "已完成",

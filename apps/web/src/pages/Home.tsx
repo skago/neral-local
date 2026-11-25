@@ -5,7 +5,8 @@ import { formatNaturalDate, lifecycleGroup, statusKey, type LifecycleGroup } fro
 import { navigate, linkHandler } from "../app-navigation";
 import { Shell, ErrorNote } from "../shell";
 
-const GROUP_ORDER: LifecycleGroup[] = ["thinking", "decided", "waiting", "done"];
+const GROUP_ORDER: LifecycleGroup[] =
+  ["thinking", "readReady", "decided", "waiting", "done"];
 
 function ThreadCard({ thread, t, dateLocale }: {
   thread: ThreadSummary;
@@ -74,7 +75,7 @@ export function Home() {
 
   const groups = useMemo(() => {
     const byGroup: Record<LifecycleGroup, ThreadSummary[]> = {
-      thinking: [], decided: [], waiting: [], done: [],
+      thinking: [], readReady: [], decided: [], waiting: [], done: [],
     };
     for (const thread of threads ?? []) {
       byGroup[lifecycleGroup(thread.phase)].push(thread);
@@ -84,6 +85,7 @@ export function Home() {
 
   const groupTitle: Record<LifecycleGroup, string> = {
     thinking: t("home.groupThinking"),
+    readReady: t("home.groupReadReady"),
     decided: t("home.groupDecided"),
     waiting: t("home.groupWaiting"),
     done: t("home.groupDone"),

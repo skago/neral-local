@@ -39,6 +39,7 @@ export const zhTW = {
     emptyTitle: "這裡還是空的",
     emptyHint: "在上方開始你的第一個決定。所有內容都留在這台 Mac 上。",
     groupThinking: "繼續思考",
+    groupReadReady: "已有判斷",
     groupDecided: "已記錄決定",
     groupWaiting: "等待結果",
     groupDone: "已完成",

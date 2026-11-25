@@ -3,11 +3,20 @@
 // Product copy comes from the i18n layer; this module only maps pipeline
 // phases to (a) a lifecycle group for Home and (b) a status copy key.
 // Raw phase values are never rendered (UI-PARITY-006).
+// R1: analysis_ready gets its own read_ready group — a decision with a
+// ready read is "There's a read ready", NOT "still thinking".
 
-export type LifecycleGroup = "thinking" | "decided" | "waiting" | "done";
+export type LifecycleGroup =
+  | "thinking"
+  | "readReady"
+  | "decided"
+  | "waiting"
+  | "done";
 
 export function lifecycleGroup(phase: string): LifecycleGroup {
   switch (phase) {
+    case "analysis_ready":
+      return "readReady";
     case "decided":
       return "decided";
     case "outcome_recorded":
@@ -15,7 +24,7 @@ export function lifecycleGroup(phase: string): LifecycleGroup {
     case "review_ready":
       return "done";
     default:
-      // draft, analysis_ready — still forming the decision
+      // draft — still forming the decision
       return "thinking";
   }
 }
