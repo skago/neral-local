@@ -107,12 +107,28 @@ export type ThreadSummary = {
   archived?: boolean;
 };
 
+// R4: persistent charged-call disclosure + pending request markers
+// (vault-side state; they survive restarts until explicitly confirmed /
+// consumed by a successful new analysis).
+export type PendingDisclosure = { code: string; message: string; marker: string };
+export type PendingRequest = {
+  marker?: string;
+  code?: string;
+  reason?: string;
+  angle?: string | null;
+  supplement_sequence?: number | null;
+  message?: string;
+};
+
 export type ThreadView = ThreadSummary & {
   problem?: string;
   events?: { type: string; sequence: number }[];
   reads: ReadView[];
   supplements: SupplementView[];
   paused: boolean;
+  pending_disclosures?: PendingDisclosure[];
+  pending_request?: PendingRequest | null;
+  recovered_from_receipt?: boolean;
   decision?: { choice?: string; rationale?: string } | null;
   outcome?: { summary?: string; review_eligible?: boolean } | null;
   review?: { summary?: string; legacy?: boolean } | null;
@@ -361,6 +377,11 @@ function toThreadView(raw: Record<string, unknown>): ThreadView {
           }))
           .filter((item) => item.text)
       : [],
+    pending_disclosures: Array.isArray(raw.pending_disclosures)
+      ? (raw.pending_disclosures as ThreadView["pending_disclosures"])
+      : [],
+    pending_request: (raw.pending_request as ThreadView["pending_request"]) ?? null,
+    recovered_from_receipt: raw.recovered_from_receipt === true,
     decision: (raw.decision as ThreadView["decision"]) ?? null,
     outcome: (raw.outcome as ThreadView["outcome"]) ?? null,
     review: (raw.review as ThreadView["review"]) ?? null,
@@ -420,12 +441,21 @@ export const localApi = {
   // The analyze action carries the contract choice: structured:true runs
   // the local.read.v1 path (typed schema errors; zero partial persistence).
   // Re-analysis requires an explicit angle or a confirmed supplement.
-  analyze: (id: string, options?: { angle?: string; supplementSequence?: number }) =>
+  analyze: (id: string, options?: {
+    angle?: string;
+    supplementSequence?: number;
+    confirmPossiblyCharged?: boolean;
+  }) =>
     mutateThread(`/api/v1/threads/${encodeURIComponent(id)}/analyze`, {
       structured: true,
       ...(options?.angle ? { angle: options.angle } : {}),
       ...(options?.supplementSequence !== undefined
         ? { supplement_sequence: options.supplementSequence }
+        : {}),
+      // R4: only a strict JSON boolean true is ever sent, and only from
+      // the user's explicit confirm click — never automatically.
+      ...(options?.confirmPossiblyCharged !== undefined
+        ? { confirm_possibly_charged: options.confirmPossiblyCharged }
         : {}),
     }),
   decide: (id: string, choice: string, rationale?: string) =>

@@ -171,6 +171,18 @@ export const en = {
     languageHeading: "Language",
     languageNote: "Interface language. Analysis results follow the language you write in.",
   },
+  recovery: {
+    recoveredNote: "Your previously paid analysis was recovered and is shown above — nothing was billed twice.",
+    chargedTitle: "The last analysis may have been charged but not saved",
+    chargedBody:
+      "The previous provider call may have been charged, but its result was never saved. Confirming asks for one new analysis; declining keeps everything as it is.",
+    confirmCta: "Confirm and analyze again",
+    declineCta: "Not now",
+    confirming: "Asking for a new analysis…",
+    pendingBody: "Your requested follow-up analysis is ready to run.",
+    pendingSupplement: "Includes your note",
+    resumeCta: "Run the requested analysis",
+  },
 } as const;
 
 export type LocalCatalog = typeof en;

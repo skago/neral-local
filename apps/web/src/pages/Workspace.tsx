@@ -5,6 +5,7 @@ import { statusKey, formatNaturalDate, PROBLEM_COLLAPSE_LENGTH } from "../lib/li
 import { workspaceContentLanguage } from "../lib/content-lang";
 import { linkHandler } from "../app-navigation";
 import { Shell, ErrorNote, WorkingLine } from "../shell";
+import { RecoveryBanners } from "./RecoveryBanners";
 
 type ActionPanel = null | "recommendation" | "different" | "newInfo" | "angle";
 
@@ -513,6 +514,30 @@ export function Workspace({ id }: { id: string }) {
         <ProblemBlock problem={thread.problem ?? ""} t={t} />
         {error ? <ErrorNote message={error} /> : null}
         {note ? <p className="note" role="status">{note}</p> : null}
+
+        {thread.recovered_from_receipt || thread.pending_disclosures?.length
+          || thread.pending_request ? (
+          <RecoveryBanners
+            t={t}
+            disclosures={thread.pending_disclosures ?? []}
+            pendingRequest={thread.pending_request ?? null}
+            recoveredFromReceipt={thread.recovered_from_receipt}
+            onConfirm={() => {
+              void action(() => localApi.analyze(id, {
+                confirmPossiblyCharged: true,
+              }));
+            }}
+            onResume={() => {
+              const pending = thread.pending_request;
+              void action(() => localApi.analyze(id, {
+                ...(pending?.angle ? { angle: pending.angle } : {}),
+                ...(pending?.supplement_sequence != null
+                  ? { supplementSequence: pending.supplement_sequence }
+                  : {}),
+              }));
+            }}
+          />
+        ) : null}
 
         {thread.reads.length === 0 ? (
           <div className="action-area" aria-busy={busy}>

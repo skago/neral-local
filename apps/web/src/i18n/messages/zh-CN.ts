@@ -162,4 +162,16 @@ export const zhCN = {
     languageHeading: "语言",
     languageNote: "界面语言。分析结果会跟随你书写内容所用的语言。",
   },
+  recovery: {
+    recoveredNote: "你上次已计费的分析结果已恢复并显示在上方——没有重复计费。",
+    chargedTitle: "上次分析可能已计费但结果未保存",
+    chargedBody:
+      "上一次提供商调用可能已经计费，但结果没有保存。确认后将发起一次新的分析；暂不调用则保持现状。",
+    confirmCta: "确认并重新分析",
+    declineCta: "暂不调用",
+    confirming: "正在发起新的分析…",
+    pendingBody: "你请求的后续分析可以开始执行。",
+    pendingSupplement: "包含你的补充",
+    resumeCta: "执行请求的分析",
+  },
 } as const;

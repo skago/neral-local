@@ -162,4 +162,16 @@ export const zhTW = {
     languageHeading: "語言",
     languageNote: "介面語言。分析結果會跟隨你書寫內容所用的語言。",
   },
+  recovery: {
+    recoveredNote: "你上次已計費的分析結果已恢復並顯示在上方——沒有重複計費。",
+    chargedTitle: "上次分析可能已計費但結果未保存",
+    chargedBody:
+      "上一次供應商呼叫可能已經計費，但結果沒有保存。確認後將發起一次新的分析；暫不呼叫則保持現狀。",
+    confirmCta: "確認並重新分析",
+    declineCta: "暫不呼叫",
+    confirming: "正在發起新的分析…",
+    pendingBody: "你請求的後續分析可以開始執行。",
+    pendingSupplement: "包含你的補充",
+    resumeCta: "執行請求的分析",
+  },
 } as const;
