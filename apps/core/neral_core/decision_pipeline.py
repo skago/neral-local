@@ -445,6 +445,7 @@ class DecisionPipeline:
             # resume cleans uncommitted journals, and the charged marker
             # must still be able to resolve its request-intent sidecar.
             journal_keys: dict[str, str] = {}
+            journal_types: dict[str, str] = {}
             intents_dir = self.vault_root / "decisions" / decision_id / "intents"
             if intents_dir.is_dir():
                 for jf in sorted(intents_dir.glob("*.json")):
@@ -455,18 +456,23 @@ class DecisionPipeline:
                     if isinstance(journal, dict) \
                             and journal.get("idempotency_key"):
                         journal_keys[jf.stem] = str(journal["idempotency_key"])
+                        journal_types[jf.stem] = str(journal.get("event_type", ""))
             resume_report = coordinator_resume(self._vault(), decision_id)
+
+            # R7: receipt/committed cleanup applies to EVERY rolled-
+            # forward ANALYSIS entry — the recovered result supersedes
+            # its replay intent, regardless of the before/after counting.
+            # Uncommitted possibly-charged journals keep their intent
+            # (it is needed for disclosure reconstruction).
+            for entry in (resume_report.get("rolled_forward") or []):
+                mid = str(entry.get("mutation_id", ""))
+                key = journal_keys.get(mid)
+                if key and journal_types.get(mid) == ANALYSIS_STRUCTURED_TYPE:
+                    self._consume_marker(decision_id, f"intent-{key}.json")
             analysis_after = sum(1 for e in self._read_events(decision_id)
                                  if e["type"] == ANALYSIS_STRUCTURED_TYPE)
             if resume_report.get("rolled_forward") \
                     and analysis_after > analysis_before:
-                # R6 lifecycle: the receipt roll-forward recovered the
-                # result — remove its matching intent sidecar so no
-                # replay metadata lingers behind a recovered analysis.
-                for entry in resume_report["rolled_forward"]:
-                    key = journal_keys.get(str(entry.get("mutation_id", "")))
-                    if key:
-                        self._consume_marker(decision_id, f"intent-{key}.json")
                 # recovery completed THIS analysis — return it without
                 # any new provider call or extra revision. R3/R4: an
                 # explicit angle/supplement request must not disappear
@@ -497,10 +503,29 @@ class DecisionPipeline:
                     # resolved from the request-intent sidecar — or None
                     # when no safe replay can be constructed (never
                     # fabricated).
-                    self._write_charged_marker(
-                        decision_id, d,
-                        context=self._intent_context_for(
-                            decision_id, d, journal_keys))
+                    context = self._intent_context_for(
+                        decision_id, d, journal_keys)
+                    # R7 lineage reconciliation, by the PERSISTED request
+                    # identity (idempotency key) — never by message text
+                    # or array order: at most ONE live charged disclosure
+                    # per interrupted request. Context-less markers are
+                    # never merged (their request cannot be identified).
+                    incoming_key = (context or {}).get("idempotency_key")
+                    if incoming_key:
+                        live = [m for m in self._read_markers(decision_id)
+                                if m["code"] == self.CHARGED_CODE]
+                        same_key = [m for m in live
+                                    if (m.get("context") or {})
+                                    .get("idempotency_key") == incoming_key]
+                        if same_key:
+                            # a logical disclosure already exists —
+                            # reconcile any extra duplicates provider-
+                            # free and keep the surviving one visible
+                            for duplicate in same_key[1:]:
+                                self._consume_marker(decision_id,
+                                                     duplicate["marker"])
+                            continue
+                    self._write_charged_marker(decision_id, d, context=context)
             charged_markers = [m for m in self._read_markers(decision_id)
                                if m["code"] == self.CHARGED_CODE]
             if charged_markers and confirm_possibly_charged is not True:
@@ -735,6 +760,16 @@ class DecisionPipeline:
             self._append_event(decision_id, ANALYSIS_STRUCTURED_TYPE,
                                None, idempotency_key=key,
                                provider_flow=provider_flow)
+            # R7: successful completion removes EVERY live marker bound
+            # to the completed request identity (stale duplicates
+            # included) — no same-request disclosure may outlive its
+            # committed revision.
+            completed_key = key
+            for m in self._read_markers(decision_id):
+                context_key = (m.get("context") or {}).get("idempotency_key")
+                if m["code"] == self.CHARGED_CODE \
+                        and context_key == completed_key:
+                    self._consume_marker(decision_id, m["marker"])
             # a successful new analysis consumes its own intent sidecar,
             # and consumes the pending-request marker ONLY when this
             # analysis actually fulfills it (same angle/supplement) — a
