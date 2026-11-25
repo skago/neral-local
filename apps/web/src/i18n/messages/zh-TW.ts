@@ -88,6 +88,9 @@ export const zhTW = {
     historyEmpty: "這是這個決定的第一次判斷。",
     legacyNote:
       "這是一份舊版結果（一段自由文字）。它按原樣保留；新結果均為結構化形式。",
+    corruptBadge: "無效結果",
+    corruptNote:
+      "這份結構化結果未能通過契約校驗，已降級顯示。原始記錄仍完整保留在你的私密儲存中。",
   },
   actions: {
     analyzeCta: "幫我想清楚",

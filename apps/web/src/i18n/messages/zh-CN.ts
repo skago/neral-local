@@ -88,6 +88,9 @@ export const zhCN = {
     historyEmpty: "这是这个决定的第一次判断。",
     legacyNote:
       "这是一份旧版结果（一段自由文本）。它按原样保留；新结果均为结构化形式。",
+    corruptBadge: "无效结果",
+    corruptNote:
+      "这份结构化结果未能通过契约校验，已降级显示。原始记录仍完整保留在你的私密存储中。",
   },
   actions: {
     analyzeCta: "帮我想清楚",

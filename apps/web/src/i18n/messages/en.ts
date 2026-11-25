@@ -92,6 +92,9 @@ export const en = {
     historyEmpty: "This is the first read for this decision.",
     legacyNote:
       "This is an earlier-style result (one free-form text). It is kept word for word; later results are structured.",
+    corruptBadge: "Invalid result",
+    corruptNote:
+      "This structured result failed the contract validation and is shown degraded. The original record stays untouched in your private storage.",
   },
   actions: {
     analyzeCta: "Think it through",

@@ -166,12 +166,22 @@ function LegacyReadBlock({ read, t, dateLocale }: {
   return (
     <div className="read-block read-legacy">
       <p className="muted read-date">
-        <span className="badge badge-muted">{t("common.legacyBadge")}</span>
+        <span className="badge badge-muted">
+          {read.corrupt ? t("read.corruptBadge") : t("common.legacyBadge")}
+        </span>
         {read.occurred_at ? ` ${formatNaturalDate(read.occurred_at, dateLocale)}` : ""}
       </p>
-      <p className="muted">{t("read.legacyNote")}</p>
-      {/* legacy free text keeps its newlines (UI-PARITY-001) */}
-      <p className="judgment legacy-text">{read.summary}</p>
+      {read.corrupt ? (
+        <>
+          <p className="note note-warn" role="note">{t("read.corruptNote")}</p>
+        </>
+      ) : (
+        <>
+          <p className="muted">{t("read.legacyNote")}</p>
+          {/* legacy free text keeps its newlines (UI-PARITY-001) */}
+          <p className="judgment legacy-text">{read.summary}</p>
+        </>
+      )}
     </div>
   );
 }

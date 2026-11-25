@@ -116,6 +116,86 @@ describe("getThread mapping", () => {
     expect(thread.reads[0].legacy).toBe(true);
   });
 
+  // R1 trust boundary: invalid values are NEVER guessed into enums —
+  // the whole read degrades to an explicit corrupt view.
+  describe("corrupt structured reads degrade without guessing", () => {
+    const validRead = (): Record<string, unknown> => ({
+      ...(STRUCTURED_THREAD_STATE.reads[0] as { read: unknown }).read as Record<string, unknown>,
+    });
+
+    async function readWith(badRead: unknown) {
+      stubFetch({
+        "/api/v1/threads/d-1": {
+          payload: {
+            ...STRUCTURED_THREAD_STATE,
+            reads: [{ legacy: false, sequence: 2, occurred_at: "", revision: 1, read: badRead }],
+          },
+        },
+      });
+      const { thread } = await localApi.getThread("d-1");
+      return thread.reads[0];
+    }
+
+    it("rejects an invalid mode instead of guessing conditional", async () => {
+      const bad = { ...validRead(), mode: "definitive" };
+      const read = await readWith(bad);
+      expect(read.legacy).toBe(true);
+      if (read.legacy) expect(read.corrupt).toBe(true);
+    });
+
+    it("rejects an invalid readiness instead of guessing ready", async () => {
+      const read = await readWith({ ...validRead(), readiness: "sure" });
+      expect(read.legacy).toBe(true);
+      if (read.legacy) expect(read.corrupt).toBe(true);
+    });
+
+    it("rejects an invalid basis kind instead of guessing model_inference", async () => {
+      const base = validRead();
+      const read = await readWith({
+        ...base,
+        known_basis: [{ text: "x", kind: "expert_opinion" }],
+      });
+      expect(read.legacy).toBe(true);
+      if (read.legacy) expect(read.corrupt).toBe(true);
+    });
+
+    it("rejects missing fields", async () => {
+      const partial = validRead();
+      delete (partial as Record<string, unknown>).premise;
+      const read = await readWith(partial);
+      expect(read.legacy).toBe(true);
+      if (read.legacy) expect(read.corrupt).toBe(true);
+    });
+
+    it("rejects bad provenance (missing digest / wrong keys)", async () => {
+      const noDigest = validRead();
+      (noDigest as Record<string, unknown>).provenance = {
+        long_term_context_used: false, usage: {},
+      };
+      expect((await readWith(noDigest)).legacy).toBe(true);
+      const shortDigest = validRead();
+      (shortDigest as Record<string, unknown>).provenance = {
+        long_term_context_used: false,
+        prompt_sha256: "abc",
+        usage: {},
+      };
+      const read = await readWith(shortDigest);
+      expect(read.legacy).toBe(true);
+      if (read.legacy) expect(read.corrupt).toBe(true);
+    });
+
+    it("passes a fully valid read with exact values preserved", async () => {
+      const read = await readWith(validRead());
+      expect(read.legacy).toBe(false);
+      if (!read.legacy) {
+        expect(read.read.mode).toBe("conditional");
+        expect(read.read.readiness).toBe("ready");
+        expect(read.read.provenance.prompt_sha256).toMatch(/^[0-9a-f]{64}$/);
+        expect(read.read.known_basis[0].kind).toBe("user_fact");
+      }
+    });
+  });
+
   it("flags legacy summaries and preserves their text verbatim", async () => {
     stubFetch({
       "/api/v1/threads/d-1": {

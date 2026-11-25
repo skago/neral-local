@@ -23,13 +23,15 @@ export type StructuredRead = {
 };
 
 // One retained analysis result in history order. Every old free-text
-// summary stays readable and is flagged legacy (never rewritten).
+// summary stays readable and is flagged legacy (never rewritten). A
+// structured payload that fails contract validation degrades to an
+// explicit corrupt-result view — values are NEVER guessed into enums.
 export type ReadView = {
   legacy: boolean;
   sequence: number;
   occurred_at: string;
 } & (
-  | { legacy: true; summary: string }
+  | { legacy: true; corrupt?: boolean; summary: string }
   | {
       legacy: false;
       revision: number;
@@ -117,53 +119,83 @@ function asUsage(value: unknown): Record<string, number | string> {
   return out;
 }
 
-// Defensive structured-read mapping: a read that does not match the
-// contract degrades to null (the UI then shows the legacy path), never to
-// fabricated fields.
+// Defensive structured-read mapping (R1 trust boundary): the read must
+// match the full local.read.v1 contract — schema constant, exact enums,
+// exact basis kinds, present provenance with a real digest — or it is
+// rejected ENTIRELY (null). The caller degrades to an explicit corrupt
+// view; no field is ever guessed into a plausible value.
 function toStructuredRead(value: unknown): StructuredRead | null {
   if (typeof value !== "object" || value === null) return null;
   const raw = value as Record<string, unknown>;
   if (raw.schema !== "local.read.v1") return null;
-  const provenanceRaw = (typeof raw.provenance === "object" && raw.provenance !== null
-    ? raw.provenance
-    : {}) as Record<string, unknown>;
-  const basis = Array.isArray(raw.known_basis)
-    ? raw.known_basis
-        .filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null)
-        .map((item) => ({
-          text: asString(item.text),
-          kind: (item.kind === "user_fact" || item.kind === "unverified"
-            ? item.kind
-            : "model_inference") as ReadBasisKind,
-        }))
-        .filter((item) => item.text)
-    : [];
-  const mode = raw.mode;
   const readiness = raw.readiness;
+  const mode = raw.mode;
+  if (readiness !== "ready" && readiness !== "not_ready") return null;
+  if (mode !== "direct" && mode !== "conditional" && mode !== "consultative") return null;
+  if (typeof raw.judgment !== "string" || !raw.judgment.trim()) return null;
+  if (typeof raw.premise !== "string") return null;
+  if (typeof raw.recommendation_summary !== "string") return null;
+  if (!Array.isArray(raw.known_basis) || !Array.isArray(raw.unknowns)
+    || !Array.isArray(raw.change_conditions) || !Array.isArray(raw.next_steps)) return null;
+  const basis: ReadBasisItem[] = [];
+  for (const item of raw.known_basis) {
+    if (typeof item !== "object" || item === null) return null;
+    const entry = item as Record<string, unknown>;
+    if (typeof entry.text !== "string" || !entry.text.trim()) return null;
+    if (entry.kind !== "user_fact" && entry.kind !== "model_inference"
+      && entry.kind !== "unverified") return null;
+    basis.push({ text: entry.text, kind: entry.kind });
+  }
+  if (!raw.unknowns.every(isNonEmptyString)
+    || !raw.change_conditions.every(isNonEmptyString)
+    || !raw.next_steps.every(isNonEmptyString) || raw.next_steps.length > 5) return null;
+  if (raw.cautions !== undefined
+    && (!Array.isArray(raw.cautions) || !raw.cautions.every(isNonEmptyString))) return null;
+  if (raw.language !== undefined
+    && (typeof raw.language !== "string"
+      || !/^[a-zA-Z]{2,8}(-[a-zA-Z0-9]{2,8})*$/.test(raw.language))) return null;
+  // provenance is pipeline-owned and must be complete and well-formed
+  const provRaw = raw.provenance;
+  if (typeof provRaw !== "object" || provRaw === null) return null;
+  const prov = provRaw as Record<string, unknown>;
+  const provKeys = Object.keys(prov);
+  if (provKeys.length !== 3
+    || !provKeys.includes("long_term_context_used")
+    || !provKeys.includes("prompt_sha256")
+    || !provKeys.includes("usage")) return null;
+  if (typeof prov.long_term_context_used !== "boolean") return null;
+  if (typeof prov.prompt_sha256 !== "string"
+    || !/^[0-9a-f]{64}$/.test(prov.prompt_sha256)) return null;
+  if (typeof prov.usage !== "object" || prov.usage === null) return null;
   return {
     schema: "local.read.v1",
-    readiness: readiness === "not_ready" ? "not_ready" : "ready",
-    mode: mode === "direct" || mode === "consultative" ? mode : "conditional",
-    judgment: asString(raw.judgment),
-    premise: asString(raw.premise),
+    readiness,
+    mode,
+    judgment: raw.judgment,
+    premise: raw.premise,
     known_basis: basis,
-    unknowns: asStringArray(raw.unknowns),
-    change_conditions: asStringArray(raw.change_conditions),
-    next_steps: asStringArray(raw.next_steps),
-    recommendation_summary: asString(raw.recommendation_summary),
-    cautions: asStringArray(raw.cautions),
-    language: asString(raw.language) || undefined,
+    unknowns: raw.unknowns as string[],
+    change_conditions: raw.change_conditions as string[],
+    next_steps: raw.next_steps as string[],
+    recommendation_summary: raw.recommendation_summary,
+    cautions: raw.cautions === undefined ? undefined : (raw.cautions as string[]),
+    language: raw.language === undefined ? undefined : (raw.language as string),
     provenance: {
-      long_term_context_used: provenanceRaw.long_term_context_used === true,
-      prompt_sha256: asString(provenanceRaw.prompt_sha256),
-      usage: asUsage(provenanceRaw.usage),
+      long_term_context_used: prov.long_term_context_used as boolean,
+      prompt_sha256: prov.prompt_sha256 as string,
+      usage: asUsage(prov.usage),
     },
   };
 }
 
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
 // Map one persisted read event payload (thread_state `reads` entries) into
-// the UI ReadView. Unknown shapes degrade to a legacy text view so history
-// is never dropped.
+// the UI ReadView. A structured payload that fails contract validation
+// degrades to an explicit CORRUPT legacy view (never guessed enums); a
+// genuine legacy free-text summary keeps its text verbatim.
 function toReadView(raw: Record<string, unknown>): ReadView {
   const base = {
     sequence: typeof raw.sequence === "number" ? raw.sequence : 0,
@@ -171,18 +203,22 @@ function toReadView(raw: Record<string, unknown>): ReadView {
     usage: asUsage(raw.usage),
     prompt_sha256: asString(raw.prompt_sha256),
   };
-  const read = toStructuredRead(raw.read);
-  if (raw.legacy === false && read !== null) {
-    return {
-      ...base,
-      legacy: false,
-      revision: typeof raw.revision === "number" ? raw.revision : 0,
-      read,
-      ...(asString(raw.angle) ? { angle: asString(raw.angle) } : {}),
-      ...(typeof raw.based_on_supplement_sequence === "number"
-        ? { based_on_supplement_sequence: raw.based_on_supplement_sequence }
-        : {}),
-    };
+  if (raw.legacy === false) {
+    const read = toStructuredRead(raw.read);
+    if (read !== null) {
+      return {
+        ...base,
+        legacy: false,
+        revision: typeof raw.revision === "number" ? raw.revision : 0,
+        read,
+        ...(asString(raw.angle) ? { angle: asString(raw.angle) } : {}),
+        ...(typeof raw.based_on_supplement_sequence === "number"
+          ? { based_on_supplement_sequence: raw.based_on_supplement_sequence }
+          : {}),
+      };
+    }
+    // structured payload failed the contract: degrade explicitly
+    return { ...base, legacy: true, corrupt: true, summary: "" };
   }
   // legacy free-text summary (kept verbatim, newlines preserved by CSS)
   const summary = asString(raw.summary) || asString((raw.read as Record<string, unknown> | undefined)?.judgment);
