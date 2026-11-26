@@ -39,3 +39,42 @@ Evidence reproduction procedure (from the repo root):
 8. Final git status and rev-parse.
 9. Write DEPENDENCIES.md, RUN_RECORD.md, commands.txt.
 10. Verify the final worktree is clean.
+
+## R11: automated evidence validation (OD-P1-UX-01-R11 clause E)
+
+R8, R9, and R10 each shipped an evidence-record error (R10's RUN_RECORD
+omitted commit `f0b395e` — see the ERRATUM below), so the format above
+is no longer enforced by manual carelessness alone. Every future run is
+mechanically validated with the governance tool added in R11:
+
+```sh
+PYTHONPATH=. uv run --frozen python tools/governance/check_evidence.py \
+    docs/evidence/runs/<RUN_DIR> <CANDIDATE_SHA>
+```
+
+The validator FAILS the run when: commands.txt lacks any actual command
+string (`git diff --check`, `make check`, `pytest -q`, `npm test`,
+`npm run typecheck`, `npm ci`, `npm run build`, server start, health,
+driver, kill, wait, pgrep, git status) or carries them only as
+bracketed summaries; any stdout/stderr/exit artifact is missing;
+`driver.exit`, `qa_server.kill.exit`, `qa_server.wait.exit`, or
+`qa_server.pgrep.exit` is missing; any exit file is not purely numeric;
+`qa_server.wait.exit` is not 143 (a real child-process wait of a
+SIGTERMed server); the final `git_status_final.*` is non-zero or
+non-empty; or the candidate SHA, sha256.txt entries, screenshot
+inventory, and qa_result.json disagree with each other. Its rules are
+fixed by tests in `tests/runtime/test_evidence_validator.py`.
+
+## ERRATUM (2026-11-26, recorded in R11): R10 commit list
+
+The R10 RUN_RECORD and delivery report listed SIX commits for the range
+`9bd1e9715c1c11085ab2bff1c0040f4d33399023..75c8404217f3f62ee7af02dc8277cf71fc21554c`.
+The true list has SEVEN — `f0b395e39f42267e26df7baaf22f161308c8e90d`
+(`fix: bind LOCAL-P1-UX-PARITY-01-R10 committed identity`) was omitted.
+`d90c5cd` and `f0b395e` both carried that same subject, exceeding the
+six-subject budget; the Owner accepted this as a ONE-TIME,
+non-precedent deviation (OD-P1-UX-01-R11) and history is preserved
+unchanged. The durable correction lives in OD-P1-UX-01-R11, the R11
+RUN_RECORD, and this file. Run
+`git log --format='%H %s' 9bd1e9715c1c11085ab2bff1c0040f4d33399023..75c8404217f3f62ee7af02dc8277cf71fc21554c`
+for the verbatim truth.
