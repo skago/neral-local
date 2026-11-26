@@ -308,6 +308,14 @@ def main() -> int:
             "test: prove LOCAL-P1-UX-PARITY-01-R9 paid recovery safety",
             "docs: correct LOCAL-P1-UX-PARITY-01-R9 evidence lifecycle",
             "chore: finalize LOCAL-P1-UX-PARITY-01-R9 evidence candidate",
+            # LOCAL-P1-UX-PARITY-01-R10 remediation subjects (exact-string
+            # only, each used at most once, in this order — OD-P1-UX-01-R10)
+            "chore: authorize LOCAL-P1-UX-PARITY-01-R10 remediation",
+            "fix: unify LOCAL-P1-UX-PARITY-01-R10 marker classification",
+            "fix: bind LOCAL-P1-UX-PARITY-01-R10 committed identity",
+            "test: prove LOCAL-P1-UX-PARITY-01-R10 recovery isolation",
+            "docs: correct LOCAL-P1-UX-PARITY-01-R10 evidence record",
+            "chore: finalize LOCAL-P1-UX-PARITY-01-R10 evidence candidate",
         }
         for subject in history:
             if subject and subject not in allowed:

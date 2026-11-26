@@ -744,3 +744,46 @@ SaaS parity or Owner product acceptance.
    screenshot inventory, and the candidate SHA; diagnostics separate;
    final candidate committed BEFORE verification; no commit after
    evidence; final worktree clean.
+
+## OD-P1-UX-01-R10 — LOCAL-P1-UX-PARITY-01 R10 remediation contract (2026-11-26)
+
+Owner reviewed R9 candidate
+`9bd1e9715c1c11085ab2bff1c0040f4d33399023` and ruled NEEDS_REPAIR.
+The Owner also ACCEPTS the R9 deviation (subjects 2+3 combined into
+one commit, subject 2 omitted) ONLY as a one-time, non-precedent
+historical process deviation; history is preserved, not rewritten.
+
+Standing boundaries: append-only; fake providers only; no real
+Provider/Ollama calls or cost; no packages/product-ui modification; no
+push/tag/release/deploy/remote; no Gate change; no claim of complete
+SaaS parity or Owner product acceptance.
+
+1. R10 is authorized with EXACTLY the following six subjects, each used
+   at most once, in this order (no combining, no reordering):
+   `chore: authorize LOCAL-P1-UX-PARITY-01-R10 remediation`;
+   `fix: unify LOCAL-P1-UX-PARITY-01-R10 marker classification`;
+   `fix: bind LOCAL-P1-UX-PARITY-01-R10 committed identity`;
+   `test: prove LOCAL-P1-UX-PARITY-01-R10 recovery isolation`;
+   `docs: correct LOCAL-P1-UX-PARITY-01-R10 evidence record`;
+   `chore: finalize LOCAL-P1-UX-PARITY-01-R10 evidence candidate`.
+2. Unified marker classifier: cleanup, pending_disclosures, 409 gate,
+   confirm selection, incoming disclosure reconciliation, and duplicate
+   reconciliation must ALL use the same classifier result. No path may
+   make merge/delete/hide/stale decisions from unverified
+   context.idempotency_key, context.revision, array order, or filename
+   ordering alone.
+3. Precise committed identity: `_committed_analysis_lineage` must
+   return actual committed identity records (decision_id, revision,
+   event idempotency_key, resolved payload revision, provider_call_id
+   when present) rather than bare set[int]. stale_satisfied requires
+   ALL identity fields to match exactly. Corrupt sidecars whose
+   revision numerically matches must NOT be deleted by cleanup.
+4. Confirmation path: remove unused pseudo-parsing (e.g. wrapping the
+   marker as an inline payload without using the result). Confirm
+   selects only from classifier-verified active markers.
+5. Sixteen recovery-isolation regression tests that fail on the R9
+   candidate, realistic browser QA, and an R10 evidence run under
+   `docs/evidence/runs/2026-11-26-ui-parity-01-R10/` with the R10
+   reproduction format (actual commands, per-command files, numeric
+   exits, diagnostics separate), final candidate committed BEFORE
+   verification, no commit after evidence, final worktree clean.
