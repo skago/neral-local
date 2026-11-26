@@ -1065,3 +1065,37 @@ read-only structure validator searches for these legacy substrings on
   beyond `long_term_context_used=false` remain LOCAL-P1-UX-PARITY-02.
   Real Provider acceptance was NOT run (no real provider, no Ollama,
   no cost); R3 claims are hermetic fake-provider claims only.
+- R11 (OD-P1-UX-01-R11, 2026-11-26): Owner ruled the R10 candidate
+  75c8404 NEEDS_REPAIR and accepted the R10 duplicate-subject deviation
+  (d90c5cd + f0b395e both "fix: bind ... committed identity"; seven
+  commits under a six-subject budget) as a one-time non-precedent
+  deviation; the R10 RUN_RECORD's omission of f0b395e is corrected
+  durably (OD + docs/evidence/README.md ERRATUM). R11, append-only with
+  six exact subjects, each used exactly once: the set[int]
+  committed-lineage design is DELETED — a single _CommittedIdentity
+  record (decision_id, resolved revision, event envelope
+  idempotency_key, payload provider_call_id when present) forms ONLY
+  on a strictly-positive-int revision with the canonical envelope key
+  and consistent provider_call_id; classifier, cleanup, confirm,
+  completion sweep, and intent cleanup all consume identities (no bare
+  revision sets anywhere); the confirm path branches on the classifier
+  FIRST (corrupt/context_null → no_safe_replay_context, stale_satisfied
+  → confirmation_stale) and only ACTIVE markers reach next-revision
+  validation; the completion sweep cleans ONLY markers re-judged
+  stale_satisfied (raw key never compared); incoming-disclosure and
+  duplicate reconciliation dedup only classifier-ACTIVE markers with
+  EXACTLY equal validated identities; the UI explicitly selects the
+  disclosure carrying a valid replay context as THE confirmable banner
+  (corrupt/context_null render after active is handled), fixing the
+  R10 filename-order binding defect; 18 pytest regressions + a jsdom
+  click test + 16 evidence-validator rule tests FAIL on the R10
+  candidate and pass on R11 (fail-on-R10 proven via worktree runs);
+  NEW governance tool tools/governance/check_evidence.py mechanically
+  validates evidence structure (real command strings, full artifact
+  sets, numeric exits, wait==143, SHA/inventory/QA agreement) — run
+  against the R10 evidence dir it reports 11 defects. Also disclosed:
+  a latent R10 test flake (uuid filename ordering vs the corrupt
+  marker, 3/16) fixed test-only in the R11 test commit. The R11
+  evidence run at docs/evidence/runs/2026-11-26-ui-parity-01-R11/
+  binds the R11 candidate commit; this record does not self-reference
+  SHAs.
