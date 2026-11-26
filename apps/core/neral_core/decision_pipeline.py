@@ -468,11 +468,13 @@ class DecisionPipeline:
                 mid = str(entry.get("mutation_id", ""))
                 key = journal_keys.get(mid)
                 if key and journal_types.get(mid) == ANALYSIS_STRUCTURED_TYPE:
-                    try:
-                        self._consume_marker(decision_id,
-                                             f"intent-{key}.json")
-                    except OSError:
-                        pass  # best-effort cleanup; retried next cycle
+                    # R8: a transient (non-ENOENT) failure persists a
+                    # DURABLE cleanup entry; entries drain provider-free
+                    # on every later analyze/read cycle until converged.
+                    self._consume_marker_retryable(
+                        decision_id, f"intent-{key}.json", key)
+            self._run_pending_cleanups(decision_id)
+            self._reconcile_duplicate_charged_markers(decision_id)
             analysis_after = sum(1 for e in self._read_events(decision_id)
                                  if e["type"] == ANALYSIS_STRUCTURED_TYPE)
             if resume_report.get("rolled_forward") \
@@ -777,10 +779,12 @@ class DecisionPipeline:
                 context_key = (m.get("context") or {}).get("idempotency_key")
                 if m["code"] == self.CHARGED_CODE \
                         and context_key == completed_key:
-                    try:
-                        self._consume_marker(decision_id, m["marker"])
-                    except OSError:
-                        pass  # best-effort sweep; see confirmation path
+                    # R8: transient failures persist durable retry
+                    # entries that converge on later cycles
+                    self._consume_marker_retryable(decision_id,
+                                                   m["marker"],
+                                                   completed_key)
+            self._run_pending_cleanups(decision_id)
             # a successful new analysis consumes its own intent sidecar,
             # and consumes the pending-request marker ONLY when this
             # analysis actually fulfills it (same angle/supplement) — a
@@ -799,9 +803,11 @@ class DecisionPipeline:
                 except (ValueError, OSError):
                     matches = False
                 if matches:
-                    self._consume_marker(decision_id,
-                                         self.PENDING_REQUEST_MARKER)
-            self._consume_marker(decision_id, f"intent-{key}.json")
+                    self._consume_marker_retryable(
+                        decision_id, self.PENDING_REQUEST_MARKER)
+            self._consume_marker_retryable(decision_id, f"intent-{key}.json",
+                                           key)
+            self._run_pending_cleanups(decision_id)
             return self.thread_state(decision_id)
 
     def supplement(self, decision_id: str, text: str) -> dict:
@@ -855,12 +861,75 @@ class DecisionPipeline:
                 out.append({"marker": f.name, **payload})
         return out
 
+    # ---- R8: durable retryable cleanup queue ---------------------------
+    #
+    # Best-effort cleanup consumers (committed-seam sidecar removal,
+    # duplicate reconciliation, completion sweeps, pending/intent
+    # consumption) persist a durable on-disk entry when a non-ENOENT
+    # storage failure interrupts them. Entries live in the disclosures
+    # directory (NOT process state), survive Core restarts, and every
+    # analyze/read cycle drains them provider-free until they converge
+    # to zero. Cleanup NEVER triggers Provider calls, so a pending
+    # entry can never re-bill a request.
+
+    def _cleanup_entries(self, decision_id: str) -> list[dict]:
+        d = self._disclosures_dir(decision_id)
+        out: list[dict] = []
+        if not d.is_dir():
+            return out
+        for f in sorted(d.glob("cleanup-*.json")):
+            try:
+                payload = json_loads(f.read_bytes())
+            except (ValueError, OSError):
+                continue
+            if isinstance(payload, dict) and payload.get("marker"):
+                out.append({"entry": f.name, "marker": payload["marker"],
+                            "idempotency_key": payload.get("idempotency_key",
+                                                           "")})
+        return out
+
+    def _record_cleanup_entry(self, decision_id: str, marker: str,
+                              lineage_key: str | None = None) -> None:
+        """Persist a durable retry entry for a cleanup that failed
+        transiently (non-ENOENT OSError). On-disk, not process state."""
+        self._write_marker(decision_id, {
+            "code": "cleanup_pending",
+            "marker": marker,
+            "idempotency_key": lineage_key or "",
+        }, name=f"cleanup-{uuid.uuid4().hex[:12]}.json")
+
+    def _run_pending_cleanups(self, decision_id: str) -> None:
+        """Drain durable cleanup entries provider-free. Success and
+        already-gone targets drop their entry; transient failures keep
+        the entry for the next cycle. Never raises, never bills."""
+        for entry in self._cleanup_entries(decision_id):
+            try:
+                self._consume_marker(decision_id, entry["marker"])
+                self._consume_marker(decision_id, entry["entry"])
+            except OSError:
+                continue  # transient — retried on the next cycle
+
+    def _consume_marker_retryable(self, decision_id: str, marker: str,
+                                  lineage_key: str | None = None) -> bool:
+        """Cleanup-path consume: success and ENOENT/False (target
+        already gone) return normally; a non-ENOENT OSError persists a
+        durable retry entry and returns False. False here does NOT mean
+        'nothing to clean' — the queue guarantees convergence."""
+        try:
+            consumed = self._consume_marker(decision_id, marker)
+        except OSError:
+            self._record_cleanup_entry(decision_id, marker, lineage_key)
+            return False
+        return consumed
+
     def _reconcile_duplicate_charged_markers(self, decision_id: str) -> None:
-        """R7: provider-free reconciliation of pre-existing duplicate
+        """R7/R8: provider-free reconciliation of pre-existing duplicate
         charged markers bound to the SAME request identity. The first
         context-bearing marker per idempotency key survives; extras are
-        consumed. Context-less (legacy/unidentifiable) markers are never
-        merged. Unrelated requests are preserved."""
+        consumed through the retryable path (transient failures persist
+        durable entries and converge on later cycles). Context-less
+        (legacy/unidentifiable) markers are never merged. Unrelated
+        requests are preserved."""
         live = [m for m in self._read_markers(decision_id)
                 if m["code"] == self.CHARGED_CODE]
         seen: dict[str, str] = {}
@@ -871,10 +940,8 @@ class DecisionPipeline:
             if not key:
                 continue
             if key in seen:
-                try:
-                    self._consume_marker(decision_id, marker["marker"])
-                except OSError:
-                    pass  # best-effort reconciliation
+                self._consume_marker_retryable(decision_id,
+                                               marker["marker"], key)
             else:
                 seen[key] = marker["marker"]
 
@@ -1361,12 +1428,42 @@ class DecisionPipeline:
                 state["lifecycle_stage"] = "reviewed"
         # R4: persistent confirmation-required markers and the pending
         # request survive restarts — surface them on every read.
+        # R8: a charged marker whose replay revision is already covered
+        # by a COMMITTED analysis (context.revision <= structured count)
+        # is STALE-SATISFIED — it must NOT be presented as a paid-
+        # confirmation recovery request. It still converges to zero via
+        # the durable cleanup queue. Context-less (unidentifiable)
+        # markers always stay visible.
         markers = self._read_markers(decision_id)
-        state["pending_disclosures"] = [
-            {"code": m["code"], "message": m.get("message", ""),
-             "marker": m["marker"], "context": m.get("context")}
-            for m in markers
-            if m["code"] == self.CHARGED_CODE]
+        structured_count = sum(1 for e in events
+                               if e["type"] == ANALYSIS_STRUCTURED_TYPE)
+        state["pending_disclosures"] = []
+        for m in markers:
+            if m["code"] != self.CHARGED_CODE:
+                continue
+            context = m.get("context")
+            if isinstance(context, dict):
+                validated = self._validate_replay_context(context, decision_id)
+                if validated is None:
+                    # R6: invalid/corrupt context stays visible so the
+                    # confirmation surfaces no_safe_replay_context
+                    state["pending_disclosures"].append(
+                        {"code": m["code"], "message": m.get("message", ""),
+                         "marker": m["marker"], "context": None})
+                    continue
+                if validated["revision"] <= structured_count:
+                    # R8: stale-satisfied — the replay revision is already
+                    # covered by a committed analysis; excluded from the
+                    # paid-confirmation UI, converged by the cleanup queue
+                    continue
+                state["pending_disclosures"].append(
+                    {"code": m["code"], "message": m.get("message", ""),
+                     "marker": m["marker"], "context": context})
+                continue
+            # context-less (legacy) markers always stay visible
+            state["pending_disclosures"].append(
+                {"code": m["code"], "message": m.get("message", ""),
+                 "marker": m["marker"], "context": None})
         pending_request = [m for m in markers if m["code"] == "pending_request"]
         if pending_request:
             state["pending_request"] = pending_request[-1]
