@@ -77,7 +77,8 @@ function banners(disclosures: PendingDisclosure[],
 
 describe("RecoveryBanners reachability (corrupt sorts first)", () => {
   it("the visible confirm button is bound to the ACTIVE marker and clicking sends it", async () => {
-    const onConfirm = vi.fn(() => new Promise(() => undefined)); // never settles
+    const onConfirm = vi.fn((d: PendingDisclosure) =>
+      new Promise<unknown>(() => undefined)); // never settles
     // input order exactly as the directive requires:
     // 1. corrupt marker  2. context_null marker  3. active marker
     mount(banners([corrupt, contextNull, active], onConfirm));
@@ -95,7 +96,7 @@ describe("RecoveryBanners reachability (corrupt sorts first)", () => {
     expect(container!.innerHTML).not.toContain("charged-bbb-null.json");
     fireEvent.click(confirmButtons[0]);
     expect(onConfirm).toHaveBeenCalledTimes(1);
-    const sent = onConfirm.mock.calls[0][0] as PendingDisclosure;
+    const sent = onConfirm.mock.calls[0][0];
     expect(sent.marker).toBe("charged-zzz-active.json");
     // the request the parent builds from the clicked disclosure binds
     // the ACTIVE identity (exactly one request per click — the fake

@@ -324,6 +324,10 @@ def main() -> int:
             "test: prove LOCAL-P1-UX-PARITY-01-R11 recovery reachability",
             "docs: correct LOCAL-P1-UX-PARITY-01-R11 evidence truth",
             "chore: finalize LOCAL-P1-UX-PARITY-01-R11 evidence candidate",
+            # R11 ONE-TIME Owner-authorized 7th commit (2026-11-26, asked
+            # and answered live): test-only typing fix — the six budget
+            # subjects were exhausted and finalize may not carry tests.
+            "fix: correct LOCAL-P1-UX-PARITY-01-R11 reachability test typing",
         }
         for subject in history:
             if subject and subject not in allowed:
