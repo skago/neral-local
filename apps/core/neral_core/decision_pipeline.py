@@ -39,7 +39,7 @@ import re
 import threading
 import uuid
 from pathlib import Path
-from typing import Callable, Any
+from typing import Callable, Any, NamedTuple
 
 from packages.contracts.local_read import (
     READ_SCHEMA_VERSION, assemble_stored_read, parse_and_validate,
@@ -203,6 +203,18 @@ class PipelineError(RuntimeError):
         self.status = status
         self.retryable = retryable
         super().__init__(f"{code}: {message}")
+
+
+class _CommittedIdentity(NamedTuple):
+    """R11 (OD-P1-UX-01-R11 clause 2): the single committed-identity
+    record for one committed analysis.structured event. Stale-satisfied
+    determinations, intent-sidecar deletion, and completion cleanup all
+    require an EXACT match against one of these — a numerically equal
+    revision alone never satisfies anything."""
+    decision_id: str
+    revision: int
+    envelope_key: str
+    provider_call_id: str | None
 
 
 class BudgetLedger:
@@ -541,7 +553,7 @@ class DecisionPipeline:
                                                      dup["marker"])
                             continue
                     self._write_charged_marker(decision_id, d, context=context)
-            committed_revisions = self._committed_analysis_lineage(decision_id)
+            committed_identities = self._committed_identities(decision_id)
             # R9: classify ALL charged markers. Both active AND corrupt
             # trigger the 409 gate; only active can be selected for
             # confirmation; corrupt gets no_safe_replay_context.
@@ -551,11 +563,10 @@ class DecisionPipeline:
             # and which need attention (active, corrupt, context_null).
             all_charged = [m for m in self._read_markers(decision_id)
                            if m["code"] == self.CHARGED_CODE]
-            committed_revisions = self._committed_analysis_lineage(decision_id)
             needs_attention = [
                 m for m in all_charged
                 if self._classify_charged_marker(
-                    m, decision_id, committed_revisions) != "stale_satisfied"]
+                    m, decision_id, committed_identities) != "stale_satisfied"]
             if needs_attention and confirm_possibly_charged is not True:
                 preserved = (needs_attention[0].get("context") or {})
                 preserved_note = ""
@@ -608,7 +619,10 @@ class DecisionPipeline:
                         "invalid or inconsistent with the persisted "
                         "history. Zero provider calls were made and the "
                         "marker is kept.", status=409)
-                if context.get("revision") in committed_revisions:
+                if any(i.decision_id == decision_id
+                       and i.revision == context.get("revision")
+                       and i.envelope_key == context.get("idempotency_key")
+                       for i in committed_identities):
                     raise PipelineError(
                         "recovery.confirmation_stale",
                         "This charged marker's revision is already "
@@ -925,20 +939,22 @@ class DecisionPipeline:
             return False
 
     def _run_intent_sidecar_cleanup(self, decision_id: str) -> None:
-        """R9: self-healing cleanup using the unified classifier.
-        Removes stale-satisfied intent sidecars (exact committed
-        identity match) and stale-satisfied charged markers. Corrupt,
-        active, and context_null markers are NEVER removed by this
-        scan. Idempotent: a transient failure leaves the file, and the
-        next cycle retries. Never raises, never bills."""
+        """R11: self-healing cleanup using the exact committed-identity
+        structure. An intent sidecar is removed ONLY when it fully
+        passes `_validate_raw_intent_sidecar` AND its key/revision, the
+        event envelope key, the resolved revision, and the
+        provider_call_id (when present) are ALL consistent with the
+        SAME formed committed identity — a sidecar whose key or
+        revision alone happens to numerically match is NEVER deleted.
+        Charged markers are removed only when the classifier re-judges
+        them stale_satisfied against the same identities. Corrupt,
+        active, and context_null are never removed by this scan.
+        Idempotent: a transient failure leaves the file, and the next
+        cycle retries. Never raises, never bills."""
         d = self._disclosures_dir(decision_id)
         if not d.is_dir():
             return
-        committed_keys = self._committed_intent_keys(decision_id)
-        # intent sidecars: remove when the sidecar passes full raw-sidecar
-        # validation AND its idempotency key matches an ACTUAL committed
-        # event identity. Corrupt sidecars are never removed just because
-        # their revision number happens to exist in the committed set.
+        identities = self._committed_identities(decision_id)
         for f in sorted(d.glob("intent-*.json")):
             try:
                 sidecar = json_loads(f.read_bytes())
@@ -946,7 +962,6 @@ class DecisionPipeline:
                 continue
             if not isinstance(sidecar, dict):
                 continue
-            # R10: validate the raw sidecar first
             key = sidecar.get("idempotency_key")
             if not isinstance(key, str) or not key:
                 continue
@@ -954,19 +969,29 @@ class DecisionPipeline:
                 sidecar, decision_id, key)
             if validated is None:
                 continue  # corrupt sidecar: NEVER removed by cleanup
-            # exact committed identity match
-            if key in committed_keys:
+            # R11: exact four-way identity consistency with ONE formed
+            # identity — sidecar key + sidecar revision vs the event's
+            # envelope key + resolved revision (+ provider_call_id,
+            # already enforced at identity formation and re-checked
+            # here for explicitness)
+            matched = any(
+                identity.decision_id == decision_id
+                and identity.envelope_key == key
+                and identity.revision == validated["revision"]
+                and (identity.provider_call_id is None
+                     or identity.provider_call_id == key)
+                for identity in identities)
+            if matched:
                 try:
                     f.unlink()
                 except OSError:
                     pass  # transient — the file persists; retried next cycle
         # charged markers: remove stale-satisfied via the classifier
-        committed_revisions = self._committed_analysis_lineage(decision_id)
         for m in self._read_markers(decision_id):
             if m["code"] != self.CHARGED_CODE:
                 continue
             if self._classify_charged_marker(m, decision_id,
-                                             committed_revisions) \
+                                             identities) \
                     == "stale_satisfied":
                 try:
                     self._consume_marker(decision_id, m["marker"])
@@ -991,13 +1016,13 @@ class DecisionPipeline:
         markers. Only markers classified as ACTIVE participate in
         deduplication — corrupt, context_null, and stale_satisfied
         markers are never merged or consumed by reconciliation."""
-        committed_revisions = self._committed_analysis_lineage(decision_id)
+        identities = self._committed_identities(decision_id)
         live = [m for m in self._read_markers(decision_id)
                 if m["code"] == self.CHARGED_CODE]
         seen: dict[str, str] = {}
         for marker in live:
             cls = self._classify_charged_marker(
-                marker, decision_id, committed_revisions)
+                marker, decision_id, identities)
             if cls != "active":
                 continue
             context = marker.get("context")
@@ -1180,51 +1205,67 @@ class DecisionPipeline:
             "idempotency_key": intent["idempotency_key"],
         }
 
-    def _committed_analysis_lineage(self, decision_id: str) -> set[int]:
-        """R10: derive the set of actually committed analysis revisions
-        from RESOLVED event payloads. This is the revision-level
-        committed-lineage set used by the classifier's stale-satisfied
-        check. The full identity check (idempotency key match) is
-        enforced separately in the confirm path."""
-        committed = set()
+    def _committed_identities(self, decision_id: str) -> tuple:
+        """R11 (OD-P1-UX-01-R11 clause 2): the SINGLE committed-identity
+        structure, replacing the R10 set[int] revision lineage.
+
+        One identity per committed analysis.structured event, binding
+        decision_id, the RESOLVED payload revision, the EVENT ENVELOPE
+        idempotency_key, and the payload provider_call_id (when
+        present). An identity is formed ONLY when ALL of the following
+        hold — anything else contributes NO identity:
+        - the resolved revision is a strictly positive int (bool,
+          float, and string are rejected);
+        - the envelope key EXACTLY equals
+          `<decision_id>-analysis-structured-<revision>`;
+        - a present payload provider_call_id EXACTLY equals the
+          envelope key;
+        - the payload and envelope belong to the SAME event (this is
+          structural: each identity is built from one loop iteration
+          over one event, never merged across events).
+        """
+        identities = []
         for event in self._read_events(decision_id):
             if event["type"] != ANALYSIS_STRUCTURED_TYPE:
+                continue
+            envelope_key = event.get("idempotency_key")
+            if not isinstance(envelope_key, str) or not envelope_key:
                 continue
             payload = self._resolve_analysis_payload(decision_id,
                                                      event["payload"])
-            if isinstance(payload, dict):
-                revision = payload.get("revision")
-                if isinstance(revision, int) \
-                        and not isinstance(revision, bool) and revision >= 1:
-                    committed.add(revision)
-        return committed
-
-    def _committed_intent_keys(self, decision_id: str) -> set[str]:
-        """R10: derive the set of idempotency keys for committed
-        analysis events, from the EVENT ENVELOPE's own idempotency_key
-        field (which is a standard envelope field, always present for
-        committed analysis events). Used by the intent-sidecar cleanup
-        for exact identity matching."""
-        keys = set()
-        for event in self._read_events(decision_id):
-            if event["type"] != ANALYSIS_STRUCTURED_TYPE:
+            if not isinstance(payload, dict):
                 continue
-            idem = event.get("idempotency_key")
-            if isinstance(idem, str) and idem:
-                keys.add(idem)
-        return keys
+            revision = payload.get("revision")
+            if not isinstance(revision, int) or isinstance(revision, bool) \
+                    or revision < 1:
+                continue
+            if envelope_key != f"{decision_id}-analysis-structured-{revision}":
+                continue
+            provider_call_id = payload.get("provider_call_id")
+            if provider_call_id is not None \
+                    and provider_call_id != envelope_key:
+                continue
+            identities.append(_CommittedIdentity(
+                decision_id=decision_id,
+                revision=revision,
+                envelope_key=envelope_key,
+                provider_call_id=provider_call_id
+                if isinstance(provider_call_id, str) else None,
+            ))
+        return tuple(identities)
 
     def _classify_charged_marker(self, marker: dict, decision_id: str,
-                                 committed_revisions: set[int]) -> str:
-        """R9: single server-authoritative classifier. Returns:
-        - 'stale_satisfied': context passes full validation,
-          idempotency key matches decision/revision, AND the revision
-          is in the committed lineage (verified by actual events, not
-          just counting)
+                                 committed_identities: tuple) -> str:
+        """R11: single server-authoritative classifier over the exact
+        committed-identity structure (never bare revisions). Returns:
+        - 'stale_satisfied': context passes full validation AND its
+          (decision, revision, key) EXACTLY matches a formed committed
+          identity — stale satisfaction can only come from that exact
+          identity, never from a numerically equal revision alone
         - 'corrupt': context fails validation (missing/extra/wrong-type
           fields, key/revision mismatch)
-        - 'active': valid context, revision NOT committed — needs
-          confirmation
+        - 'active': valid context whose identity matches NO committed
+          identity — needs confirmation
         - 'context_null': no valid context — unidentifiable"""
         context = marker.get("context")
         if not isinstance(context, dict):
@@ -1232,8 +1273,11 @@ class DecisionPipeline:
         validated = self._validate_replay_context(context, decision_id)
         if validated is None:
             return "corrupt"
-        if validated["revision"] in committed_revisions:
-            return "stale_satisfied"
+        for identity in committed_identities:
+            if identity.decision_id == decision_id \
+                    and identity.revision == validated["revision"] \
+                    and identity.envelope_key == validated["idempotency_key"]:
+                return "stale_satisfied"
         return "active"
 
     def _intent_context_for(self, decision_id: str, disclosure: dict,
@@ -1558,14 +1602,14 @@ class DecisionPipeline:
         # R4: persistent confirmation-required markers and the pending
         # request survive restarts — surface them on every read.
         # R9: the unified classifier determines visibility per marker.
-        committed_revisions = self._committed_analysis_lineage(decision_id)
+        committed_identities = self._committed_identities(decision_id)
         markers = self._read_markers(decision_id)
         state["pending_disclosures"] = []
         for m in markers:
             if m["code"] != self.CHARGED_CODE:
                 continue
             classification = self._classify_charged_marker(
-                m, decision_id, committed_revisions)
+                m, decision_id, committed_identities)
             if classification == "stale_satisfied":
                 continue  # not shown as a paid-confirmation request
             if classification == "corrupt":
