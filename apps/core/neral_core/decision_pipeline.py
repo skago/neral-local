@@ -887,11 +887,15 @@ class DecisionPipeline:
         return self.vault_root / "decisions" / decision_id / "disclosures"
 
     def _read_markers(self, decision_id: str) -> list[dict]:
+        """Read LIVE charged markers. R9: excludes .consumed-* tombstones
+        (rename-succeeded files pending unlink are NOT live markers)."""
         d = self._disclosures_dir(decision_id)
         if not d.is_dir():
             return []
         out: list[dict] = []
         for f in sorted(d.glob("*.json")):
+            if f.name.startswith(".consumed-"):
+                continue  # tombstone — never a live marker
             try:
                 payload = json_loads(f.read_bytes())
             except (ValueError, OSError):
@@ -961,6 +965,19 @@ class DecisionPipeline:
                     self._consume_marker(decision_id, m["marker"])
                 except OSError:
                     pass  # transient — retried next cycle
+        self._run_tombstone_cleanup(decision_id)
+
+    def _run_tombstone_cleanup(self, decision_id: str) -> None:
+        """R9: remove .consumed-* tombstone files (rename succeeded,
+        pending-unlink). Provider-free and retried every cycle."""
+        d = self._disclosures_dir(decision_id)
+        if not d.is_dir():
+            return
+        for tombstone in sorted(d.glob(".consumed-*.json")):
+            try:
+                tombstone.unlink()
+            except OSError:
+                pass  # transient — retried next cycle
 
     def _reconcile_duplicate_charged_markers(self, decision_id: str) -> None:
         """R7/R8: provider-free reconciliation of pre-existing duplicate
@@ -1011,7 +1028,9 @@ class DecisionPipeline:
             os.rename(src_path, dst)
         except FileNotFoundError:
             return False
-        dst.unlink(missing_ok=True)
+        # R9: the tombstone (.consumed-*) persists — the per-cycle
+        # tombstone cleanup scan removes it provider-free. A failed
+        # unlink does NOT undo the atomic claim.
         return True
 
     _MARKER_ID_RE = re.compile(r"charged-[A-Za-z0-9-]+\.json")
@@ -1509,6 +1528,7 @@ class DecisionPipeline:
                 state["lifecycle_stage"] = "reviewed"
         try:
             self._run_intent_sidecar_cleanup(decision_id)
+            self._run_tombstone_cleanup(decision_id)
         except OSError:
             pass  # read-cycle convergence; retried on the next cycle
         # R4: persistent confirmation-required markers and the pending

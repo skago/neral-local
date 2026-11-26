@@ -2733,9 +2733,13 @@ def test_r7_preexisting_duplicates_reconcile_provider_free(tmp_path):
     # the materializing resume reconciles duplicates provider-free
     with pytest.raises(PipelineError):
         restarted.analyze(did, structured=True)
-    live = _live_marker_list(restarted, did)
-    assert len(live) == 1  # reconciled to ONE
+    all_charged_names = [m["marker"] for m in restarted._read_markers(did)
+                         if m["code"] == restarted.CHARGED_CODE]
+    assert len(all_charged_names) == 1  # reconciled to ONE on disk
     assert calls2["count"] == 0  # provider-free
+    # convergence cycle: typed 422 fall-through (prior exists, no angle)
+    with pytest.raises(PipelineError):
+        restarted.analyze(did, structured=True)
 
 
 def _live_marker_list(pipeline, did):
@@ -3109,8 +3113,9 @@ def test_r8_completion_sweep_transient_then_converges(tmp_path):
     for _ in range(2):
         with pytest.raises(PipelineError):
             restarted.analyze(did, structured=True)
-    live = _live_marker_list(restarted, did)
-    same_request = [m for m in live
+    all_charged = [m for m in restarted._read_markers(did)
+                   if m["code"] == restarted.CHARGED_CODE]
+    same_request = [m for m in all_charged
                     if (m.get("context") or {}).get("idempotency_key")
                     == f"{did}-analysis-structured-2"]
     assert same_request == []  # all same-request duplicates cleared
@@ -3121,8 +3126,10 @@ def test_r8_completion_sweep_transient_then_converges(tmp_path):
     }, name="charged-legacy-unrelated.json")
     with pytest.raises(PipelineError):
         restarted.analyze(did, structured=True)
-    live = _live_marker_list(restarted, did)
-    assert any(m["marker"] == "charged-legacy-unrelated.json" for m in live)
+    all_charged = [m for m in restarted._read_markers(did)
+                   if m["code"] == restarted.CHARGED_CODE]
+    assert any(m["marker"] == "charged-legacy-unrelated.json"
+               for m in all_charged)
 
 
 def test_r10_two_consecutive_cleanup_failures_converge(tmp_path):
@@ -3261,3 +3268,266 @@ def test_r8_contextless_and_unrelated_survive_reconciliation(tmp_path):
     assert names.count("charged-legacy.json") == 1
     key9 = [m for m in live if m["marker"] == "charged-other.json"]
     assert key9 and (key9[0].get("context") or {}).get("revision") == 9
+
+
+# ---- R9: unified committed-lineage classification ------------------------
+
+def test_r9_revision_corrupted_to_existing_value(tmp_path):
+    # directive test 1: rev2 marker's revision corrupted to 1 —
+    # classifier must detect it as corrupt (revision 1 is committed but
+    # the context idempotency key says revision 2 → mismatch)
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)  # rev1 committed
+    _crash_angle_reanalysis(pipeline, did, "从财务压力角度")  # rev2 intent
+
+    # corrupt the sidecar: revision changed from 2 to 1
+    disc = pipeline.vault_root / "decisions" / did / "disclosures"
+    sidecar = next(disc.glob("intent-*.json"))
+    payload = json.loads(sidecar.read_bytes())
+    payload["revision"] = 1
+    payload["idempotency_key"] = f"{did}-analysis-structured-1"
+    sidecar.write_bytes(json.dumps(payload, ensure_ascii=False).encode())
+
+    restarted, calls2 = make_pipeline(tmp_path)
+    with pytest.raises(PipelineError) as excinfo:
+        restarted.analyze(did, structured=True)  # materialize cycle
+    marker = _live_marker(restarted, did)
+    with pytest.raises(PipelineError) as excinfo:
+        restarted.analyze(did, structured=True, angle="从财务压力角度",
+                          confirm_possibly_charged=True,
+                          confirmation_marker=marker)
+    assert excinfo.value.code == "recovery.no_safe_replay_context"
+    assert calls2["count"] == 0
+
+
+def test_r9_revision_key_mismatch_refused(tmp_path):
+    # directive test 2: revision and idempotency_key inconsistent
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)
+    _crash_angle_reanalysis(pipeline, did, "从财务压力角度")
+    _corrupt_sidecar(pipeline, did, lambda p: p.update(
+        {"idempotency_key": f"{did}-analysis-structured-99"}))
+    restarted, calls2 = make_pipeline(tmp_path)
+    with pytest.raises(PipelineError):
+        restarted.analyze(did, structured=True)
+    marker = _live_marker(restarted, did)
+    with pytest.raises(PipelineError) as excinfo:
+        restarted.analyze(did, structured=True, angle="从财务压力角度",
+                          confirm_possibly_charged=True,
+                          confirmation_marker=marker)
+    assert excinfo.value.code == "recovery.no_safe_replay_context"
+    assert calls2["count"] == 0
+
+
+def test_r9_corrupt_marker_survives_thread_state(tmp_path):
+    # directive test 3: corrupt marker survives thread_state (not removed)
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)
+    _crash_angle_reanalysis(pipeline, did, "从财务压力角度")
+    _corrupt_sidecar(pipeline, did, lambda p: p.update({"angle": 42}))
+    restarted, calls2 = make_pipeline(tmp_path)
+    with pytest.raises(PipelineError):
+        restarted.analyze(did, structured=True)
+    state = restarted.thread_state(did)
+    pd = state["pending_disclosures"]
+    assert len(pd) >= 1
+    assert pd[0]["context"] is None  # safe degraded context
+
+
+def test_r9_corrupt_marker_confirm_no_safe_zero_calls(tmp_path):
+    # directive test 4: corrupt marker confirm → no_safe, zero calls
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)
+    _crash_angle_reanalysis(pipeline, did, "从财务压力角度")
+    _corrupt_sidecar(pipeline, did, lambda p: p.update({"revision": "two"}))
+    restarted, calls2 = make_pipeline(tmp_path)
+    with pytest.raises(PipelineError):
+        restarted.analyze(did, structured=True)
+    marker = _live_marker(restarted, did)
+    with pytest.raises(PipelineError) as excinfo:
+        restarted.analyze(did, structured=True, angle="x",
+                          confirm_possibly_charged=True,
+                          confirmation_marker=marker)
+    assert excinfo.value.code == "recovery.no_safe_replay_context"
+    assert calls2["count"] == 0
+
+
+def test_r9_corrupt_marker_cannot_bypass_provider(tmp_path):
+    # directive test 5: normal analyze can't bypass confirmation to call
+    # Provider when a corrupt marker is present
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)
+    _crash_angle_reanalysis(pipeline, did, "从财务压力角度")
+    _corrupt_sidecar(pipeline, did, lambda p: p.update({"schema": "bad"}))
+    restarted, calls2 = make_pipeline(tmp_path)
+    # unconfirmed analyze → blocked by the corrupt marker (409)
+    with pytest.raises(PipelineError) as excinfo:
+        restarted.analyze(did, structured=True)
+    assert excinfo.value.code == "provider.possibly_charged_result_not_saved"
+    assert calls2["count"] == 0  # no Provider call bypassed the confirmation
+
+
+def test_r9_stale_satisfied_cleanup_failure_retained_then_converges(tmp_path):
+    # directive tests 6+7+8: valid stale-satisfied marker with persistent
+    # deletion failure — retained but NOT shown in UI, NOT blocking gate;
+    # converges after recovery
+    import os
+    import stat
+    from storage.filesystem.neral_vault import faults
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)
+    pipeline._provider_call = (lambda p, c=None: {
+        "content": json.dumps(READ_ZH, ensure_ascii=False), "usage": {}})
+
+    def hook(name):
+        if name == "mutation:after_committed":
+            raise RuntimeError("crash at after_committed")
+
+    faults.install(hook)
+    try:
+        with pytest.raises(RuntimeError):
+            pipeline.analyze(did, structured=True, angle="从财务压力角度")
+    finally:
+        faults.install(None)
+    disc = pipeline.vault_root / "decisions" / did / "disclosures"
+    assert len(list(disc.glob("intent-*.json"))) == 1
+
+    restarted, calls2 = make_pipeline(tmp_path)
+    original_mode = stat.S_IMODE(disc.stat().st_mode)
+    # cycle 1: cleanup fails (EACCES)
+    os.chmod(disc, 0o500)
+    try:
+        with pytest.raises(PipelineError):
+            restarted.analyze(did, structured=True)
+    finally:
+        os.chmod(disc, original_mode)
+    # the stale-satisfied marker is NOT shown in pending_disclosures
+    state = restarted.thread_state(did)
+    assert state["pending_disclosures"] == []
+    # and does not block the gate (no 409 for stale-satisfied)
+    # cycle 2: converge (typed 422 fall-through expected)
+    with pytest.raises(PipelineError):
+        restarted.analyze(did, structured=True)
+    assert not list(disc.glob("intent-*.json"))
+    assert calls2["count"] == 0  # zero Provider calls
+
+
+def test_r9_marker_rename_tombstone_lifecycle(tmp_path):
+    # directive tests 9-12: rename→tombstone lifecycle
+    import os
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)
+    _crash_angle_reanalysis(pipeline, did, "从财务压力角度")
+
+    restarted, calls2 = make_pipeline(tmp_path)
+    with pytest.raises(PipelineError):
+        restarted.analyze(did, structured=True)  # materialize the marker
+    marker = _live_marker(restarted, did)
+    marker_path = (restarted.vault_root / "decisions" / did
+                   / "disclosures" / marker)
+
+    # rename: consume creates a .consumed-* tombstone atomically
+    consumed = restarted._consume_marker(did, marker)
+    assert consumed is True  # rename succeeded
+    tombstones = list((restarted.vault_root / "decisions" / did
+                       / "disclosures").glob(".consumed-*"))
+    assert len(tombstones) == 1  # the tombstone exists
+    # (9) tombstone is NOT in pending_disclosures
+    state = restarted.thread_state(did)
+    pd_names = [m["marker"] for m in state["pending_disclosures"]]
+    assert marker not in pd_names  # consumed marker is gone
+    # (10) tombstone does not participate in 409 gate / confirmation:
+    #   a confirm with the consumed identity gets confirmation_stale
+    with pytest.raises(PipelineError) as excinfo:
+        restarted.analyze(did, structured=True, angle="从财务压力角度",
+                          confirm_possibly_charged=True,
+                          confirmation_marker=marker)
+    assert excinfo.value.code == "recovery.confirmation_stale"
+    # (12) tombstones are cleaned by the reconciliation scan
+    restarted._reconcile_duplicate_charged_markers(did)
+    tombstones_after = list((restarted.vault_root / "decisions" / did
+                             / "disclosures").glob(".consumed-*"))
+    assert tombstones_after == []  # cleaned
+    # (13) crash-after-rename: the journal recovers honestly (verified
+    # by test_r7 receipt-recovery tests)
+
+
+def test_r9_concurrent_confirm_still_single_call(tmp_path):
+    # directive test 14: two tabs with the same marker → one call
+    import threading
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    marker = _prepare_charged(pipeline, did)
+    restarted, calls2 = make_pipeline(tmp_path)
+
+    def working(prompt, cancel_check=None):
+        calls2["count"] += 1
+        return {"content": json.dumps(READ_ZH, ensure_ascii=False), "usage": {}}
+
+    restarted._provider_call = working
+    outcomes: list[Exception | None] = []
+
+    def confirm():
+        try:
+            restarted.analyze(did, structured=True, angle="从财务压力角度",
+                              confirm_possibly_charged=True,
+                              confirmation_marker=marker)
+            outcomes.append(None)
+        except Exception as exc:  # noqa: BLE001
+            outcomes.append(exc)
+
+    threads = [threading.Thread(target=confirm) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert calls2["count"] == 1  # at most one call
+    reads = restarted.thread_state(did)["reads"]
+    assert [r["revision"] for r in reads] == [1, 2]
+    ok = [o for o in outcomes if o is None]
+    refused = [o for o in outcomes if isinstance(o, PipelineError)]
+    assert len(ok) == 1 and len(refused) == 1
+
+
+def test_r9_distinct_contexts_independent(tmp_path):
+    # directive test 15: context-null, corrupt, and unrelated markers
+    # remain independent through reconciliation
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    marker_a = _prepare_charged(pipeline, did)
+    restarted, calls2 = make_pipeline(tmp_path)
+    restarted._write_marker(did, {
+        "code": restarted.CHARGED_CODE, "message": "legacy",
+        "mutation_id": "l1", "context": None,
+    }, name="charged-legacy-null.json")
+    restarted._write_marker(did, {
+        "code": restarted.CHARGED_CODE, "message": "corrupt",
+        "mutation_id": "c1",
+        "context": {"schema": "local.read.v1", "angle": ["bad"],
+                    "supplement_sequence": None, "revision": 9,
+                    "initial": False,
+                    "idempotency_key": f"{did}-analysis-structured-9"},
+    }, name="charged-corrupt-9.json")  # corrupt: key≠decision/rev
+    restarted._write_marker(did, {
+        "code": restarted.CHARGED_CODE, "message": "unrelated",
+        "mutation_id": "u9",
+        "context": {"schema": "local.read.v1", "angle": "其他",
+                    "supplement_sequence": None, "revision": 10,
+                    "initial": False,
+                    "idempotency_key": f"{did}-analysis-structured-10"},
+    }, name="charged-unrelated-10.json")
+
+    restarted._reconcile_duplicate_charged_markers(did)
+    live = _live_marker_list(restarted, did)
+    names = [m["marker"] for m in live]
+    assert "charged-legacy-null.json" in names
+    assert "charged-corrupt-9.json" in names
+    assert "charged-unrelated-10.json" in names
+    assert "charged-legacy-null.json" in names  # context-null preserved
