@@ -3638,8 +3638,14 @@ def test_r10_active_corrupt_coexist_active_selectable(tmp_path):
     restarted, calls2 = make_pipeline(tmp_path)
     with pytest.raises(PipelineError):
         restarted.analyze(did, structured=True)  # materialize valid
-    # plant a corrupt marker alongside
+    # plant a corrupt marker alongside. R11: give it a deterministically
+    # LAST filename — the valid marker's name is uuid-based (first char
+    # a hex digit), so a same-first-char draw made _live_marker return
+    # the corrupt marker ~3/16 of the time (latent R10 flake)
     _make_corrupt_marker(restarted, did, {"angle": 42}, "corrupt-x")
+    _disc = restarted.vault_root / "decisions" / did / "disclosures"
+    (_disc / "charged-corrupt-corrupt-x.json") \
+        .rename(_disc / "charged-zz-corrupt-x.json")
     # confirm the ACTIVE marker (not the corrupt one)
     def working(prompt, cancel_check=None):
         calls2["count"] += 1
