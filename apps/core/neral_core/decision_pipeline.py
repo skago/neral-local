@@ -594,14 +594,11 @@ class DecisionPipeline:
                         "context; the request cannot be reproduced. Zero "
                         "provider calls were made and the marker is kept.",
                         status=409)
-                # R9: stale-satisfied check after selection — the
-                # marker's revision must not already be committed
-                resolved = self._resolve_analysis_payload(
-                    decision_id, {"kind": "inline", **selected_marker})
+                # R10: stale-satisfied check — the committed lineage
+                # (not a pseudo-parsed wrapper) determines whether this
+                # revision is already committed
                 sel_revision = context.get("revision")
-                if isinstance(sel_revision, int) \
-                        and not isinstance(sel_revision, bool) \
-                        and sel_revision in committed_revisions:
+                if isinstance(sel_revision, int)                         and not isinstance(sel_revision, bool)                         and sel_revision in committed_revisions:
                     raise PipelineError(
                         "recovery.confirmation_stale",
                         "This charged marker's revision is already "
@@ -941,8 +938,11 @@ class DecisionPipeline:
         d = self._disclosures_dir(decision_id)
         if not d.is_dir():
             return
-        committed_revisions = self._committed_analysis_lineage(decision_id)
-        # intent sidecars: remove when the revision is actually committed
+        committed_keys = self._committed_intent_keys(decision_id)
+        # intent sidecars: remove when the sidecar passes full raw-sidecar
+        # validation AND its idempotency key matches an ACTUAL committed
+        # event identity. Corrupt sidecars are never removed just because
+        # their revision number happens to exist in the committed set.
         for f in sorted(d.glob("intent-*.json")):
             try:
                 sidecar = json_loads(f.read_bytes())
@@ -950,14 +950,22 @@ class DecisionPipeline:
                 continue
             if not isinstance(sidecar, dict):
                 continue
-            revision = sidecar.get("revision")
-            if isinstance(revision, int) and not isinstance(revision, bool) \
-                    and revision in committed_revisions:
+            # R10: validate the raw sidecar first
+            key = sidecar.get("idempotency_key")
+            if not isinstance(key, str) or not key:
+                continue
+            validated = self._validate_raw_intent_sidecar(
+                sidecar, decision_id, key)
+            if validated is None:
+                continue  # corrupt sidecar: NEVER removed by cleanup
+            # exact committed identity match
+            if key in committed_keys:
                 try:
                     f.unlink()
                 except OSError:
                     pass  # transient — the file persists; retried next cycle
         # charged markers: remove stale-satisfied via the classifier
+        committed_revisions = self._committed_analysis_lineage(decision_id)
         for m in self._read_markers(decision_id):
             if m["code"] != self.CHARGED_CODE:
                 continue
@@ -1177,11 +1185,11 @@ class DecisionPipeline:
         }
 
     def _committed_analysis_lineage(self, decision_id: str) -> set[int]:
-        """R9: derive the set of actually committed analysis revisions
-        from RESOLVED event payloads (blob-reference and inline). This
-        is the authoritative committed-lineage set — a marker is
-        stale-satisfied only when its revision is in this set, not by
-        mere revision <= event counting."""
+        """R10: derive the set of actually committed analysis revisions
+        from RESOLVED event payloads. This is the revision-level
+        committed-lineage set used by the classifier's stale-satisfied
+        check. The full identity check (idempotency key match) is
+        enforced separately in the confirm path."""
         committed = set()
         for event in self._read_events(decision_id):
             if event["type"] != ANALYSIS_STRUCTURED_TYPE:
@@ -1194,6 +1202,21 @@ class DecisionPipeline:
                         and not isinstance(revision, bool) and revision >= 1:
                     committed.add(revision)
         return committed
+
+    def _committed_intent_keys(self, decision_id: str) -> set[str]:
+        """R10: derive the set of idempotency keys for committed
+        analysis events, from the EVENT ENVELOPE's own idempotency_key
+        field (which is a standard envelope field, always present for
+        committed analysis events). Used by the intent-sidecar cleanup
+        for exact identity matching."""
+        keys = set()
+        for event in self._read_events(decision_id):
+            if event["type"] != ANALYSIS_STRUCTURED_TYPE:
+                continue
+            idem = event.get("idempotency_key")
+            if isinstance(idem, str) and idem:
+                keys.add(idem)
+        return keys
 
     def _classify_charged_marker(self, marker: dict, decision_id: str,
                                  committed_revisions: set[int]) -> str:
