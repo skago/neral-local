@@ -1029,6 +1029,23 @@ read-only structure validator searches for these legacy substrings on
   non-precedent historical process deviation. The R8 evidence run at
   `docs/evidence/runs/2026-11-26-ui-parity-01-R8/` binds the R8
   candidate commit; this record does not self-reference SHAs.
+- R9 (OD-P1-UX-01-R9, 2026-11-26): Owner ruled the R8 candidate
+  3d8209b NEEDS_REPAIR. R9, append-only with six exact subjects:
+  the committed-lineage check now resolves blob-reference payloads
+  to derive the ACTUAL committed revision set (not just counting
+  events); a unified `_classify_charged_marker` classifies each
+  marker as stale_satisfied / corrupt / active / context_null and is
+  used by ALL consumers (cleanup, pending_disclosures, 409 gate,
+  confirm selection, duplicate reconciliation); corrupt and
+  context_null markers are never removed by cleanup, never merged,
+  always visible in the UI (corrupt with context:null), and their
+  confirmation returns typed `recovery.no_safe_replay_context` with
+  zero calls; `_consume_marker` rename is the atomic claim (the
+  tombstone persists until the per-cycle cleanup removes it);
+  `.consumed-*` tombstones are excluded from `_read_markers` and
+  thus never appear as live markers. The R9 evidence run at
+  `docs/evidence/runs/2026-11-26-ui-parity-01-R9/` binds the R9
+  candidate commit; this record does not self-reference SHAs.
 - Boundaries unchanged: no Gate state changes, no claim of complete SaaS
   parity; About Me / long-term-understanding surfaces and provenance
   beyond `long_term_context_used=false` remain LOCAL-P1-UX-PARITY-02.
