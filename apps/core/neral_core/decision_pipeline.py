@@ -594,19 +594,9 @@ class DecisionPipeline:
                         "context; the request cannot be reproduced. Zero "
                         "provider calls were made and the marker is kept.",
                         status=409)
-                # R10: stale-satisfied check — the committed lineage
-                # (not a pseudo-parsed wrapper) determines whether this
-                # revision is already committed
-                sel_revision = context.get("revision")
-                if isinstance(sel_revision, int)                         and not isinstance(sel_revision, bool)                         and sel_revision in committed_revisions:
-                    raise PipelineError(
-                        "recovery.confirmation_stale",
-                        "This charged marker's revision is already "
-                        "committed. Zero provider calls were made.",
-                        status=409)
-                # R6: re-validate the marker context against the exact
-                # schema AND the persisted history (the replay revision
-                # must be exactly the next one)
+                # R10 ordering: context validation FIRST (corrupt →
+                # no_safe_replay_context), THEN stale-satisfied check
+                # (revision already committed → confirmation_stale)
                 events_pre = self._read_events(decision_id)
                 structured_count = sum(1 for e in events_pre
                                        if e["type"] == ANALYSIS_STRUCTURED_TYPE)
@@ -618,6 +608,12 @@ class DecisionPipeline:
                         "invalid or inconsistent with the persisted "
                         "history. Zero provider calls were made and the "
                         "marker is kept.", status=409)
+                if context.get("revision") in committed_revisions:
+                    raise PipelineError(
+                        "recovery.confirmation_stale",
+                        "This charged marker's revision is already "
+                        "committed. Zero provider calls were made.",
+                        status=409)
                 context = validated
                 # R5 ordering retained: validate EVERYTHING before
                 # consuming — a 4xx here keeps the marker visible and

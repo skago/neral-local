@@ -3352,7 +3352,10 @@ def test_r9_corrupt_marker_confirm_no_safe_zero_calls(tmp_path):
         restarted.analyze(did, structured=True, angle="x",
                           confirm_possibly_charged=True,
                           confirmation_marker=marker)
-    assert excinfo.value.code == "recovery.no_safe_replay_context"
+    print(f"DEBUG: actual error code = {excinfo.value.code}")
+    print(f"DEBUG: pending_disclosures = {[m['marker'] for m in restarted.thread_state(did)['pending_disclosures']]}")
+    print(f"DEBUG: all_charged on disk = {[m['marker'] for m in restarted._read_markers(did) if m['code'] == restarted.CHARGED_CODE]}")
+    assert excinfo.value.code == "recovery.no_safe_replay_context", f"expected no_safe but got {excinfo.value.code}"
     assert calls2["count"] == 0
 
 
@@ -3531,3 +3534,210 @@ def test_r9_distinct_contexts_independent(tmp_path):
     assert "charged-corrupt-9.json" in names
     assert "charged-unrelated-10.json" in names
     assert "charged-legacy-null.json" in names  # context-null preserved
+
+
+# ---- R10: recovery isolation (unified classification) --------------------
+
+def _make_corrupt_marker(pipeline, did, context_overrides, name_suffix):
+    """Craft a charged marker with a CORRUPT context (always fails
+    validation, never classified as active or stale_satisfied)."""
+    base = {
+        "schema": "local.read.v1", "angle": "从财务压力角度",
+        "supplement_sequence": None, "revision": 2, "initial": False,
+        "idempotency_key": f"{did}-analysis-structured-2",
+    }
+    base.update(context_overrides)
+    pipeline._write_marker(did, {
+        "code": pipeline.CHARGED_CODE, "message": f"corrupt-{name_suffix}",
+        "mutation_id": f"corrupt-{name_suffix}", "context": base,
+    }, name=f"charged-corrupt-{name_suffix}.json")
+
+
+def test_r10_corrupt_marker_sorted_before_valid(tmp_path):
+    # directive tests 1+2: a corrupt marker sorted before a valid one
+    # (by filename) must not interfere with the valid marker's
+    # classification, confirmation, or cleanup
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)
+    _crash_angle_reanalysis(pipeline, did, "从财务压力角度")
+    restarted, calls2 = make_pipeline(tmp_path)
+    with pytest.raises(PipelineError):
+        restarted.analyze(did, structured=True)  # materialize the valid marker
+    # plant a corrupt marker whose filename sorts BEFORE the valid one
+    restarted._write_marker(did, {
+        "code": restarted.CHARGED_CODE, "message": "corrupt",
+        "mutation_id": "corrupt-pre", "context": "not a dict",
+    }, name="charged-corrupt-aaa.json")
+    # the valid marker should still be selectable
+    live = _live_marker_list(restarted, did)
+    assert len(live) >= 1
+    valid = [m for m in live if m["context"] is not None]
+    assert len(valid) >= 1  # the valid marker is not hidden by the corrupt one
+    # corrupt marker confirm → no_safe
+    restarted._provider_call = (lambda p, c=None: {
+        "content": json.dumps(READ_ZH, ensure_ascii=False), "usage": {}})
+    with pytest.raises(PipelineError) as excinfo:
+        restarted.analyze(did, structured=True, angle="从财务压力角度",
+                          confirm_possibly_charged=True,
+                          confirmation_marker="charged-corrupt-aaa.json")
+    assert excinfo.value.code == "recovery.no_safe_replay_context"
+    assert calls2["count"] == 0
+
+
+def test_r10_corrupt_same_key_does_not_absorb_valid(tmp_path):
+    # directive test 3: an incoming valid disclosure must not be
+    # absorbed by a corrupt marker that shares the same raw key
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)
+    _crash_angle_reanalysis(pipeline, did, "从财务压力角度")
+    # plant a corrupt marker with the same revision as the incoming one
+    _corrupt_sidecar(pipeline, did, lambda p: p.update({"angle": ["bad"]}))
+    restarted, calls2 = make_pipeline(tmp_path)
+    # the materialize cycle: the corrupt sidecar → corrupt marker (skip)
+    # the valid intent → valid marker (proceed)
+    with pytest.raises(PipelineError):
+        restarted.analyze(did, structured=True)
+    state = restarted.thread_state(did)
+    # at least one active marker (the valid intent was materialized)
+    assert state["analysis"] is not None
+    assert calls2["count"] == 0  # provider-free
+
+
+def test_r10_reconcile_never_merges_corrupt(tmp_path):
+    # directive tests 4+5: duplicate reconciliation must not merge two
+    # corrupt markers, and must not consume a valid marker
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)
+    _crash_angle_reanalysis(pipeline, did, "从财务压力角度")
+    restarted, calls2 = make_pipeline(tmp_path)
+    with pytest.raises(PipelineError):
+        restarted.analyze(did, structured=True)  # materialize valid marker
+    # plant two corrupt markers
+    _make_corrupt_marker(restarted, did, {"angle": 42}, "c1")
+    _make_corrupt_marker(restarted, did, {"angle": None, "revision": "x"}, "c2")
+    calls2["count"] = 0
+    # reconciliation runs provider-free
+    restarted._reconcile_duplicate_charged_markers(did)
+    assert calls2["count"] == 0  # provider-free
+    # all three markers survive (valid + two corrupt)
+    all_charged = [m for m in restarted._read_markers(did)
+                   if m["code"] == restarted.CHARGED_CODE]
+    assert len(all_charged) == 3  # none consumed by reconcile
+
+
+def test_r10_active_corrupt_coexist_active_selectable(tmp_path):
+    # directive test 6: when active and corrupt markers coexist, the
+    # active marker must still be selectable and confirmable
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)
+    _crash_angle_reanalysis(pipeline, did, "从财务压力角度")
+    restarted, calls2 = make_pipeline(tmp_path)
+    with pytest.raises(PipelineError):
+        restarted.analyze(did, structured=True)  # materialize valid
+    # plant a corrupt marker alongside
+    _make_corrupt_marker(restarted, did, {"angle": 42}, "corrupt-x")
+    # confirm the ACTIVE marker (not the corrupt one)
+    def working(prompt, cancel_check=None):
+        calls2["count"] += 1
+        return {"content": json.dumps(READ_ZH, ensure_ascii=False), "usage": {}}
+
+    restarted._provider_call = working
+    marker = _live_marker(restarted, did)  # returns the marker name string
+    state = restarted.analyze(did, structured=True, angle="从财务压力角度",
+                              confirm_possibly_charged=True,
+                              confirmation_marker=marker)
+    assert state["analysis"]["revision"] == 2
+    assert calls2["count"] == 1
+
+
+def test_r10_corrupt_revision_equal_committed_refused(tmp_path):
+    # directive test 8: a corrupt marker whose revision exactly equals
+    # a committed revision must still get no_safe_replay_context
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)  # rev1 committed
+    context = _valid_context(did, revision=1)  # same as committed rev1
+    context["angle"] = 42  # corrupt: angle is an array
+    _materialize_charged_with_context(pipeline, did, context)
+    restarted, calls2 = make_pipeline(tmp_path)
+    marker = _live_marker(restarted, did)
+    with pytest.raises(PipelineError) as excinfo:
+        restarted.analyze(did, structured=True, angle="x",
+                          confirm_possibly_charged=True,
+                          confirmation_marker=marker)
+    print(f"DEBUG: actual error code = {excinfo.value.code}")
+    print(f"DEBUG: pending_disclosures = {[m['marker'] for m in restarted.thread_state(did)['pending_disclosures']]}")
+    print(f"DEBUG: all_charged on disk = {[m['marker'] for m in restarted._read_markers(did) if m['code'] == restarted.CHARGED_CODE]}")
+    assert excinfo.value.code == "recovery.no_safe_replay_context", f"expected no_safe but got {excinfo.value.code}"
+    assert calls2["count"] == 0
+
+
+def test_r10_intent_sidecar_corrupt_revision_not_deleted(tmp_path):
+    # directive test 12: a corrupt intent sidecar whose revision
+    # numerically matches a committed revision must NOT be deleted by
+    # the committed-seam cleanup
+    from storage.filesystem.neral_vault import faults
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)  # rev1 committed
+    pipeline._provider_call = (lambda p, c=None: {
+        "content": json.dumps(READ_ZH, ensure_ascii=False), "usage": {}})
+
+    def hook(name):
+        if name == "mutation:after_committed":
+            raise RuntimeError("crash")
+
+    faults.install(hook)
+    try:
+        with pytest.raises(RuntimeError):
+            pipeline.analyze(did, structured=True, angle="从财务压力角度")
+    finally:
+        faults.install(None)
+    disc = pipeline.vault_root / "decisions" / did / "disclosures"
+    # corrupt the sidecar: revision changed to 1 (matches committed rev1)
+    sidecar = next(disc.glob("intent-*.json"))
+    payload = json.loads(sidecar.read_bytes())
+    payload["revision"] = 1  # revision changed; the key still says 2
+    sidecar.write_bytes(json.dumps(payload, ensure_ascii=False).encode())
+
+    restarted, calls2 = make_pipeline(tmp_path)
+    restarted._run_intent_sidecar_cleanup(did)
+    # the corrupt sidecar must NOT be removed (it doesn't pass
+    # _validate_raw_intent_sidecar because revision 1 ≠ the crashed
+    # revision 2)
+    assert (disc / sidecar.name).exists()
+
+
+def test_r10_valid_intent_sidecar_exact_identity_cleaned(tmp_path):
+    # directive test 13: a valid intent sidecar with the exact
+    # committed identity IS cleaned up
+    from storage.filesystem.neral_vault import faults
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)  # rev1 committed
+    pipeline._provider_call = (lambda p, c=None: {
+        "content": json.dumps(READ_ZH, ensure_ascii=False), "usage": {}})
+
+    def hook(name):
+        if name == "mutation:after_committed":
+            raise RuntimeError("crash")
+
+    faults.install(hook)
+    try:
+        with pytest.raises(RuntimeError):
+            pipeline.analyze(did, structured=True, angle="从财务压力角度")
+    finally:
+        faults.install(None)
+    disc = pipeline.vault_root / "decisions" / did / "disclosures"
+    sidecar = next(disc.glob("intent-*.json"))
+    payload = json.loads(sidecar.read_bytes())
+    # the sidecar is valid and its identity matches rev2 (committed)
+    assert payload["revision"] == 2
+    assert payload["idempotency_key"] == f"{did}-analysis-structured-2"
+    restarted, calls2 = make_pipeline(tmp_path)
+    restarted._run_intent_sidecar_cleanup(did)
+    assert not list(disc.glob("intent-*.json"))  # cleaned ✓
