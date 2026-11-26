@@ -538,10 +538,23 @@ class DecisionPipeline:
                                                      duplicate["marker"])
                             continue
                     self._write_charged_marker(decision_id, d, context=context)
-            charged_markers = [m for m in self._read_markers(decision_id)
-                               if m["code"] == self.CHARGED_CODE]
-            if charged_markers and confirm_possibly_charged is not True:
-                preserved = charged_markers[0].get("context") or {}
+            committed_revisions = self._committed_analysis_lineage(decision_id)
+            # R9: classify ALL charged markers. Both active AND corrupt
+            # trigger the 409 gate; only active can be selected for
+            # confirmation; corrupt gets no_safe_replay_context.
+            # R9: all charged markers on disk participate in identity
+            # matching (identity = the filename, not the context data).
+            # The classifier determines which are stale-satisfied (skip)
+            # and which need attention (active, corrupt, context_null).
+            all_charged = [m for m in self._read_markers(decision_id)
+                           if m["code"] == self.CHARGED_CODE]
+            committed_revisions = self._committed_analysis_lineage(decision_id)
+            needs_attention = [
+                m for m in all_charged
+                if self._classify_charged_marker(
+                    m, decision_id, committed_revisions) != "stale_satisfied"]
+            if needs_attention and confirm_possibly_charged is not True:
+                preserved = (needs_attention[0].get("context") or {})
                 preserved_note = ""
                 if preserved.get("angle"):
                     preserved_note = f" The preserved angle is: {preserved['angle']}"
@@ -552,18 +565,23 @@ class DecisionPipeline:
                     "made. Confirm to accept a possibly-charged second "
                     "call." + preserved_note,
                     status=409)
-            # R6: a confirmation is bound to ONE live marker by identity.
+            # R6/R9: a confirmation is bound to ONE live marker by
+            # identity. Identity matching uses ALL on-disk charged
+            # markers (the filename, not the context data). Context
+            # validation then rejects corrupt markers with
+            # no_safe_replay_context; stale-satisfied markers with
+            # confirmation_stale.
             selected_marker: dict | None = None
             if confirm_possibly_charged is True:
-                if not charged_markers:
-                    # nothing live to confirm — stale/already-consumed
+                if not all_charged:
+                    # nothing on disk — stale/already-consumed
                     raise PipelineError(
                         "recovery.confirmation_stale",
                         "There is no live charged-call marker to confirm "
                         "(already consumed or resolved). Zero provider "
                         "calls were made.", status=409)
                 selected_marker = self._select_confirmation_marker(
-                    charged_markers, confirmation_marker)
+                    all_charged, confirmation_marker)
                 context = selected_marker.get("context")
                 if not isinstance(context, dict) \
                         or context.get("schema") != READ_SCHEMA_VERSION:
@@ -572,6 +590,19 @@ class DecisionPipeline:
                         "The charged-call marker has no safe replay "
                         "context; the request cannot be reproduced. Zero "
                         "provider calls were made and the marker is kept.",
+                        status=409)
+                # R9: stale-satisfied check after selection — the
+                # marker's revision must not already be committed
+                resolved = self._resolve_analysis_payload(
+                    decision_id, {"kind": "inline", **selected_marker})
+                sel_revision = context.get("revision")
+                if isinstance(sel_revision, int) \
+                        and not isinstance(sel_revision, bool) \
+                        and sel_revision in committed_revisions:
+                    raise PipelineError(
+                        "recovery.confirmation_stale",
+                        "This charged marker's revision is already "
+                        "committed. Zero provider calls were made.",
                         status=409)
                 # R6: re-validate the marker context against the exact
                 # schema AND the persisted history (the replay revision
@@ -894,17 +925,17 @@ class DecisionPipeline:
             return False
 
     def _run_intent_sidecar_cleanup(self, decision_id: str) -> None:
-        """R8 self-healing cleanup: remove intent-*.json sidecars whose
-        revision is already covered by a committed analysis, AND remove
-        charged markers bound to already-committed revisions (they are
-        stale-satisfied and must not render as paid-confirmation
-        requests). Idempotent: a transient failure leaves the file, and
-        the next cycle retries. Never raises, never bills."""
+        """R9: self-healing cleanup using the unified classifier.
+        Removes stale-satisfied intent sidecars (exact committed
+        identity match) and stale-satisfied charged markers. Corrupt,
+        active, and context_null markers are NEVER removed by this
+        scan. Idempotent: a transient failure leaves the file, and the
+        next cycle retries. Never raises, never bills."""
         d = self._disclosures_dir(decision_id)
         if not d.is_dir():
             return
-        structured_count = sum(1 for e in self._read_events(decision_id)
-                               if e["type"] == ANALYSIS_STRUCTURED_TYPE)
+        committed_revisions = self._committed_analysis_lineage(decision_id)
+        # intent sidecars: remove when the revision is actually committed
         for f in sorted(d.glob("intent-*.json")):
             try:
                 sidecar = json_loads(f.read_bytes())
@@ -914,22 +945,18 @@ class DecisionPipeline:
                 continue
             revision = sidecar.get("revision")
             if isinstance(revision, int) and not isinstance(revision, bool) \
-                    and revision >= 1 and revision <= structured_count:
+                    and revision in committed_revisions:
                 try:
                     f.unlink()
                 except OSError:
                     pass  # transient — the file persists; retried next cycle
-        # stale-satisfied charged markers: remove (they bind to
-        # committed revisions and must not gate analyses)
+        # charged markers: remove stale-satisfied via the classifier
         for m in self._read_markers(decision_id):
             if m["code"] != self.CHARGED_CODE:
                 continue
-            context = m.get("context")
-            if not isinstance(context, dict):
-                continue
-            revision = context.get("revision")
-            if isinstance(revision, int) and not isinstance(revision, bool) \
-                    and revision >= 1 and revision <= structured_count:
+            if self._classify_charged_marker(m, decision_id,
+                                             committed_revisions) \
+                    == "stale_satisfied":
                 try:
                     self._consume_marker(decision_id, m["marker"])
                 except OSError:
@@ -1124,6 +1151,47 @@ class DecisionPipeline:
             "initial": initial,
             "idempotency_key": intent["idempotency_key"],
         }
+
+    def _committed_analysis_lineage(self, decision_id: str) -> set[int]:
+        """R9: derive the set of actually committed analysis revisions
+        from RESOLVED event payloads (blob-reference and inline). This
+        is the authoritative committed-lineage set — a marker is
+        stale-satisfied only when its revision is in this set, not by
+        mere revision <= event counting."""
+        committed = set()
+        for event in self._read_events(decision_id):
+            if event["type"] != ANALYSIS_STRUCTURED_TYPE:
+                continue
+            payload = self._resolve_analysis_payload(decision_id,
+                                                     event["payload"])
+            if isinstance(payload, dict):
+                revision = payload.get("revision")
+                if isinstance(revision, int) \
+                        and not isinstance(revision, bool) and revision >= 1:
+                    committed.add(revision)
+        return committed
+
+    def _classify_charged_marker(self, marker: dict, decision_id: str,
+                                 committed_revisions: set[int]) -> str:
+        """R9: single server-authoritative classifier. Returns:
+        - 'stale_satisfied': context passes full validation,
+          idempotency key matches decision/revision, AND the revision
+          is in the committed lineage (verified by actual events, not
+          just counting)
+        - 'corrupt': context fails validation (missing/extra/wrong-type
+          fields, key/revision mismatch)
+        - 'active': valid context, revision NOT committed — needs
+          confirmation
+        - 'context_null': no valid context — unidentifiable"""
+        context = marker.get("context")
+        if not isinstance(context, dict):
+            return "context_null"
+        validated = self._validate_replay_context(context, decision_id)
+        if validated is None:
+            return "corrupt"
+        if validated["revision"] in committed_revisions:
+            return "stale_satisfied"
+        return "active"
 
     def _intent_context_for(self, decision_id: str, disclosure: dict,
                             journal_keys: dict[str, str] | None = None) -> dict | None:
@@ -1445,42 +1513,26 @@ class DecisionPipeline:
             pass  # read-cycle convergence; retried on the next cycle
         # R4: persistent confirmation-required markers and the pending
         # request survive restarts — surface them on every read.
-        # R8: a charged marker whose replay revision is already covered
-        # by a COMMITTED analysis (context.revision <= structured count)
-        # is STALE-SATISFIED — it must NOT be presented as a paid-
-        # confirmation recovery request. It still converges to zero via
-        # the durable cleanup queue. Context-less (unidentifiable)
-        # markers always stay visible.
+        # R9: the unified classifier determines visibility per marker.
+        committed_revisions = self._committed_analysis_lineage(decision_id)
         markers = self._read_markers(decision_id)
-        structured_count = sum(1 for e in events
-                               if e["type"] == ANALYSIS_STRUCTURED_TYPE)
         state["pending_disclosures"] = []
         for m in markers:
             if m["code"] != self.CHARGED_CODE:
                 continue
-            context = m.get("context")
-            if isinstance(context, dict):
-                validated = self._validate_replay_context(context, decision_id)
-                if validated is None:
-                    # R6: invalid/corrupt context stays visible so the
-                    # confirmation surfaces no_safe_replay_context
-                    state["pending_disclosures"].append(
-                        {"code": m["code"], "message": m.get("message", ""),
-                         "marker": m["marker"], "context": None})
-                    continue
-                if validated["revision"] <= structured_count:
-                    # R8: stale-satisfied — the replay revision is already
-                    # covered by a committed analysis; excluded from the
-                    # paid-confirmation UI, converged by the cleanup queue
-                    continue
+            classification = self._classify_charged_marker(
+                m, decision_id, committed_revisions)
+            if classification == "stale_satisfied":
+                continue  # not shown as a paid-confirmation request
+            if classification == "corrupt":
+                # corrupt context: visible with null context (safe)
                 state["pending_disclosures"].append(
                     {"code": m["code"], "message": m.get("message", ""),
-                     "marker": m["marker"], "context": context})
-                continue
-            # context-less (legacy) markers always stay visible
-            state["pending_disclosures"].append(
-                {"code": m["code"], "message": m.get("message", ""),
-                 "marker": m["marker"], "context": None})
+                     "marker": m["marker"], "context": None})
+            else:  # active or context_null
+                state["pending_disclosures"].append(
+                    {"code": m["code"], "message": m.get("message", ""),
+                     "marker": m["marker"], "context": m.get("context")})
         pending_request = [m for m in markers if m["code"] == "pending_request"]
         if pending_request:
             state["pending_request"] = pending_request[-1]
