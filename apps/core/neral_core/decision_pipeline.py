@@ -517,25 +517,28 @@ class DecisionPipeline:
                     # fabricated).
                     context = self._intent_context_for(
                         decision_id, d, journal_keys)
-                    # R7 lineage reconciliation, by the PERSISTED request
-                    # identity (idempotency key) — never by message text
-                    # or array order: at most ONE live charged disclosure
-                    # per interrupted request. Context-less markers are
-                    # never merged (their request cannot be identified).
+                    # R10: deduplicate only against ACTIVE markers with
+                    # the same idempotency key. Corrupt markers never
+                    # absorb a valid incoming disclosure.
                     incoming_key = (context or {}).get("idempotency_key")
                     if incoming_key:
                         live = [m for m in self._read_markers(decision_id)
                                 if m["code"] == self.CHARGED_CODE]
-                        same_key = [m for m in live
-                                    if (m.get("context") or {})
-                                    .get("idempotency_key") == incoming_key]
+                        same_key = []
+                        for existing in live:
+                            ectx = existing.get("context")
+                            if not isinstance(ectx, dict):
+                                continue
+                            ev = self._validate_replay_context(
+                                ectx, decision_id)
+                            if ev is None:
+                                continue
+                            if ev.get("idempotency_key", "") == incoming_key:
+                                same_key.append(existing)
                         if same_key:
-                            # a logical disclosure already exists —
-                            # reconcile any extra duplicates provider-
-                            # free and keep the surviving one visible
-                            for duplicate in same_key[1:]:
+                            for dup in same_key[1:]:
                                 self._consume_marker(decision_id,
-                                                     duplicate["marker"])
+                                                     dup["marker"])
                             continue
                     self._write_charged_marker(decision_id, d, context=context)
             committed_revisions = self._committed_analysis_lineage(decision_id)
@@ -980,17 +983,19 @@ class DecisionPipeline:
                 pass  # transient — retried next cycle
 
     def _reconcile_duplicate_charged_markers(self, decision_id: str) -> None:
-        """R7/R8: provider-free reconciliation of pre-existing duplicate
-        charged markers bound to the SAME request identity. The first
-        context-bearing marker per idempotency key survives; extras are
-        consumed through the retryable path (transient failures leave
-        the duplicate visible; every cycle re-attempts until it
-        converges). Context-less (legacy/unidentifiable) markers are
-        never merged. Unrelated requests are preserved."""
+        """R10: provider-free reconciliation of duplicate charged
+        markers. Only markers classified as ACTIVE participate in
+        deduplication — corrupt, context_null, and stale_satisfied
+        markers are never merged or consumed by reconciliation."""
+        committed_revisions = self._committed_analysis_lineage(decision_id)
         live = [m for m in self._read_markers(decision_id)
                 if m["code"] == self.CHARGED_CODE]
         seen: dict[str, str] = {}
         for marker in live:
+            cls = self._classify_charged_marker(
+                marker, decision_id, committed_revisions)
+            if cls != "active":
+                continue
             context = marker.get("context")
             key = context.get("idempotency_key") \
                 if isinstance(context, dict) else None
