@@ -529,26 +529,29 @@ class DecisionPipeline:
                     # fabricated).
                     context = self._intent_context_for(
                         decision_id, d, journal_keys)
-                    # R10: deduplicate only against ACTIVE markers with
-                    # the same idempotency key. Corrupt markers never
-                    # absorb a valid incoming disclosure.
-                    incoming_key = (context or {}).get("idempotency_key")
-                    if incoming_key:
-                        live = [m for m in self._read_markers(decision_id)
-                                if m["code"] == self.CHARGED_CODE]
-                        same_key = []
-                        for existing in live:
-                            ectx = existing.get("context")
-                            if not isinstance(ectx, dict):
+                    # R11 (OD-P1-UX-01-R11 clause 3): deduplicate the
+                    # incoming disclosure only against markers the
+                    # CLASSIFIER judges ACTIVE with EXACTLY the same
+                    # VALIDATED identity (the full replay context) —
+                    # never by raw key comparison, so a corrupt or
+                    # context_null marker can never absorb a valid
+                    # incoming disclosure.
+                    if context is not None:
+                        identities = self._committed_identities(decision_id)
+                        same_identity = []
+                        for existing in self._read_markers(decision_id):
+                            if existing["code"] != self.CHARGED_CODE:
+                                continue
+                            if self._classify_charged_marker(
+                                    existing, decision_id,
+                                    identities) != "active":
                                 continue
                             ev = self._validate_replay_context(
-                                ectx, decision_id)
-                            if ev is None:
-                                continue
-                            if ev.get("idempotency_key", "") == incoming_key:
-                                same_key.append(existing)
-                        if same_key:
-                            for dup in same_key[1:]:
+                                existing.get("context"), decision_id)
+                            if ev is not None and ev == context:
+                                same_identity.append(existing)
+                        if same_identity:
+                            for dup in same_identity[1:]:
                                 self._consume_marker(decision_id,
                                                      dup["marker"])
                             continue
@@ -580,11 +583,11 @@ class DecisionPipeline:
                     "call." + preserved_note,
                     status=409)
             # R6/R9: a confirmation is bound to ONE live marker by
-            # identity. Identity matching uses ALL on-disk charged
-            # markers (the filename, not the context data). Context
-            # validation then rejects corrupt markers with
-            # no_safe_replay_context; stale-satisfied markers with
-            # confirmation_stale.
+            # identity. R11 (OD-P1-UX-01-R11 clause 3): the classifier
+            # branches FIRST — corrupt/context_null → no_safe_replay_
+            # context, stale_satisfied (exact committed identity) →
+            # confirmation_stale — and ONLY an ACTIVE marker proceeds
+            # to the next-revision/angle/supplement validation below.
             selected_marker: dict | None = None
             if confirm_possibly_charged is True:
                 if not all_charged:
@@ -596,38 +599,36 @@ class DecisionPipeline:
                         "calls were made.", status=409)
                 selected_marker = self._select_confirmation_marker(
                     all_charged, confirmation_marker)
-                context = selected_marker.get("context")
-                if not isinstance(context, dict) \
-                        or context.get("schema") != READ_SCHEMA_VERSION:
+                classification = self._classify_charged_marker(
+                    selected_marker, decision_id, committed_identities)
+                if classification in ("corrupt", "context_null"):
                     raise PipelineError(
                         "recovery.no_safe_replay_context",
                         "The charged-call marker has no safe replay "
                         "context; the request cannot be reproduced. Zero "
                         "provider calls were made and the marker is kept.",
                         status=409)
-                # R10 ordering: context validation FIRST (corrupt →
-                # no_safe_replay_context), THEN stale-satisfied check
-                # (revision already committed → confirmation_stale)
+                if classification == "stale_satisfied":
+                    raise PipelineError(
+                        "recovery.confirmation_stale",
+                        "This charged marker's revision is already "
+                        "committed. Zero provider calls were made.",
+                        status=409)
+                # active only: the context is valid by classification;
+                # it must still be consistent with the persisted history
                 events_pre = self._read_events(decision_id)
                 structured_count = sum(1 for e in events_pre
                                        if e["type"] == ANALYSIS_STRUCTURED_TYPE)
-                validated = self._validate_replay_context(context, decision_id)
-                if validated is None or validated["revision"] != structured_count + 1:
+                validated = self._validate_replay_context(
+                    selected_marker.get("context"), decision_id)
+                if validated is None \
+                        or validated["revision"] != structured_count + 1:
                     raise PipelineError(
                         "recovery.no_safe_replay_context",
                         "The charged-call marker's replay context is "
                         "invalid or inconsistent with the persisted "
                         "history. Zero provider calls were made and the "
                         "marker is kept.", status=409)
-                if any(i.decision_id == decision_id
-                       and i.revision == context.get("revision")
-                       and i.envelope_key == context.get("idempotency_key")
-                       for i in committed_identities):
-                    raise PipelineError(
-                        "recovery.confirmation_stale",
-                        "This charged marker's revision is already "
-                        "committed. Zero provider calls were made.",
-                        status=409)
                 context = validated
                 # R5 ordering retained: validate EVERYTHING before
                 # consuming — a 4xx here keeps the marker visible and
@@ -819,20 +820,26 @@ class DecisionPipeline:
             self._append_event(decision_id, ANALYSIS_STRUCTURED_TYPE,
                                None, idempotency_key=key,
                                provider_flow=provider_flow)
-            # R7: successful completion removes EVERY live marker bound
-            # to the completed request identity (stale duplicates
-            # included) — no same-request disclosure may outlive its
-            # committed revision.
-            completed_key = key
+            # R11 (OD-P1-UX-01-R11 clause 3): the completion sweep
+            # re-classifies EVERY charged marker with the SAME
+            # classifier against the just-extended committed identities
+            # — only markers re-judged stale_satisfied (exact committed
+            # identity) are cleaned. A marker whose RAW
+            # context.idempotency_key merely equals the completed key is
+            # NOT removed unless the classifier proves it
+            # stale_satisfied; corrupt, context_null, and still-active
+            # markers are retained.
+            sweep_identities = self._committed_identities(decision_id)
             for m in self._read_markers(decision_id):
-                context_key = (m.get("context") or {}).get("idempotency_key")
-                if m["code"] == self.CHARGED_CODE \
-                        and context_key == completed_key:
+                if m["code"] != self.CHARGED_CODE:
+                    continue
+                if self._classify_charged_marker(
+                        m, decision_id, sweep_identities) \
+                        == "stale_satisfied":
                     # R8: transient failures persist durable retry
                     # entries that converge on later cycles
                     self._consume_marker_retryable(decision_id,
-                                                   m["marker"],
-                                                   completed_key)
+                                                   m["marker"])
 
             # a successful new analysis consumes its own intent sidecar,
             # and consumes the pending-request marker ONLY when this
@@ -854,8 +861,11 @@ class DecisionPipeline:
                 if matches:
                     self._consume_marker_retryable(
                         decision_id, self.PENDING_REQUEST_MARKER)
-            self._consume_marker_retryable(decision_id, f"intent-{key}.json",
-                                           key)
+            # R11: the intent sidecar is NOT consumed directly — clause A
+            # requires deletion ONLY through the full identity-consistency
+            # rule, so the scan-based cleanup below removes it when (and
+            # only when) the just-committed identity and the validated
+            # sidecar agree; a sidecar that fails validation stays.
             self._run_intent_sidecar_cleanup(decision_id)
             return self.thread_state(decision_id)
 
@@ -1012,29 +1022,31 @@ class DecisionPipeline:
                 pass  # transient — retried next cycle
 
     def _reconcile_duplicate_charged_markers(self, decision_id: str) -> None:
-        """R10: provider-free reconciliation of duplicate charged
-        markers. Only markers classified as ACTIVE participate in
-        deduplication — corrupt, context_null, and stale_satisfied
-        markers are never merged or consumed by reconciliation."""
+        """R11: provider-free reconciliation of duplicate charged
+        markers. Only markers the classifier judges ACTIVE participate
+        in deduplication, and only when their FULL VALIDATED identity
+        (the complete replay context) is exactly equal — corrupt,
+        context_null, and stale_satisfied markers are never merged or
+        consumed, and a raw idempotency_key alone never deduplicates."""
         identities = self._committed_identities(decision_id)
         live = [m for m in self._read_markers(decision_id)
                 if m["code"] == self.CHARGED_CODE]
-        seen: dict[str, str] = {}
+        seen: dict[tuple, str] = {}
         for marker in live:
             cls = self._classify_charged_marker(
                 marker, decision_id, identities)
             if cls != "active":
                 continue
-            context = marker.get("context")
-            key = context.get("idempotency_key") \
-                if isinstance(context, dict) else None
-            if not key:
-                continue
-            if key in seen:
-                self._consume_marker_retryable(decision_id,
-                                               marker["marker"], key)
+            ev = self._validate_replay_context(
+                marker.get("context"), decision_id)
+            if ev is None:
+                continue  # active implies valid; guard kept explicit
+            signature = tuple(sorted(ev.items()))
+            if signature in seen:
+                self._consume_marker_retryable(
+                    decision_id, marker["marker"])
             else:
-                seen[key] = marker["marker"]
+                seen[signature] = marker["marker"]
 
     def _write_marker(self, decision_id: str, payload: dict,
                       name: str | None = None) -> None:

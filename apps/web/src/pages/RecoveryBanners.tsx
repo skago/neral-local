@@ -46,9 +46,24 @@ export function RecoveryBanners({ disclosures, pendingRequest, recoveredFromRece
     }
   };
 
-  const charged = disclosures.find(
-    (d) => d.code === "provider.possibly_charged_result_not_saved");
-  const showCharged = charged !== null && charged !== undefined && !declined;
+  // R11 (OD-P1-UX-01-R11 clause 4): explicit ACTIVE selection. The
+  // confirmable banner is the disclosure carrying a structurally valid
+  // replay context (toPendingDisclosure already degrades malformed
+  // contexts to null) — the ACTIVE marker. corrupt/context_null
+  // disclosures are DEFERRED: they render only when no active
+  // disclosure exists, so filename ordering can never bind the visible
+  // confirm button to a marker the server cannot safely replay. After
+  // the active disclosure is handled (confirmed or declined), the
+  // deferred ones render on the next pass/reload.
+  const activeDisclosure = disclosures.find(
+    (d) => d.code === "provider.possibly_charged_result_not_saved"
+      && d.context != null) ?? null;
+  const deferred = activeDisclosure !== null
+    ? []
+    : disclosures.filter(
+      (d) => d.code === "provider.possibly_charged_result_not_saved");
+  const charged = activeDisclosure ?? deferred[0] ?? null;
+  const showCharged = charged !== null && !declined;
   const showPending = pendingRequest !== null && pendingRequest !== undefined;
 
   return (
