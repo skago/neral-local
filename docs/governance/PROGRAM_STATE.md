@@ -1011,6 +1011,24 @@ read-only structure validator searches for these legacy substrings on
   ordinary mutations never show charged progress. The R7 evidence run
   at `docs/evidence/runs/2026-11-26-ui-parity-01-R7/` binds the R7
   candidate commit; this record does not self-reference SHAs.
+- R8 (OD-P1-UX-01-R8, 2026-11-26): Owner ruled the R7 candidate
+  d7ff0c8 NEEDS_REPAIR. R8, append-only with five exact subjects: the
+  committed-seam sidecar cleanup is self-healing — the intent-*.json
+  sidecar ITSELF is the durable retry record, and an unconditional
+  per-cycle scan removes sidecars (and stale-satisfied charged markers)
+  whose revision is already covered by a committed analysis; transient
+  deletion failures leave the file for the next cycle (convergence is
+  structural, not comment-claimed); duplicate reconciliation and
+  completion sweeps use the retryable consume (transient failures leave
+  the duplicate visible and re-attempted every cycle); stale-satisfied
+  charged markers are excluded from the paid-confirmation UI and from
+  the 409 gate; recovery controls disable on `busy ||
+  activeAction !== null`; interaction tests with real click handlers
+  prove single-request suppression under jsdom. The R7 finalize/test
+  order deviation was accepted by the Owner as a one-time,
+  non-precedent historical process deviation. The R8 evidence run at
+  `docs/evidence/runs/2026-11-26-ui-parity-01-R8/` binds the R8
+  candidate commit; this record does not self-reference SHAs.
 - Boundaries unchanged: no Gate state changes, no claim of complete SaaS
   parity; About Me / long-term-understanding surfaces and provenance
   beyond `long_term_context_used=false` remain LOCAL-P1-UX-PARITY-02.
