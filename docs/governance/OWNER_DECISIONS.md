@@ -634,3 +634,60 @@ preserved.
    SHA-256s, screenshot inventory, candidate SHA, diagnostics
    separate, final candidate committed BEFORE verification, no commit
    after evidence.
+
+## OD-P1-UX-01-R8 — LOCAL-P1-UX-PARITY-01 R8 remediation contract (2026-11-26)
+
+Owner reviewed R7 candidate
+`d7ff0c8814c9c6d280fee9467a4dc3eb2f6f0d42` and ruled NEEDS_REPAIR:
+committed-seam intent-sidecar cleanup was wrapped in
+`except OSError: pass` with comments claiming a next-cycle retry that
+did not actually exist (the rolled-forward journal never reappears, so
+a failed cleanup lingered forever); disclosure reconciliation and the
+completion sweep could silently fail on non-ENOENT storage errors while
+still presenting at most one marker; and a stale charged marker bound
+to an ALREADY-COMMITTED revision could still render as a paid-
+confirmation recovery request.
+
+Also recorded: the Owner ACCEPTS the R7 finalize/test commit-order
+deviation ONLY as a one-time, non-precedent historical process
+deviation; it must not be read as prior approval, and history is not
+rewritten.
+
+Standing boundaries: append-only on d7ff0c8; fake providers only; no
+real Provider/Ollama calls or cost; no packages/product-ui
+modification; no push/tag/release/deploy/remote; no Gate change; no
+claim of complete SaaS parity or Owner product acceptance.
+
+1. R8 is authorized with EXACTLY the following five subjects, each used
+   at most once, in this order:
+   `chore: authorize LOCAL-P1-UX-PARITY-01-R8 remediation`;
+   `fix: make LOCAL-P1-UX-PARITY-01-R8 cleanup retryable`;
+   `test: prove LOCAL-P1-UX-PARITY-01-R8 cleanup convergence`;
+   `docs: correct LOCAL-P1-UX-PARITY-01-R8 evidence replay`;
+   `chore: finalize LOCAL-P1-UX-PARITY-01-R8 evidence candidate`.
+   The finalize commit carries governance/finalization documentation
+   ONLY.
+2. Committed-seam sidecar cleanup must be durably retryable: a
+   transient (non-ENOENT) failure persists a durable cleanup entry
+   (on disk, never process-state only); the next safe analyze/read/
+   recovery cycle completes the cleanup provider-free; cleanup
+   failures never trigger Provider calls or re-billing; transient
+   cleanup failure must not lose the request intent.
+3. Disclosure lineage under transient failures: reconciliation and the
+   completion sweep persist retryable entries instead of silently
+   claiming completion; a stale charged marker bound to an already-
+   committed revision is excluded from the paid-confirmation recovery
+   presentation; after storage recovers, subsequent cycles converge to
+   zero stale same-request markers; context-null, corrupt-context, and
+   unrelated markers are never merged or dropped.
+4. Regression tests (failing on the R7 candidate, passing on R8) must
+   cover the ten directive scenarios, with at least one transient
+   failure injected at the REAL file rename seam (e.g. directory
+   permissions) rather than only monkeypatching the outermost method.
+5. Evidence: a NEW R8 run whose commands.txt contains exactly one
+   final server start/PID, one health result, one driver invocation
+   and exit, one kill, one numeric wait exit, one final pgrep, final
+   git-status stdout/stderr/exit, candidate SHA, SHA-256s, screenshot
+   inventory, and per-command stdout/stderr/exit files; diagnostics
+   separate; the final candidate committed BEFORE verification; no
+   commit after evidence; the final worktree clean.
