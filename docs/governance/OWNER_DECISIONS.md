@@ -787,3 +787,114 @@ SaaS parity or Owner product acceptance.
    reproduction format (actual commands, per-command files, numeric
    exits, diagnostics separate), final candidate committed BEFORE
    verification, no commit after evidence, final worktree clean.
+
+## OD-P1-UX-01-R11 — LOCAL-P1-UX-PARITY-01 R11 remediation contract (2026-11-26)
+
+Owner reviewed R10 candidate
+`75c8404217f3f62ee7af02dc8277cf71fc21554c` and ruled NEEDS_REPAIR.
+
+The Owner also ACCEPTS the R10 deviation — commits `d90c5cd` AND
+`f0b395e` both used the subject `fix: bind
+LOCAL-P1-UX-PARITY-01-R10 committed identity` (the six-subject budget
+was exceeded; seven commits landed) — ONLY as a one-time,
+non-precedent historical process deviation. History is preserved, not
+rewritten. EVIDENCE TRUTH CORRECTION (recorded here because the R10
+RUN_RECORD omitted it): the R10 commit range
+`9bd1e9715c1c11085ab2bff1c0040f4d33399023..75c8404217f3f62ee7af02dc8277cf71fc21554c`
+contains SEVEN commits, and the R10 RUN_RECORD's commit list named
+only six, omitting `f0b395e39f42267e26df7baaf22f161308c8e90d`. R11
+must record this correction durably (this record, the R11 evidence
+record, and docs/evidence/README.md) — three consecutive rounds
+(R8–R10) had evidence-record errors, so R11 adds an automated evidence
+validator (clause E) instead of relying on manual claims.
+
+Standing boundaries: append-only; fake providers only; no real
+Provider/Ollama calls or cost; no packages/product-ui modification; no
+push/tag/release/deploy/remote; no Gate change; no claim of complete
+SaaS parity or Owner product acceptance.
+
+1. R11 is authorized with EXACTLY the following six subjects, each
+   used EXACTLY once, in this order (no combining, no reordering, no
+   duplicates):
+   `chore: authorize LOCAL-P1-UX-PARITY-01-R11 remediation`;
+   `fix: bind LOCAL-P1-UX-PARITY-01-R11 exact analysis identity`;
+   `fix: complete LOCAL-P1-UX-PARITY-01-R11 recovery classification`;
+   `test: prove LOCAL-P1-UX-PARITY-01-R11 recovery reachability`;
+   `docs: correct LOCAL-P1-UX-PARITY-01-R11 evidence truth`;
+   `chore: finalize LOCAL-P1-UX-PARITY-01-R11 evidence candidate`.
+   Production code may land ONLY in subjects 2 and 3; the test subject
+   contains ONLY tests; docs/finalize contain NO production code and
+   NO tests. Subject allocation note: subject 1 carries the OD record,
+   the subject allowlist entries, AND the new governance evidence
+   validator `tools/governance/check_evidence.py` (governance tooling,
+   not product behavior); subject 4 carries ALL new tests, including
+   the validator's own rule tests.
+2. Exact committed identity (clause A): the set[int] committed-lineage
+   design is DELETED. A single identity structure binds decision_id,
+   resolved revision, event envelope idempotency_key, and payload
+   provider_call_id (when present). A committed identity is formed
+   ONLY when: the resolved revision is a strictly positive int
+   (bool/float/string rejected); the envelope key EXACTLY equals
+   `<decision_id>-analysis-structured-<revision>`; a present payload
+   provider_call_id EXACTLY equals the envelope key; and the payload
+   and envelope belong to the SAME analysis.structured event. The
+   classifier, cleanup, confirm, completion sweep, and intent cleanup
+   all consume this identity — no bare set[int] may be passed or
+   compared anywhere. An intent sidecar is deleted ONLY when it fully
+   passes `_validate_raw_intent_sidecar` AND its key/revision, the
+   event envelope key, the resolved revision, and the provider_call_id
+   (when present) are ALL consistent.
+3. Complete classification coverage (clause B): incoming disclosure
+   reconciliation, duplicate reconciliation, cleanup,
+   pending_disclosures, the analyze 409 gate, confirm selection, and
+   the successful completion sweep ALL call the same classifier; the
+   completion sweep must NOT compare raw context.idempotency_key.
+   corrupt/context_null are never deleted, hidden, or merged; only
+   actives with EXACTLY the same validated identity dedup;
+   stale_satisfied comes ONLY from an exact committed identity;
+   corrupt/context_null confirm → recovery.no_safe_replay_context;
+   stale_satisfied confirm → recovery.confirmation_stale; only active
+   markers enter next-revision/angle/supplement validation; the
+   confirm path branches on the classifier FIRST; after completion
+   only markers the classifier re-judges stale_satisfied are cleaned.
+4. Real UI recovery reachability (clause C): when active and
+   corrupt/context_null markers coexist, a real user must be able to
+   see and confirm the ACTIVE disclosure. The frontend explicitly
+   selects the disclosure carrying a valid replay context as THE
+   confirmable banner (corrupt/context_null render only after the
+   active one is handled). A real React click test with input order
+   corrupt → context_null → active must show that the visible confirm
+   button sends the ACTIVE marker, and the fake provider is called
+   exactly once (end-to-end in browser QA). Tests must not merely
+   call the API to hand-pick the active marker.
+5. Sixteen regression tests (clause D) that fail on the R10 candidate
+   and pass on R11, covering: same revision/different event key; same
+   event key/different resolved revision; provider_call_id ≠ event
+   key; bool/float/string resolved revisions; no misjudged stale for
+   any of those; no analyze bypass past the confirmation gate; corrupt
+   intent sidecars not deleted on coincidental single-field matches;
+   completion sweep retaining same-raw-key corrupt markers;
+   active+corrupt+context_null coexistence with corrupt sorting
+   first; real React click sending the active marker; corrupt/
+   context_null retention after a successful active confirm; stale →
+   confirmation_stale; corrupt → no_safe; active confirm → exactly
+   one call; two-tab concurrent confirm → exactly one call; tombstone
+   guarantees preserved from R10.
+6. Automated evidence validation (clause E): R8–R10 had three
+   consecutive evidence-record errors, so this round adds
+   `tools/governance/check_evidence.py` with tests fixing the rules:
+   commands.txt must contain the ACTUAL command strings (git diff
+   --check, make check, pytest -q, npm test, npm run typecheck, npm
+   ci, npm run build, server start, health, driver, kill, wait, pgrep,
+   git status) — summary-only lines like `[pytest] exit=0` fail; all
+   stdout/stderr/exit files must exist; driver.exit,
+   qa_server.kill.exit, qa_server.wait.exit, qa_server.pgrep.exit are
+   mandatory; every exit file is purely numeric; wait must be a real
+   child-process wait (expected 143 on SIGTERM); the final git-status
+   exit is 0 with empty stdout/stderr; candidate SHA, SHA-256 file,
+   screenshot inventory, and QA result must agree. The R11
+   commands.txt carries copy-pasteable shell commands (real redirects
+   and exit capture), never result summaries posing as commands. The
+   candidate is committed BEFORE verification; NO commit after
+   evidence; the final worktree is clean. The delivery report lists
+   `git log --format='%H %s' 75c8404..HEAD` verbatim.

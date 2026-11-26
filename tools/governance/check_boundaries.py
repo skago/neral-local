@@ -316,6 +316,14 @@ def main() -> int:
             "test: prove LOCAL-P1-UX-PARITY-01-R10 recovery isolation",
             "docs: correct LOCAL-P1-UX-PARITY-01-R10 evidence record",
             "chore: finalize LOCAL-P1-UX-PARITY-01-R10 evidence candidate",
+            # LOCAL-P1-UX-PARITY-01-R11 remediation subjects (exact-string
+            # only, each used EXACTLY once, in this order — OD-P1-UX-01-R11)
+            "chore: authorize LOCAL-P1-UX-PARITY-01-R11 remediation",
+            "fix: bind LOCAL-P1-UX-PARITY-01-R11 exact analysis identity",
+            "fix: complete LOCAL-P1-UX-PARITY-01-R11 recovery classification",
+            "test: prove LOCAL-P1-UX-PARITY-01-R11 recovery reachability",
+            "docs: correct LOCAL-P1-UX-PARITY-01-R11 evidence truth",
+            "chore: finalize LOCAL-P1-UX-PARITY-01-R11 evidence candidate",
         }
         for subject in history:
             if subject and subject not in allowed:
