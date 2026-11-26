@@ -458,6 +458,9 @@ class DecisionPipeline:
                         journal_keys[jf.stem] = str(journal["idempotency_key"])
                         journal_types[jf.stem] = str(journal.get("event_type", ""))
             resume_report = coordinator_resume(self._vault(), decision_id)
+            # R8: intent-sidecar cleanup on EVERY cycle (before any
+            # early return), so sidecars converge after transient failure
+            self._run_intent_sidecar_cleanup(decision_id)
 
             # R7: receipt/committed cleanup applies to EVERY rolled-
             # forward ANALYSIS entry — the recovered result supersedes
@@ -468,12 +471,11 @@ class DecisionPipeline:
                 mid = str(entry.get("mutation_id", ""))
                 key = journal_keys.get(mid)
                 if key and journal_types.get(mid) == ANALYSIS_STRUCTURED_TYPE:
-                    # R8: a transient (non-ENOENT) failure persists a
-                    # DURABLE cleanup entry; entries drain provider-free
-                    # on every later analyze/read cycle until converged.
-                    self._consume_marker_retryable(
-                        decision_id, f"intent-{key}.json", key)
-            self._run_pending_cleanups(decision_id)
+                    # R8: the sidecar itself is the durable retry
+                    # record; the per-cycle scan removes it after the
+                    # event is committed (self-healing, provider-free).
+                    pass
+            self._run_intent_sidecar_cleanup(decision_id)
             self._reconcile_duplicate_charged_markers(decision_id)
             analysis_after = sum(1 for e in self._read_events(decision_id)
                                  if e["type"] == ANALYSIS_STRUCTURED_TYPE)
@@ -695,8 +697,14 @@ class DecisionPipeline:
                     "The analysis request could not produce a safe "
                     "replay context; nothing was sent to the provider.",
                     status=500)
-            self._write_marker(decision_id, intent_payload,
-                               name=f"intent-{key}.json")
+            try:
+                self._write_marker(decision_id, intent_payload,
+                                   name=f"intent-{key}.json")
+            except OSError as exc:
+                raise PipelineError(
+                    "storage.commit_interrupted",
+                    f"could not persist the request intent: {exc}",
+                    status=503, retryable=True) from exc
 
             def provider_flow(ctx: dict) -> dict:
                 """Runs INSIDE the coordinator boundary: the durable
@@ -784,7 +792,7 @@ class DecisionPipeline:
                     self._consume_marker_retryable(decision_id,
                                                    m["marker"],
                                                    completed_key)
-            self._run_pending_cleanups(decision_id)
+
             # a successful new analysis consumes its own intent sidecar,
             # and consumes the pending-request marker ONLY when this
             # analysis actually fulfills it (same angle/supplement) — a
@@ -807,7 +815,7 @@ class DecisionPipeline:
                         decision_id, self.PENDING_REQUEST_MARKER)
             self._consume_marker_retryable(decision_id, f"intent-{key}.json",
                                            key)
-            self._run_pending_cleanups(decision_id)
+            self._run_intent_sidecar_cleanup(decision_id)
             return self.thread_state(decision_id)
 
     def supplement(self, decision_id: str, text: str) -> dict:
@@ -872,64 +880,69 @@ class DecisionPipeline:
     # to zero. Cleanup NEVER triggers Provider calls, so a pending
     # entry can never re-bill a request.
 
-    def _cleanup_entries(self, decision_id: str) -> list[dict]:
-        d = self._disclosures_dir(decision_id)
-        out: list[dict] = []
-        if not d.is_dir():
-            return out
-        for f in sorted(d.glob("cleanup-*.json")):
-            try:
-                payload = json_loads(f.read_bytes())
-            except (ValueError, OSError):
-                continue
-            if isinstance(payload, dict) and payload.get("marker"):
-                out.append({"entry": f.name, "marker": payload["marker"],
-                            "idempotency_key": payload.get("idempotency_key",
-                                                           "")})
-        return out
-
-    def _record_cleanup_entry(self, decision_id: str, marker: str,
-                              lineage_key: str | None = None) -> None:
-        """Persist a durable retry entry for a cleanup that failed
-        transiently (non-ENOENT OSError). On-disk, not process state."""
-        self._write_marker(decision_id, {
-            "code": "cleanup_pending",
-            "marker": marker,
-            "idempotency_key": lineage_key or "",
-        }, name=f"cleanup-{uuid.uuid4().hex[:12]}.json")
-
-    def _run_pending_cleanups(self, decision_id: str) -> None:
-        """Drain durable cleanup entries provider-free. Success and
-        already-gone targets drop their entry; transient failures keep
-        the entry for the next cycle. Never raises, never bills."""
-        for entry in self._cleanup_entries(decision_id):
-            try:
-                self._consume_marker(decision_id, entry["marker"])
-                self._consume_marker(decision_id, entry["entry"])
-            except OSError:
-                continue  # transient — retried on the next cycle
-
     def _consume_marker_retryable(self, decision_id: str, marker: str,
                                   lineage_key: str | None = None) -> bool:
         """Cleanup-path consume: success and ENOENT/False (target
-        already gone) return normally; a non-ENOENT OSError persists a
-        durable retry entry and returns False. False here does NOT mean
-        'nothing to clean' — the queue guarantees convergence."""
+        already gone) return normally; a non-ENOENT OSError returns
+        False — the target file remains visible as its own durable
+        retry record and the next cycle's scan/consume re-attempts it.
+        False does NOT mean 'nothing to clean' — convergence is
+        structural."""
         try:
-            consumed = self._consume_marker(decision_id, marker)
+            return self._consume_marker(decision_id, marker)
         except OSError:
-            self._record_cleanup_entry(decision_id, marker, lineage_key)
             return False
-        return consumed
+
+    def _run_intent_sidecar_cleanup(self, decision_id: str) -> None:
+        """R8 self-healing cleanup: remove intent-*.json sidecars whose
+        revision is already covered by a committed analysis, AND remove
+        charged markers bound to already-committed revisions (they are
+        stale-satisfied and must not render as paid-confirmation
+        requests). Idempotent: a transient failure leaves the file, and
+        the next cycle retries. Never raises, never bills."""
+        d = self._disclosures_dir(decision_id)
+        if not d.is_dir():
+            return
+        structured_count = sum(1 for e in self._read_events(decision_id)
+                               if e["type"] == ANALYSIS_STRUCTURED_TYPE)
+        for f in sorted(d.glob("intent-*.json")):
+            try:
+                sidecar = json_loads(f.read_bytes())
+            except (ValueError, OSError):
+                continue
+            if not isinstance(sidecar, dict):
+                continue
+            revision = sidecar.get("revision")
+            if isinstance(revision, int) and not isinstance(revision, bool) \
+                    and revision >= 1 and revision <= structured_count:
+                try:
+                    f.unlink()
+                except OSError:
+                    pass  # transient — the file persists; retried next cycle
+        # stale-satisfied charged markers: remove (they bind to
+        # committed revisions and must not gate analyses)
+        for m in self._read_markers(decision_id):
+            if m["code"] != self.CHARGED_CODE:
+                continue
+            context = m.get("context")
+            if not isinstance(context, dict):
+                continue
+            revision = context.get("revision")
+            if isinstance(revision, int) and not isinstance(revision, bool) \
+                    and revision >= 1 and revision <= structured_count:
+                try:
+                    self._consume_marker(decision_id, m["marker"])
+                except OSError:
+                    pass  # transient — retried next cycle
 
     def _reconcile_duplicate_charged_markers(self, decision_id: str) -> None:
         """R7/R8: provider-free reconciliation of pre-existing duplicate
         charged markers bound to the SAME request identity. The first
         context-bearing marker per idempotency key survives; extras are
-        consumed through the retryable path (transient failures persist
-        durable entries and converge on later cycles). Context-less
-        (legacy/unidentifiable) markers are never merged. Unrelated
-        requests are preserved."""
+        consumed through the retryable path (transient failures leave
+        the duplicate visible; every cycle re-attempts until it
+        converges). Context-less (legacy/unidentifiable) markers are
+        never merged. Unrelated requests are preserved."""
         live = [m for m in self._read_markers(decision_id)
                 if m["code"] == self.CHARGED_CODE]
         seen: dict[str, str] = {}
@@ -1426,6 +1439,10 @@ class DecisionPipeline:
                                    "legacy": True}
                 state["phase"] = "review_ready"
                 state["lifecycle_stage"] = "reviewed"
+        try:
+            self._run_intent_sidecar_cleanup(decision_id)
+        except OSError:
+            pass  # read-cycle convergence; retried on the next cycle
         # R4: persistent confirmation-required markers and the pending
         # request survive restarts — surface them on every read.
         # R8: a charged marker whose replay revision is already covered

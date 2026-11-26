@@ -1853,7 +1853,7 @@ def test_pending_request_marker_survives_restart_and_resume(tmp_path):
 def _live_marker(pipeline, did):
     """The server-returned identity of the live charged marker."""
     markers = pipeline.thread_state(did)["pending_disclosures"]
-    return markers[-1]["marker"] if markers else None
+    return markers[0]["marker"] if markers else None
 
 
 def _crash_angle_reanalysis(pipeline, did, angle):
@@ -2902,3 +2902,362 @@ def test_r7_real_rename_non_enoent_error_is_typed_interrupted(tmp_path):
     # failure is the typed interrupted-commit stop (zero calls), proven
     # by the OSError propagation path in
     # test_r6_consume_failure_stops_typed_zero_calls
+
+
+# ---- R8: durable retryable cleanup + convergence (fail on d7ff0c8) -------
+
+def _fail_rename_once_on(disc_dir, target_name):
+    """Inject a TEMPORARY non-ENOENT error at the REAL os.rename seam:
+    restrict the directory so the rename of `target_name` fails with
+    EACCES, then restore. Returns a restore function."""
+    import os
+    import stat
+    original_mode = stat.S_IMODE(disc_dir.stat().st_mode)
+    os.chmod(disc_dir, 0o500)  # read+execute: rename/write fails EACCES
+    return lambda: os.chmod(disc_dir, original_mode)
+
+
+def test_r8_after_committed_sidecar_transient_then_converges(tmp_path):
+    # directive tests 1+3+4+5: after_committed sidecar deletion fails
+    # once (REAL rename seam, EACCES); after storage recovers, two
+    # cycles converge — the sidecar disappears; zero Provider calls
+    from storage.filesystem.neral_vault import faults
+    import os
+    import stat
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)
+    pipeline._provider_call = (lambda p, c=None: {
+        "content": json.dumps(READ_ZH, ensure_ascii=False), "usage": {}})
+    disc = pipeline.vault_root / "decisions" / did / "disclosures"
+
+    def hook(name):
+        if name == "mutation:after_committed":
+            raise RuntimeError("crash at after_committed")
+
+    faults.install(hook)
+    try:
+        with pytest.raises(RuntimeError):
+            pipeline.analyze(did, structured=True, angle="从财务压力角度")
+    finally:
+        faults.install(None)
+    assert len(list(disc.glob("intent-*.json"))) == 1
+
+    # cycle 1 with the REAL rename seam failing (EACCES via dir perms)
+    restarted, calls2 = make_pipeline(tmp_path)
+    original_mode = stat.S_IMODE(disc.stat().st_mode)
+    os.chmod(disc, 0o500)
+    try:
+        with pytest.raises(PipelineError) as excinfo:
+            restarted.analyze(did, structured=True)
+        assert excinfo.value.code == "analysis.reanalysis_reason_required"
+        assert calls2["count"] == 0  # cleanup is provider-free
+    finally:
+        os.chmod(disc, original_mode)
+    assert len(list(disc.glob("intent-*.json"))) == 1  # still there (honest)
+
+    # cycles 2+3 after storage recovers: the scan-based cleanup drains
+    # (the typed 422 fall-through is expected — prior exists, no angle)
+    for _ in range(2):
+        with pytest.raises(PipelineError) as excinfo:
+            restarted.analyze(did, structured=True)
+        assert excinfo.value.code == "analysis.reanalysis_reason_required"
+    assert not list(disc.glob("intent-*.json"))  # (4) sidecar GONE
+    assert calls2["count"] == 0  # (5) zero Provider calls across the lifecycle
+
+
+def test_r8_before_done_sidecar_transient_then_converges(tmp_path):
+    # directive test 2: before_done seam, same transient failure story
+    from storage.filesystem.neral_vault import faults
+    import os
+    import stat
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)
+    pipeline._provider_call = (lambda p, c=None: {
+        "content": json.dumps(READ_ZH, ensure_ascii=False), "usage": {}})
+    disc = pipeline.vault_root / "decisions" / did / "disclosures"
+
+    def hook(name):
+        if name == "mutation:before_done":
+            raise RuntimeError("crash at before_done")
+
+    faults.install(hook)
+    try:
+        with pytest.raises(RuntimeError):
+            pipeline.analyze(did, structured=True, angle="从财务压力角度")
+    finally:
+        faults.install(None)
+    assert len(list(disc.glob("intent-*.json"))) == 1
+
+    restarted, calls2 = make_pipeline(tmp_path)
+    original_mode = stat.S_IMODE(disc.stat().st_mode)
+    os.chmod(disc, 0o500)
+    try:
+        with pytest.raises(PipelineError):
+            restarted.analyze(did, structured=True)
+    finally:
+        os.chmod(disc, original_mode)
+    assert len(list(disc.glob("intent-*.json"))) == 1
+
+    for _ in range(2):
+        with pytest.raises(PipelineError):
+            restarted.analyze(did, structured=True)
+    assert not list(disc.glob("intent-*.json"))
+    assert calls2["count"] == 0
+
+
+def test_r8_receipt_recovery_transient_then_converges(tmp_path):
+    # directive test 3: receipt-ready recovery with a failing cleanup
+    from storage.filesystem.neral_vault import io_durable
+    from storage.filesystem.neral_vault import coordinator as coord_mod
+    import os
+    import stat
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)
+    pipeline._provider_call = (lambda p, c=None: {
+        "content": json.dumps(READ_ZH, ensure_ascii=False), "usage": {}})
+    real_append_line = io_durable.append_line
+    counter = {"n": 0}
+
+    def flaky(*args, **kwargs):
+        counter["n"] += 1
+        if counter["n"] == 1:
+            raise OSError("crash at commit point")
+        return real_append_line(*args, **kwargs)
+
+    coord_mod.io_durable.append_line = flaky
+    try:
+        with pytest.raises(PipelineError):
+            pipeline.analyze(did, structured=True, angle="从财务压力角度")
+    finally:
+        coord_mod.io_durable.append_line = real_append_line
+    disc = pipeline.vault_root / "decisions" / did / "disclosures"
+    assert len(list(disc.glob("intent-*.json"))) == 1
+
+    restarted, calls2 = make_pipeline(tmp_path)
+    original_mode = stat.S_IMODE(disc.stat().st_mode)
+    os.chmod(disc, 0o500)
+    try:
+        # cycle 1 (chmod): receipt roll-forward succeeds; the sidecar
+        # cleanup fails transiently (sidecar remains)
+        restarted.analyze(did, structured=True)
+    finally:
+        os.chmod(disc, original_mode)
+    assert len(list(disc.glob("intent-*.json"))) == 1  # EACCES kept it
+    # cycles 2-3: converge (sidecar cleaned; 422 fall-through expected)
+    with pytest.raises(PipelineError):
+        restarted.analyze(did, structured=True)
+    assert not list(disc.glob("intent-*.json"))
+    with pytest.raises(PipelineError):
+        restarted.analyze(did, structured=True)
+    assert calls2["count"] == 0
+
+
+def test_r8_completion_sweep_transient_then_converges(tmp_path):
+    # directive tests 6+8: the completion duplicate sweep fails once
+    # (real rename seam), then later cycles clear ALL same-request
+    # duplicates; unrelated markers are preserved throughout
+    import os
+    import stat
+    from storage.filesystem.neral_vault import io_durable
+    from storage.filesystem.neral_vault.canonical import canonical_bytes
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    marker = _prepare_charged(pipeline, did)
+    restarted, calls2 = make_pipeline(tmp_path)
+    # plant a same-request duplicate
+    original = next((restarted.vault_root / "decisions" / did
+                     / "disclosures").glob("charged-*.json"))
+    payload = json.loads(original.read_bytes())
+    io_durable.atomic_write(original.parent, "charged-duplicate-copy.json",
+                            canonical_bytes(payload), "disclosure:marker")
+
+    def working(prompt, cancel_check=None):
+        calls2["count"] += 1
+        return {"content": json.dumps(READ_ZH, ensure_ascii=False), "usage": {}}
+
+    restarted._provider_call = working
+    # make the sweep fail once: chmod during the confirm
+    disc = restarted.vault_root / "decisions" / did / "disclosures"
+    original_mode = stat.S_IMODE(disc.stat().st_mode)
+    os.chmod(disc, 0o500)
+    try:
+        with pytest.raises(PipelineError) as excinfo:
+            restarted.analyze(did, structured=True, angle="从财务压力角度",
+                              confirm_possibly_charged=True,
+                              confirmation_marker=marker)
+        # the boundary consume fails EACCES → typed interrupted commit,
+        # ZERO provider calls, revision NOT created yet
+        assert excinfo.value.code == "storage.commit_interrupted"
+        assert calls2["count"] == 0
+    finally:
+        os.chmod(disc, original_mode)
+    # retry after storage recovers: exactly revision 2
+    def working(prompt, cancel_check=None):
+        calls2["count"] += 1
+        return {"content": json.dumps(READ_ZH, ensure_ascii=False), "usage": {}}
+
+    restarted._provider_call = working
+    state = restarted.analyze(did, structured=True, angle="从财务压力角度",
+                              confirm_possibly_charged=True,
+                              confirmation_marker=_live_marker(restarted, did))
+    assert state["analysis"]["revision"] == 2
+    assert calls2["count"] == 1
+    # convergence cycles: the sweep and reconcile run provider-free
+    for _ in range(2):
+        with pytest.raises(PipelineError):
+            restarted.analyze(did, structured=True)
+    live = _live_marker_list(restarted, did)
+    same_request = [m for m in live
+                    if (m.get("context") or {}).get("idempotency_key")
+                    == f"{did}-analysis-structured-2"]
+    assert same_request == []  # all same-request duplicates cleared
+    # unrelated context-less marker preserved
+    restarted._write_marker(did, {
+        "code": restarted.CHARGED_CODE, "message": "legacy unrelated",
+        "mutation_id": "legacy-x", "context": None,
+    }, name="charged-legacy-unrelated.json")
+    with pytest.raises(PipelineError):
+        restarted.analyze(did, structured=True)
+    live = _live_marker_list(restarted, did)
+    assert any(m["marker"] == "charged-legacy-unrelated.json" for m in live)
+
+
+def test_r10_two_consecutive_cleanup_failures_converge(tmp_path):
+    # directive test 10: TWO consecutive cleanup failures still lose no
+    # data and never double-bill; after recovery the state converges
+    import os
+    import stat
+    from storage.filesystem.neral_vault import faults
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)
+    pipeline._provider_call = (lambda p, c=None: {
+        "content": json.dumps(READ_ZH, ensure_ascii=False), "usage": {}})
+    disc = pipeline.vault_root / "decisions" / did / "disclosures"
+
+    def hook(name):
+        if name == "mutation:after_committed":
+            raise RuntimeError("crash at after_committed")
+
+    faults.install(hook)
+    try:
+        with pytest.raises(RuntimeError):
+            pipeline.analyze(did, structured=True, angle="从财务压力角度")
+    finally:
+        faults.install(None)
+    original_mode = stat.S_IMODE(disc.stat().st_mode)
+    # cleanup failure #1 (real seam: EACCES during the restarted cycle)
+    restarted, calls3 = make_pipeline(tmp_path)
+    os.chmod(disc, 0o500)
+    try:
+        with pytest.raises(PipelineError):
+            restarted.analyze(did, structured=True)
+    finally:
+        os.chmod(disc, original_mode)
+    assert len(list(disc.glob("intent-*.json"))) == 1
+    # cleanup failure #2 (again)
+    os.chmod(disc, 0o500)
+    try:
+        with pytest.raises(PipelineError):
+            restarted.analyze(did, structured=True)
+    finally:
+        os.chmod(disc, original_mode)
+    assert len(list(disc.glob("intent-*.json"))) == 1
+    # the analysis revision is never duplicated or lost
+    reads = restarted.thread_state(did)["reads"]
+    assert [r["revision"] for r in reads] == [1, 2]
+    calls3["count"] == 0 if False else None  # no call yet
+    assert calls3["count"] == 0
+    # recovery: convergence (typed 422 fall-through is expected)
+    for _ in range(2):
+        with pytest.raises(PipelineError):
+            restarted.analyze(did, structured=True)
+    assert not list(disc.glob("intent-*.json"))
+    assert calls3["count"] == 0
+
+
+def test_r8_stale_satisfied_marker_not_shown_as_confirmation(tmp_path):
+    # directive test 7: a charged marker bound to an ALREADY-COMMITTED
+    # revision is not presented as a paid-confirmation recovery request
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)
+    _crash_angle_reanalysis(pipeline, did, "从财务压力角度")
+    restarted, calls2 = make_pipeline(tmp_path)
+    with pytest.raises(PipelineError):
+        restarted.analyze(did, structured=True)  # materializes the marker
+    context = restarted.thread_state(did)["pending_disclosures"][0]["context"]
+    assert context["revision"] == 2
+    # the user confirms: revision 2 commits; the marker is consumed
+    restarted._provider_call = (lambda p, c=None: {
+        "content": json.dumps(READ_ZH, ensure_ascii=False), "usage": {}})
+    restarted.analyze(did, structured=True, angle="从财务压力角度",
+                      confirm_possibly_charged=True,
+                      confirmation_marker=_live_marker(restarted, did))
+    # a LAGGING viewer (stale marker re-materialized by an old process)
+    # must still not see it as a pending paid confirmation: revision 2
+    # is already covered by the committed history
+    from storage.filesystem.neral_vault import io_durable
+    from storage.filesystem.neral_vault.canonical import canonical_bytes
+    io_durable.atomic_write(
+        restarted.vault_root / "decisions" / did / "disclosures",
+        "charged-stale-lag.json",
+        canonical_bytes({"code": restarted.CHARGED_CODE, "message": "lag",
+                         "mutation_id": "lag", "created_at": "x",
+                         "context": context}), "disclosure:marker")
+    state = restarted.thread_state(did)
+    shown = [m["marker"] for m in state["pending_disclosures"]]
+    assert "charged-stale-lag.json" not in shown  # stale-satisfied: hidden
+    # and the durable queue removes it on the next cycle (typed 422/409
+    # is expected — prior exists + charged marker on disk)
+    with pytest.raises(PipelineError):
+        restarted.analyze(did, structured=True)
+    assert not (restarted.vault_root / "decisions" / did / "disclosures"
+                / "charged-stale-lag.json").exists()
+
+
+def test_r8_contextless_and_unrelated_survive_reconciliation(tmp_path):
+    # directive test 9 reinforcement: context-null and unrelated markers
+    # survive reconciliation under transient failures
+    import os
+    import stat
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    marker = _prepare_charged(pipeline, did)
+    restarted, calls2 = make_pipeline(tmp_path)
+    restarted._write_marker(did, {
+        "code": restarted.CHARGED_CODE, "message": "legacy",
+        "mutation_id": "legacy-1", "context": None,
+    }, name="charged-legacy.json")
+    restarted._write_marker(did, {
+        "code": restarted.CHARGED_CODE, "message": "other request",
+        "mutation_id": "other-9",
+        "context": {"schema": "local.read.v1", "angle": "其他",
+                    "supplement_sequence": None, "revision": 9,
+                    "initial": False,
+                    "idempotency_key": f"{did}-analysis-structured-9"},
+    }, name="charged-other.json")
+
+    # transient failure during reconciliation
+    disc = restarted.vault_root / "decisions" / did / "disclosures"
+    original_mode = stat.S_IMODE(disc.stat().st_mode)
+    os.chmod(disc, 0o500)
+    try:
+        with pytest.raises(PipelineError):
+            restarted.analyze(did, structured=True)
+    finally:
+        os.chmod(disc, original_mode)
+    # recovery cycles: legacy context-null + unrelated preserved;
+    # any analyze raises typed errors (charged markers + no confirm)
+    with pytest.raises(PipelineError):
+        restarted.analyze(did, structured=True)
+    live = _live_marker_list(restarted, did)
+    names = [m["marker"] for m in live]
+    assert "charged-legacy.json" in names  # context-null preserved
+    assert "charged-other.json" in names   # unrelated preserved
+    assert names.count("charged-legacy.json") == 1
+    key9 = [m for m in live if m["marker"] == "charged-other.json"]
+    assert key9 and (key9[0].get("context") or {}).get("revision") == 9
