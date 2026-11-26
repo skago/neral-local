@@ -3741,3 +3741,109 @@ def test_r10_valid_intent_sidecar_exact_identity_cleaned(tmp_path):
     restarted, calls2 = make_pipeline(tmp_path)
     restarted._run_intent_sidecar_cleanup(did)
     assert not list(disc.glob("intent-*.json"))  # cleaned ✓
+
+
+# ---- R10: recovery isolation (unified classification matrix) ------------
+
+def test_r10_recovery_isolation_matrix(tmp_path):
+    # directive test 16: active, corrupt, context_null, stale_satisfied,
+    # and tombstone markers do not contaminate each other through any
+    # cleanup, reconcile, gate, or confirm path
+    import os
+    import stat
+    from storage.filesystem.neral_vault import faults
+    pipeline, calls = make_pipeline(tmp_path)
+    did = pipeline.create_problem("重返职场", PROBLEM_ZH)
+    pipeline.analyze(did, structured=True)  # rev1 committed
+    pipeline._provider_call = (lambda p, c=None: {
+        "content": json.dumps(READ_ZH, ensure_ascii=False), "usage": {}})
+
+    def hook(name):
+        if name == "mutation:after_committed":
+            raise RuntimeError("crash")
+
+    faults.install(hook)
+    try:
+        with pytest.raises(RuntimeError):
+            pipeline.analyze(did, structured=True, angle="从财务压力角度")
+    finally:
+        faults.install(None)
+    disc = pipeline.vault_root / "decisions" / did / "disclosures"
+
+    restarted, calls2 = make_pipeline(tmp_path)
+    # seed all five marker types
+    # 1. active (valid context, revision 3 not committed)
+    restarted._write_marker(did, {
+        "code": restarted.CHARGED_CODE, "message": "active",
+        "mutation_id": "m-active", "context": {
+            "schema": "local.read.v1", "angle": "active角度",
+            "supplement_sequence": None, "revision": 3, "initial": False,
+            "idempotency_key": f"{did}-analysis-structured-3"},
+    }, name="charged-active.json")
+    # 2. corrupt (angle is a list)
+    restarted._write_marker(did, {
+        "code": restarted.CHARGED_CODE, "message": "corrupt",
+        "mutation_id": "m-corrupt", "context": {
+            "schema": "local.read.v1", "angle": ["bad"],
+            "supplement_sequence": None, "revision": 4, "initial": False,
+            "idempotency_key": f"{did}-analysis-structured-4"},
+    }, name="charged-corrupt.json")
+    # 3. context_null
+    restarted._write_marker(did, {
+        "code": restarted.CHARGED_CODE, "message": "null",
+        "mutation_id": "m-null", "context": None,
+    }, name="charged-null.json")
+    # 4. stale_satisfied (revision 1 committed)
+    restarted._write_marker(did, {
+        "code": restarted.CHARGED_CODE, "message": "stale",
+        "mutation_id": "m-stale", "context": {
+            "schema": "local.read.v1", "angle": "旧",
+            "supplement_sequence": None, "revision": 1, "initial": False,
+            "idempotency_key": f"{did}-analysis-structured-1"},
+    }, name="charged-stale.json")
+    # 5. tombstone (.consumed-*)
+    restarted._write_marker(did, {
+        "code": restarted.CHARGED_CODE, "message": "tombstone",
+        "mutation_id": "m-tomb", "context": None,
+    }, name=".consumed-tombstone.json")
+
+    # gate: only the ACTIVE marker triggers 409; stale_satisfied does not
+    with pytest.raises(PipelineError) as excinfo:
+        restarted.analyze(did, structured=True)
+    assert excinfo.value.code == "provider.possibly_charged_result_not_saved"
+    assert calls2["count"] == 0
+
+    # cleanup scan: removes stale_satisfied + tombstone; keeps
+    # active, corrupt, context_null
+    restarted._run_intent_sidecar_cleanup(did)
+    restarted._run_tombstone_cleanup(did)
+    on_disk = {f.name for f in disc.glob("*.json")}
+    assert "charged-active.json" in on_disk       # active survives
+    assert "charged-corrupt.json" in on_disk      # corrupt survives
+    assert "charged-null.json" in on_disk          # context_null survives
+    assert "charged-stale.json" not in on_disk     # stale removed
+    assert ".consumed-tombstone.json" not in on_disk  # tombstone removed
+
+    # pending_disclosures: corrupt → context null; active → full context
+    state = restarted.thread_state(did)
+    pd = state["pending_disclosures"]
+    by_name = {m["marker"]: m for m in pd}
+    assert by_name["charged-corrupt.json"]["context"] is None  # safe degraded
+    assert by_name["charged-null.json"]["context"] is None
+    assert by_name["charged-active.json"]["context"]["angle"] == "active角度"
+
+    # confirm the active marker → revision 3
+    def working(prompt, cancel_check=None):
+        calls2["count"] += 1
+        return {"content": json.dumps(READ_ZH, ensure_ascii=False), "usage": {}}
+
+    restarted._provider_call = working
+    state = restarted.analyze(did, structured=True, angle="active角度",
+                              confirm_possibly_charged=True,
+                              confirmation_marker="charged-active.json")
+    assert state["analysis"]["revision"] == 3
+    assert calls2["count"] == 1  # exactly one call for the active marker
+    # the corrupt and context_null markers survive (they were not confirmed)
+    all_charged = [m for m in restarted._read_markers(did)
+                   if m["code"] == restarted.CHARGED_CODE]
+    assert len(all_charged) == 2  # corrupt + context_null remain
