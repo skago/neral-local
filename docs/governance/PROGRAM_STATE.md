@@ -1046,6 +1046,20 @@ read-only structure validator searches for these legacy substrings on
   thus never appear as live markers. The R9 evidence run at
   `docs/evidence/runs/2026-11-26-ui-parity-01-R9/` binds the R9
   candidate commit; this record does not self-reference SHAs.
+- R10 (OD-P1-UX-01-R10, 2026-11-26): Owner ruled the R9 candidate
+  9bd1e97 NEEDS_REPAIR and accepted the R9 subjects-2+3 combination as
+  a one-time non-precedent deviation. R10, append-only with six exact
+  subjects: the reconcile and incoming-disclosure paths use the
+  classifier to deduplicate only ACTIVE markers (corrupt and
+  context_null never participate in dedup); the intent-sidecar cleanup
+  validates the raw sidecar then checks exact committed identity (via
+  event envelope idempotency keys) before removal — corrupt sidecars
+  whose revision numerically matches are NOT deleted; the confirm path
+  validates the context FIRST (corrupt → no_safe_replay_context),
+  THEN checks stale-satisfied (already committed → confirmation_stale);
+  the unused pseudo-parsing wrapper was removed. The R10 evidence run
+  at `docs/evidence/runs/2026-11-26-ui-parity-01-R10/` binds the R10
+  candidate commit; this record does not self-reference SHAs.
 - Boundaries unchanged: no Gate state changes, no claim of complete SaaS
   parity; About Me / long-term-understanding surfaces and provenance
   beyond `long_term_context_used=false` remain LOCAL-P1-UX-PARITY-02.
