@@ -691,3 +691,56 @@ claim of complete SaaS parity or Owner product acceptance.
    inventory, and per-command stdout/stderr/exit files; diagnostics
    separate; the final candidate committed BEFORE verification; no
    commit after evidence; the final worktree clean.
+
+## OD-P1-UX-01-R9 — LOCAL-P1-UX-PARITY-01 R9 remediation contract (2026-11-26)
+
+Owner reviewed R8 candidate
+`3d8209b29cf39f892e48034ead78a3545f0454b8` and ruled NEEDS_REPAIR:
+the committed-lineage check used revision <= structured_count instead
+of verifying actual committed events, corrupt markers (invalid
+revision, key mismatch) could be silently removed by the cleanup scan,
+and the marker consume rename→unlink intermediate state left
+`.consumed-*` tombstones that `_read_markers` treated as live.
+
+Standing boundaries: append-only; fake providers only; no real
+Provider/Ollama calls or cost; no packages/product-ui modification; no
+push/tag/release/deploy/remote; no Gate change; no claim of complete
+SaaS parity or Owner product acceptance.
+
+1. R9 is authorized with EXACTLY the following six subjects, each used
+   at most once, in this order:
+   `chore: authorize LOCAL-P1-UX-PARITY-01-R9 remediation`;
+   `fix: validate LOCAL-P1-UX-PARITY-01-R9 recovery lineage`;
+   `fix: make LOCAL-P1-UX-PARITY-01-R9 marker consumption recoverable`;
+   `test: prove LOCAL-P1-UX-PARITY-01-R9 paid recovery safety`;
+   `docs: correct LOCAL-P1-UX-PARITY-01-R9 evidence lifecycle`;
+   `chore: finalize LOCAL-P1-UX-PARITY-01-R9 evidence candidate`.
+2. A single, server-authoritative marker classifier must be used by
+   cleanup, pending_disclosures, the analyze 409 gate, confirm
+   selection, and duplicate reconciliation. A marker is stale-satisfied
+   only when: its context passes full `_validate_replay_context`, the
+   idempotency key matches decision/revision exactly, AND there is a
+   corresponding committed analysis.structured event (verified by
+   actual committed lineage, not just revision <= count).
+3. Corrupt, missing-field, extra-field, revision/key-mismatch, and
+   wrong-type contexts must not be cleaned up, hidden, or merged.
+   Confirmation must return `recovery.no_safe_replay_context`, zero
+   calls, marker retained. Even if stale-satisfied marker deletion
+   temporarily fails, the UI and gate must use the same classifier.
+4. Marker consume: rename success = atomic claim acquired; tombstone
+   unlink failure does not undo the claim; `.consumed-*` tombstones
+   never appear as pending disclosures, confirmation markers, duplicate
+   markers, or 409 gate inputs; tombstone cleanup is provider-free and
+   retried every cycle; non-ENOENT rename failure still returns the
+   typed interrupted-commit error; FileNotFoundError still means stale
+   loser; crash-after-rename is recovered by the durable journal.
+5. Fifteen regression tests that fail on the R8 candidate, including
+   at least one test injecting a transient failure at the REAL file
+   rename/unlink seam.
+6. Evidence: a NEW R9 run whose commands.txt contains actual,
+   copy-executable commands (not summaries), one final server PID/
+   health/driver/kill/wait/pgrep lifecycle, per-command
+   stdout/stderr/exit files, git status three files, SHA-256s,
+   screenshot inventory, and the candidate SHA; diagnostics separate;
+   final candidate committed BEFORE verification; no commit after
+   evidence; final worktree clean.
