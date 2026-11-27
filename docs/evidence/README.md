@@ -107,3 +107,40 @@ OD-P1-UX-01-R12:
    records `74167`. The narrative value was wrong. The extended
    validator now fails the R11 evidence directory with exactly that
    mismatch, and the R12 format cannot reproduce it.
+
+## R13: the red/green raw logs and the from-zero flow (OD-P1-UX-01-R13)
+
+R12's fail-on-R11 proof (the R12 test file failing on `35e257e`)
+existed ONLY as RUN_RECORD narrative — no raw artifacts of either the
+red or the green run were recorded, and the recorded flow could not
+be re-executed from zero (a fresh run records a NEW server PID while
+the hand-written narrative froze the old one). Two R13 mechanisms
+close both holes:
+
+1. RED/GREEN RAW LOGS. Every run in the R13 format and later records
+   `logs/pytest_r11_red.{stdout,stderr,exit}` — the R12 test file
+   (the candidate's committed copy) executed on a DETACHED WORKTREE
+   of the R11 candidate `35e257e`, EXACTLY `12 failed, 2 passed`,
+   exit 1 — and `logs/pytest_green.{stdout,stderr,exit}` — the same
+   file on the candidate, EXACTLY `14 passed`, exit 0. The validator
+   mode `--require-red-green` REQUIRES these artifacts and command
+   lines (the worktree add, the R11 SHA literal, the test path),
+   enforces the exact counts and exits from the RAW files, and
+   cross-checks the RUN_RECORD red/green tokens against them. The
+   mode is flag-gated: unflagged, the R11/R12 directories keep
+   validating unchanged.
+
+2. THE FROM-ZERO FLOW RUNNER. `tools/governance/run_evidence_r13.py`
+   executes the whole evidence battery in ONE continuous pass —
+   static checks, the red/green runs, fake-provider browser QA (the
+   server lifecycle in one shell whose kill/wait/pgrep consume THIS
+   run's `logs/qa_server.pid`), packaging — and REGENERATES
+   `RUN_RECORD.md` from the raw files BEFORE running the validator.
+   Re-running it from zero converges to a validator PASS with the
+   new run's own PID; no narrative hand-updates, ever. commands.txt
+   in R13-format run directories is generated and executed by the
+   runner, verbatim.
+
+An engineering pass of this battery is NOT product acceptance; the
+Owner-pending items (Real-Provider acceptance, product-experience
+acceptance) carry forward unchanged.
