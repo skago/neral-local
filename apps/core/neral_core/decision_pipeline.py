@@ -1218,23 +1218,42 @@ class DecisionPipeline:
         }
 
     def _committed_identities(self, decision_id: str) -> tuple:
-        """R11 (OD-P1-UX-01-R11 clause 2): the SINGLE committed-identity
-        structure, replacing the R10 set[int] revision lineage.
+        """R11/R12 (OD-P1-UX-01-R11 clause 2, OD-P1-UX-01-R12 clause A):
+        the SINGLE committed-identity structure, replacing the R10
+        set[int] revision lineage.
 
         One identity per committed analysis.structured event, binding
         decision_id, the RESOLVED payload revision, the EVENT ENVELOPE
-        idempotency_key, and the payload provider_call_id (when
-        present). An identity is formed ONLY when ALL of the following
-        hold — anything else contributes NO identity:
-        - the resolved revision is a strictly positive int (bool,
-          float, and string are rejected);
-        - the envelope key EXACTLY equals
-          `<decision_id>-analysis-structured-<revision>`;
-        - a present payload provider_call_id EXACTLY equals the
-          envelope key;
-        - the payload and envelope belong to the SAME event (this is
-          structural: each identity is built from one loop iteration
-          over one event, never merged across events).
+        idempotency_key, and the event's provider_call_id.
+
+        R12: the provider_call_id is read from the RAW event payload —
+        NOT from `_resolve_analysis_payload()`'s return. The production
+        coordinator commits reference payloads
+        `{"kind": "analysis_result", "result_sha256", "provider_call_id"}`
+        whose REAL provider_call_id lives on the OUTER payload, while
+        the resolved blob content is the stored result and does NOT
+        carry it (reading there yielded None for every production
+        event — the R11 defect).
+
+        Blob-reference branch (production): provider_call_id must
+        EXIST, be a non-empty string, and EXACTLY equal the envelope
+        key; the resolved blob must pass the existing hash/integrity
+        checks (a digest mismatch keeps raising the existing typed
+        storage.analysis_blob_integrity error).
+
+        Legacy inline branch (R0-era inline events): a PRESENT
+        provider_call_id must equal the envelope key; ABSENCE is the
+        documented legacy inline contract and forms identities with
+        provider_call_id=None. The lenient absence rule never applies
+        to production blob-reference events.
+
+        For BOTH branches the remaining conditions are: the resolved
+        revision is a strictly positive int (bool/float/string
+        rejected), and the envelope key EXACTLY equals
+        `<decision_id>-analysis-structured-<revision>`. ANY failure
+        means NO committed identity. Payload and envelope always
+        belong to the SAME event (structural: one loop iteration per
+        event, never merged across events).
         """
         identities = []
         for event in self._read_events(decision_id):
@@ -1243,19 +1262,34 @@ class DecisionPipeline:
             envelope_key = event.get("idempotency_key")
             if not isinstance(envelope_key, str) or not envelope_key:
                 continue
-            payload = self._resolve_analysis_payload(decision_id,
-                                                     event["payload"])
-            if not isinstance(payload, dict):
+            raw_payload = event["payload"]
+            if isinstance(raw_payload, dict) \
+                    and raw_payload.get("kind") == "analysis_result":
+                # production blob-reference branch
+                provider_call_id = raw_payload.get("provider_call_id")
+                if not isinstance(provider_call_id, str) \
+                        or not provider_call_id:
+                    continue
+                if provider_call_id != envelope_key:
+                    continue
+                resolved = self._resolve_analysis_payload(
+                    decision_id, raw_payload)
+            elif isinstance(raw_payload, dict):
+                # legacy inline branch
+                provider_call_id = raw_payload.get("provider_call_id")
+                if provider_call_id is not None \
+                        and provider_call_id != envelope_key:
+                    continue
+                resolved = raw_payload
+            else:
                 continue
-            revision = payload.get("revision")
+            if not isinstance(resolved, dict):
+                continue
+            revision = resolved.get("revision")
             if not isinstance(revision, int) or isinstance(revision, bool) \
                     or revision < 1:
                 continue
             if envelope_key != f"{decision_id}-analysis-structured-{revision}":
-                continue
-            provider_call_id = payload.get("provider_call_id")
-            if provider_call_id is not None \
-                    and provider_call_id != envelope_key:
                 continue
             identities.append(_CommittedIdentity(
                 decision_id=decision_id,
