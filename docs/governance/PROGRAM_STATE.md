@@ -1099,3 +1099,30 @@ read-only structure validator searches for these legacy substrings on
   evidence run at docs/evidence/runs/2026-11-26-ui-parity-01-R11/
   binds the R11 candidate commit; this record does not self-reference
   SHAs.
+- R12 (OD-P1-UX-01-R12, 2026-11-27): Owner ruled the R11 candidate
+  35e257e NEEDS_REPAIR. Governance truth recorded: the R11 7th commit
+  stays accepted as one-time non-precedent, and its allowlist entry was
+  a LANDING-TIME allowlisting (same commit as the fix), not the
+  "pre-add" the R11 narrative claimed; the R11 RUN_RECORD's PID 74189
+  contradicts the raw logs/qa_server.pid (74167), which the R11
+  validator could not detect. R12, append-only with five exact
+  subjects, each exactly once (true pre-registration — the allowlist
+  entries land in the governance commit BEFORE any subject is used):
+  `_committed_identities()` now reads provider_call_id from the RAW
+  event payload — production blob-reference events require it present,
+  non-empty, and exactly equal to the envelope key, with the blob
+  passing existing integrity checks (digest mismatch keeps the typed
+  storage.analysis_blob_integrity error); the legacy inline branch
+  keeps absence-allowed as the documented R0-era contract, pinned by a
+  compatibility matrix; 14 regression tests (fail-on-R11 proven via
+  worktree: 12 fail there, including the real rev1 identity R11 formed
+  with provider_call_id None) cover the real coordinator fixture,
+  wrong/missing/malformed outer ids, marker visibility/activity/gating,
+  typed confirm outcomes, and the digest-mismatch contract;
+  check_evidence.py now cross-checks the RUN_RECORD narrative
+  (candidate SHA, PID, health, kill, wait, pgrep) against the raw
+  lifecycle files, failing on any mismatch — it fails the R11 evidence
+  directory with exactly the PID mismatch and passes the R12 directory.
+  The R12 evidence run at docs/evidence/runs/2026-11-27-ui-parity-01-R12/
+  binds the R12 candidate commit; this record does not self-reference
+  SHAs.
