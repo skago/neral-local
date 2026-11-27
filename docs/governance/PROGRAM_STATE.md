@@ -1153,3 +1153,16 @@ read-only structure validator searches for these legacy substrings on
   binds the R13 candidate commit; this record does not
   self-reference SHAs. An engineering pass is not product
   acceptance; the Owner-pending items carry forward unchanged.
+  R13 CORRECTION (OD-P1-UX-01-R14, 2026-11-27): the sentence above
+  ("append-only with five exact subjects, each exactly once")
+  describes the PRE-REGISTRATION, not the final commit set. R13
+  ultimately comprises SEVEN commits: the five pre-registered
+  subjects PLUS `1dc3329` (lifecycle repair) and `9161c5f`
+  (commands.txt ordering repair), each authorized LIVE by the Owner
+  after the budget was exhausted, governance-tooling-only, with
+  allowlist entries landing IN their own commits (landing-time
+  allowlisting, NON-PRECEDENT, the R11 7th-commit pattern). History
+  preserved; nothing rewritten. The R13 candidate is the TIP
+  (9161c5f), not the finalize commit; the R13 evidence run was
+  executed by the R13 runner and re-reviewed by the Owner as
+  NEEDS_REPAIR (OD-P1-UX-01-R14 lists the defects).

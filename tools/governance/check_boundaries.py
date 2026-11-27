@@ -366,6 +366,16 @@ def main() -> int:
             # git_status_final and validator lines existed); its
             # allowlist entry lands IN the same commit.
             "fix: correct LOCAL-P1-UX-PARITY-01-R13 evidence flow execution record",
+            # LOCAL-P1-UX-PARITY-01-R14 remediation subjects — TRUE
+            # pre-registration: these four entries land in the R14
+            # governance commit BEFORE any subject is used (exact-
+            # string only, each used EXACTLY once, in this order —
+            # OD-P1-UX-01-R14; NO product code in any subject; also
+            # ratifies the R13 6th/7th one-time commits above)
+            "chore: authorize LOCAL-P1-UX-PARITY-01-R14 remediation",
+            "chore: mechanize LOCAL-P1-UX-PARITY-01-R14 evidence receipts",
+            "docs: correct LOCAL-P1-UX-PARITY-01-R14 evidence claims",
+            "chore: finalize LOCAL-P1-UX-PARITY-01-R14 evidence candidate",
         }
         for subject in history:
             if subject and subject not in allowed:

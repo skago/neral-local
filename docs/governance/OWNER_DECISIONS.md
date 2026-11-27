@@ -1117,3 +1117,103 @@ SaaS parity or Owner product acceptance.
    unchanged: Real-Provider acceptance (fake only, zero real calls,
    zero cost) and product-experience acceptance of the recovery
    surfaces.
+
+## OD-P1-UX-01-R14 — LOCAL-P1-UX-PARITY-01 R14 remediation contract (2026-11-27)
+
+Owner independently re-reviewed the R13 candidate
+`9161c5f39abe3db0ba711a60f3e35956cbb10121` and ruled its EVIDENCE AND
+GOVERNANCE TRUTH NEEDS_REPAIR. R14 repairs evidence and governance
+truth ONLY; NO product code changes in any subject.
+
+RATIFICATION of the R13 sixth and seventh commits, recorded durably
+as the Owner directs (history preserved, nothing rewritten):
+
+1. The Owner ratifies BOTH R13 one-time commits — `1dc3329` (lifecycle
+   repair) and `9161c5f` (commands.txt ordering repair) — which were
+   authorized LIVE during the R13 session (asked and answered each
+   time) AFTER the five pre-registered subjects were exhausted. Both
+   are governance-tooling-only; their allowlist entries landed IN
+   their own commits: landing-time allowlisting, NOT pre-registration
+   — the same non-precedent pattern as R11's 7th commit. They must
+   never be cited as a budget self-service precedent.
+2. CORRECTION: PROGRAM_STATE's R13 record states R13 was "append-only
+   with five exact subjects, each exactly once". That describes the
+   pre-registration, NOT the final commit set: R13 ultimately
+   comprises SEVEN commits (the five pre-registered subjects plus the
+   two ratified one-time repairs above). R14 commit 1 appends a
+   correction note to PROGRAM_STATE; the original sentence is kept,
+   not rewritten.
+
+R14 EVIDENCE-TRUTH DEFECTS being repaired (owner findings on R13):
+
+A. SERVER LIFECYCLE NOT PID-BOUND: the R13 lifecycle killed a bash
+   SUBSHELL while the actual server (`uv run` + python) survived as
+   an orphan; the residue proof then needed a GLOBAL
+   `pkill -f qa_server.py` — a pattern that could kill OTHER tasks'
+   servers. R14: the pid file MUST bind the ACTUAL managed server
+   process (exec pattern so $! IS the server); kill and wait MUST
+   target that process; NO global pkill anywhere; the no-residue
+   proof MUST be scoped to this round's unique identity (the run
+   directory path in the server's own argv); wait 143 is recorded
+   only when actually waiting THIS round's server (re-proven
+   empirically: SIGTERM to the exec'd real server → wait 143,
+   process reaped, no orphan).
+B. VITEST COUNTS AMBIGUOUS: RUN_RECORD said "101 passed (10 files)"
+   prose. R14: the RUN_RECORD MUST state "101 tests / 10 files"; the
+   validator MUST parse BOTH raw lines (`Test Files  N passed (M)`,
+   `Tests  X passed (Y)`) from vitest.stdout and cross-check the
+   RUN_RECORD tokens; failing-capable rule tests required.
+C. COMMANDS.TXT OVERCLAIM: R13 called commands.txt "executable as ONE
+   continuous script from the repo root" — it is NOT independently
+   from-zero executable (it cannot regenerate RUN_RECORD,
+   DEPENDENCIES, diagnostics, receipts, or run the validator
+   battery). R14: commands.txt is reclassified as the AUDIT TRAIL of
+   actually-executed commands; the CANONICAL reproduction entry
+   point is `tools/governance/run_evidence_r14.py`.
+D. CONVERGENCE CLAIM WITHOUT DURABLE RECEIPTS: the R13 delivery
+   reported two from-zero runs by chat PIDs only. If R14 claims
+   from-zero convergence, EACH successful run MUST persist an
+   immutable receipt (never overwritten by any later run) recording
+   candidate, PID, start/end times, total exit code, validator
+   results, and artifact summary hashes.
+
+Standing boundaries: append-only; NO product code changes; fake
+providers only; no real Provider/Ollama calls or cost; no external
+system tests; no packages/product-ui modification; no
+push/tag/release/deploy/remote; no Gate change; engineering pass is
+NOT Owner product acceptance.
+
+1. R14 is authorized with EXACTLY the following four subjects, each
+   used EXACTLY once, in this order (no combining, no reordering, no
+   duplicates, NO additional commit; any real-execution tool defect
+   returns to the Owner for fresh authorization):
+   `chore: authorize LOCAL-P1-UX-PARITY-01-R14 remediation`;
+   `chore: mechanize LOCAL-P1-UX-PARITY-01-R14 evidence receipts`;
+   `docs: correct LOCAL-P1-UX-PARITY-01-R14 evidence claims`;
+   `chore: finalize LOCAL-P1-UX-PARITY-01-R14 evidence candidate`.
+   TRUE pre-registration: these entries are allowlisted in THIS
+   governance commit (OWNER_DECISIONS.md and
+   tools/governance/check_boundaries.py) BEFORE any subject is used.
+   Allocation: subject 1 carries the OD record, the PROGRAM_STATE
+   correction, and the allowlist pre-add (docs + governance tooling
+   allowlist only); subject 2 carries the governance tooling
+   (tools/governance/run_evidence_r14.py, the check_evidence.py
+   flagged-mode extension) AND its rule tests ATOMICALLY (the R13
+   allocation pattern that keeps every commit green); subject 3
+   carries docs only; subject 4 carries the finalize record only.
+   NO subject carries product code.
+2. R14 evidence (clause A): a brand-new evidence directory executed
+   by run_evidence_r14.py containing: the R11 red raw logs (EXACTLY
+   12 failed / 2 passed, exit 1, on a detached 35e257e worktree with
+   the candidate's committed copy of the R12 test file); the
+   candidate green raw logs (EXACTLY 14 passed, exit 0); full pytest;
+   vitest Files+Tests raw lines; typecheck; build; the PID-BOUND
+   server lifecycle (defect A); the flagged validator positive run
+   and the existing negatives (R12-flagged and R11-unflagged); the
+   final clean tree; and the accurate commit list in RUN_RECORD.
+3. Two consecutive from-zero executions of the canonical runner are
+   REQUIRED for the convergence claim; each success persists its
+   immutable receipt under receipts/ (defect D), and the delivery
+   report cites BOTH receipts.
+4. DISCLOSURE: a passing engineering run is NOT Owner product
+   acceptance; all Owner-pending items carry forward unchanged.
