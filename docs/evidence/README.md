@@ -179,11 +179,30 @@ defects; R14 repairs them (no product code):
    `Test Files  N passed (M)` and `Tests  X passed (Y)` — from
    vitest.stdout and cross-checks the token against both.
 
-4. IMMUTABLE PER-RUN RECEIPTS. Every successful from-zero run writes
-   `receipts/run-<started>-<serverpid>.json` — candidate, server
-   PID, start/end UTC, exit code at write, per-step exits, validator
-   results, and artifact summary SHA-256. Receipts are NEVER
-   overwritten by a later run; the flagged validator requires
-   receipts/ and verifies every receipt's candidate and artifact
-   hashes against disk. Any from-zero convergence claim must cite
-   receipts, not chat output.
+4. IMMUTABLE PER-RUN RECEIPTS, SCOPED BY CANDIDATE (amended by the
+   one-time 5th R14 commit, OD-P1-UX-01-R14 amendment). Every run
+   writes `receipts/run-<started>-<serverpid>.json` — candidate,
+   server PID, start/end UTC, exit_code_at_receipt_write, per-step
+   exits, validator results, and artifact summary SHA-256. Receipts
+   are NEVER overwritten by a later run. Validator layering:
+   EVERY receipt is checked for internal integrity (schema keys,
+   candidate format, filename↔started/PID consistency, time
+   ordering, numeric exit-code field, non-empty steps/validators,
+   64-hex hash format); ONLY the receipt named by the ATOMIC
+   `receipts/CURRENT` pointer gets item-by-item disk-hash
+   verification. The `--authoritative-convergence` mode (implies
+   --require-red-green) additionally requires: CURRENT pointing at
+   a current-candidate receipt with exit code 0 whose hashes match
+   disk, and AT LEAST TWO successful receipts for the current
+   candidate with distinct server_pid AND started_utc — an empty
+   receipts directory cannot pass it. After the authoritative
+   validator passes, the runner writes an immutable attestation
+   binding the receipt's file hash to the final validator exit 0
+   (two-phase proof). Receipts of EARLIER candidates stay as
+   superseded/pre-repair history and never count toward a newer
+   candidate's convergence. A from-zero convergence claim cites
+   receipts and attestations, never chat output. Structural note:
+   the first execution of a NEW candidate cannot satisfy ≥2
+   same-candidate receipts — that primer run's authoritative step
+   fails by design (disclosed, receipt kept, no attestation); the
+   two consecutive successful runs follow it.

@@ -1196,3 +1196,18 @@ read-only structure validator searches for these legacy substrings on
   engineering pass is not product acceptance; the Owner-pending
   items carry forward unchanged, plus THIS R14 evidence run's
   Owner review.
+  R14 AMENDMENT (one-time Owner-authorized 5th commit, 2026-11-27,
+  subject dictated verbatim: "fix: scope
+  LOCAL-P1-UX-PARITY-01-R14 receipt verification to current run";
+  landing-time allowlisting, NON-PRECEDENT): the sentence above
+  ("four exact subjects, each exactly once") describes the
+  pre-registration; R14 ultimately comprises FIVE commits and the
+  R14 candidate is the 5th-commit tip. The 5th commit scopes
+  receipt verification to the current run (candidate-scoped
+  receipts, atomic receipts/CURRENT pointer, layered validator,
+  --authoritative-convergence requiring >=2 distinct-PID/time
+  same-candidate receipts, two-phase attestation binding receipt
+  hash to final validator exit 0) after the second R14 flow
+  execution honestly failed on the preserved pre-repair receipt's
+  stale artifact hashes — full failure facts ratified in
+  OD-P1-UX-01-R14 amendment. History preserved; nothing rewritten.

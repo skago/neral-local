@@ -68,11 +68,13 @@ AUTHORIZED_COMMITS = (
     "chore: finalize LOCAL-P1-UX-PARITY-01-R13 evidence candidate",
     "fix: correct LOCAL-P1-UX-PARITY-01-R13 evidence flow lifecycle",
     "fix: correct LOCAL-P1-UX-PARITY-01-R13 evidence flow execution record",
-    # R14 (OD-P1-UX-01-R14 clause 1)
+    # R14 (OD-P1-UX-01-R14 clause 1 + the one-time Owner-authorized
+    # 5th commit, subject dictated VERBATIM by the Owner)
     "chore: authorize LOCAL-P1-UX-PARITY-01-R14 remediation",
     "chore: mechanize LOCAL-P1-UX-PARITY-01-R14 evidence receipts",
     "docs: correct LOCAL-P1-UX-PARITY-01-R14 evidence claims",
     "chore: finalize LOCAL-P1-UX-PARITY-01-R14 evidence candidate",
+    "fix: scope LOCAL-P1-UX-PARITY-01-R14 receipt verification to current run",
 )
 
 RED_FAILED, RED_PASSED, RED_EXIT = 12, 2, 1
@@ -466,13 +468,24 @@ printf '%s\\n' "$?" >"$RUN/logs/qa_server.pgrep.exit"
         "  (empirically re-proven before this round was authorized);\n"
         "  NO pkill exists anywhere in this flow; the no-residue pgrep\n"
         "  pattern is scoped to THIS run's identity (" + run_id + ").\n"
-        "- RECEIPTS: every successful from-zero run writes\n"
-        "  receipts/run-<started>-<serverpid>.json (candidate, server\n"
-        "  PID, start/end UTC, exit code at write, per-step exits,\n"
-        "  validator results, artifact summary SHA-256). Receipts are\n"
-        "  never overwritten; the flagged validator verifies every\n"
-        "  receipt's integrity against disk. A convergence claim cites\n"
-        "  receipts, not chat output.\n"
+        "- RECEIPTS (as amended by the one-time 5th commit): every run\n"
+        "  writes receipts/run-<started>-<serverpid>.json and the\n"
+        "  ATOMIC receipts/CURRENT pointer is renamed onto it; only\n"
+        "  the CURRENT receipt is disk-hash verified — by the\n"
+        "  --authoritative-convergence validator that runs AFTER the\n"
+        "  receipt exists, never against a stale predecessor (the\n"
+        "  pre-repair second execution failed on exactly that:\n"
+        "  preserved d098cc0 receipt hashes vs regenerated artifacts;\n"
+        "  its partially regenerated RUN_RECORD's flagged/final PASS\n"
+        "  narrative contradicted the actual logs — recorded in the\n"
+        "  OD amendment). The authoritative mode requires >=2\n"
+        "  distinct-PID/time same-candidate receipts: the FIRST\n"
+        "  post-repair run of a new candidate is an expected\n"
+        "  structural primer (its authoritative step fails with the\n"
+        "  convergence reason; its receipt is kept unattested); the\n"
+        "  two consecutive successful runs follow it. The immutable\n"
+        "  attestation binds the receipt file hash to the\n"
+        "  authoritative exit 0.\n"
         "- The negative validator runs are EXPECTED failures: flagged\n"
         "  on the R12 directory (missing red/green artifacts, receipts\n"
         "  dir, vitest token) and unflagged on the R11 directory (the\n"
@@ -505,7 +518,11 @@ printf '%s\\n' "$?" >"$RUN/logs/qa_server.pgrep.exit"
         "# FILE (bash FILE, not bash -c) and is PID-BOUND (exec: the\n"
         "# pid file IS the managed server process; kill/wait target it;\n"
         "# no pkill; the no-residue pgrep is scoped to this run's\n"
-        "# identity).\n\n"
+        "# identity). The receipt + ATOMIC receipts/CURRENT pointer and\n"
+        "# the immutable attestation are runner file operations (not\n"
+        "# shell commands); the --authoritative-convergence line below\n"
+        "# is written BEFORE it executes, after CURRENT points at this\n"
+        "# run's receipt.\n\n"
         f"RUN={run_dir}\n\n")
     validator_steps = (
         ("check_evidence", 0,
@@ -530,10 +547,23 @@ printf '%s\\n' "$?" >"$RUN/logs/qa_server.pgrep.exit"
                  f"tools/governance/check_evidence.py "
                  f"{RUN11.relative_to(REPO)} {R11_CAND}")),
     )
+    # the AUTHORITATIVE convergence validator runs LAST — after the
+    # receipt is written and CURRENT atomically updated — so its
+    # disk-hash verification covers THIS run's receipt only, never a
+    # stale predecessor's (the pre-repair second execution failed on
+    # exactly that; OD-P1-UX-01-R14 amendment). Its audit-trail line
+    # is written up-front so commands.txt is complete before any
+    # validator reads it.
+    authoritative_line = capline(
+        "check_evidence_authoritative", 0,
+        'PYTHONPATH=. uv run --frozen python '
+        'tools/governance/check_evidence.py "$RUN" '
+        '"$(git rev-parse HEAD)" --authoritative-convergence')
     for _name, _expected, script in validator_steps:
         recorded.append(script)
     (run_dir / "commands.txt").write_text(
-        header + "\n\n".join(recorded) + "\n", encoding="utf-8")
+        header + "\n\n".join(recorded + [authoritative_line]) + "\n",
+        encoding="utf-8")
     validator_results: dict[str, int] = {}
     for name, expected, script in validator_steps:
         validator_results[name] = int(run_step(name, expected, script,
@@ -549,21 +579,13 @@ printf '%s\\n' "$?" >"$RUN/logs/qa_server.pgrep.exit"
         raise FlowError("the R11 negative run did not fail on the PID "
                         "mismatch: " + neg11[:400])
 
-    # the audit trail gains the FINAL validator line too — written
-    # BEFORE the receipt (whose artifact hashes must cover the
-    # complete commands.txt) and BEFORE that validator executes
-    final_line = capline("check_evidence_flagged_final", 0,
-                         'PYTHONPATH=. uv run --frozen python '
-                         'tools/governance/check_evidence.py "$RUN" '
-                         '"$(git rev-parse HEAD)" --require-red-green')
-    (run_dir / "commands.txt").write_text(
-        header + "\n\n".join(recorded + [final_line]) + "\n",
-        encoding="utf-8")
-
-    # ---- phase 10: the immutable per-run receipt (clause D) -------------
-    # Written ONCE per successful run; never overwritten (a name
-    # collision is a hard error). The authoritative FINAL flagged
-    # validator below verifies this receipt against disk.
+    # ---- phase 10: the immutable per-run receipt + atomic CURRENT -----
+    # (clause D as amended). The receipt records
+    # exit_code_at_receipt_write (never an unconditional total-0
+    # claim); CURRENT is updated by ATOMIC rename to name THIS run's
+    # receipt; the authoritative validator then disk-hash-verifies
+    # the CURRENT receipt; an immutable attestation finally binds
+    # this receipt's file hash to the authoritative exit 0.
     receipt_name = f"run-{start_utc}-{pid}.json"
     receipt_path = run_dir / "receipts" / receipt_name
     if receipt_path.exists():
@@ -590,10 +612,12 @@ printf '%s\\n' "$?" >"$RUN/logs/qa_server.pgrep.exit"
         "ended_utc": time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()),
         "server_pid": int(pid),
         "runner_pid": os.getpid(),
-        "total_exit_code": 0,
-        "note": "exit code as of receipt write; the authoritative final "
-                "flagged validator runs AFTER this receipt and its "
-                "verdict is logs/check_evidence_flagged_final.exit",
+        "exit_code_at_receipt_write": 0,
+        "note": "exit code as of receipt write — NOT an unconditional "
+                "total-exit-0 claim; the authoritative convergence "
+                "validator runs AFTER this receipt and the immutable "
+                "attestation binds this receipt's file hash to its "
+                "final exit 0",
         "steps": step_exits,
         "validators": validator_results,
         "artifact_sha256": artifacts,
@@ -601,12 +625,39 @@ printf '%s\\n' "$?" >"$RUN/logs/qa_server.pgrep.exit"
     receipt_path.write_text(json.dumps(receipt, indent=2,
                                        ensure_ascii=False) + "\n",
                             encoding="utf-8")
+    # ATOMIC pointer update: temp file + os.replace rename
+    current_tmp = run_dir / "receipts" / f".CURRENT.tmp.{os.getpid()}"
+    current_tmp.write_text(receipt_name + "\n", encoding="utf-8")
+    os.replace(current_tmp, run_dir / "receipts" / "CURRENT")
 
-    # ---- phase 11: the AUTHORITATIVE final flagged validator -----------
-    # Runs AFTER the receipt exists, so its verdict covers the receipt
-    # integrity (and the complete commands.txt) too. Its exit must be
-    # 0 for overall PASS.
-    run_step("check_evidence_flagged_final", 0, final_line, run_dir)
+    # ---- phase 11: the AUTHORITATIVE convergence validator -------------
+    # Disk-hash verification NOW applies to THIS run's receipt (CURRENT
+    # points here); >=2 distinct-PID/time same-candidate receipts are
+    # required — structurally impossible on a NEW candidate's first
+    # post-repair execution (the disclosed primer), satisfied from the
+    # second onward. Exit must be 0 for overall PASS.
+    run_step("check_evidence_authoritative", 0, authoritative_line,
+             run_dir)
+
+    # ---- phase 12: the immutable final attestation (two-phase proof) --
+    # Binds THIS receipt's file hash to the authoritative exit 0.
+    # Written only after the authoritative PASS; never overwritten.
+    attestation_name = f"attestation-{start_utc}-{pid}.json"
+    attestation_path = run_dir / "receipts" / attestation_name
+    if attestation_path.exists():
+        raise FlowError(f"attestation {attestation_name} already exists "
+                        f"— attestations are immutable; aborting")
+    attestation = {
+        "receipt": receipt_name,
+        "receipt_sha256": hashlib.sha256(
+            receipt_path.read_bytes()).hexdigest(),
+        "final_validator": "check_evidence_authoritative",
+        "final_exit_code": 0,
+        "written_utc": time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()),
+    }
+    attestation_path.write_text(json.dumps(attestation, indent=2,
+                                           ensure_ascii=False) + "\n",
+                                encoding="utf-8")
 
     print(f"PASS: R14 evidence flow complete at {cand}")
     print(f"  red {RED_FAILED}F/{RED_PASSED}P exit {RED_EXIT} @ {R11_CAND[:7]}"
@@ -614,7 +665,8 @@ printf '%s\\n' "$?" >"$RUN/logs/qa_server.pgrep.exit"
           f" | pytest {pytest_n} | vitest {vitest_tests} tests / "
           f"{vitest_files} files | QA {qa_passed}/{qa_total}"
           f" | PID-bound server {pid} wait {wait_v}"
-          f" | receipt {receipt_name}")
+          f" | receipt {receipt_name} (CURRENT; attested by "
+          f"{attestation_name})")
     return 0
 
 
@@ -654,20 +706,32 @@ RECORD_TEMPLATE = """\
 | browser QA (fake provider) | 0 | **@QA_PASSED@/@QA_TOTAL@ assertions, 0 errors, @QA_SHOTS@ screenshots** |
 | server lifecycle (PID-BOUND) | — | server PID @PID@ — qa_server.pid IS the managed process and kill/wait targeted it (verified equal in-flow); health @HEALTH@; kill @KILL@; **wait @WAIT@** (real wait of THIS round's server, SIGTERM); pgrep @PGREP@ scoped to this run's identity (@RUN_ID@); NO pkill exists in this flow |
 | evidence validator (unflagged) | 0 | PASS |
-| evidence validator (flagged) | 0 | PASS (`--require-red-green`) |
+| evidence validator (flagged) | 0 | PASS (`--require-red-green`; receipts internal-integrity layer) |
 | evidence validator (flagged, R12 negative) | 1 | fails: the R12 directory has NO red/green raw artifacts / receipts / vitest token (expected) |
 | evidence validator (unflagged, R11 negative) | 1 | fails with the PID mismatch (expected; see below) |
-| evidence validator (flagged, FINAL) | 0 | authoritative PASS — runs after the receipt is written and verifies it |
+| evidence validator (authoritative) | see `logs/check_evidence_authoritative.exit` | runs AFTER this record and the receipt; `--authoritative-convergence` disk-verifies the CURRENT receipt, requires ≥2 distinct-PID/time same-candidate receipts, and verifies attestations — this record deliberately does NOT pre-claim its verdict; the exit-0 result is bound to the receipt hash by the immutable attestation |
 | final `git rev-parse HEAD` | — | `@CAND@` == final_candidate_sha.txt |
 
-## Per-run receipts (OD-P1-UX-01-R14 clause D)
+## Per-run receipts, scoped by candidate (OD-P1-UX-01-R14 clause D as amended)
 
-- receipts/ holds ONE immutable JSON receipt per successful
-  from-zero run: candidate, server PID, start/end UTC, exit code at
-  write, per-step exits, validator results, and artifact summary
-  SHA-256. The runner NEVER overwrites a receipt; the flagged
-  validator verifies every receipt's integrity against disk. Any
-  from-zero convergence claim cites receipts, not chat output.
+- receipts/ holds ONE immutable JSON receipt per run (candidate,
+  server PID, start/end UTC, exit_code_at_receipt_write, per-step
+  exits, validator results, artifact summary SHA-256). Receipts are
+  NEVER overwritten. The ATOMIC `receipts/CURRENT` pointer names
+  THIS run's receipt; only the CURRENT receipt is disk-hash
+  verified (by the authoritative validator, after this record).
+- Receipts of EARLIER candidates (e.g. the pre-repair d098cc0
+  receipt) are preserved superseded history and never count toward
+  this candidate's convergence.
+- `--authoritative-convergence` requires ≥2 successful receipts for
+  THIS candidate with distinct server_pid and started_utc — on the
+  FIRST post-repair execution of a new candidate that cannot pass
+  yet (the disclosed structural primer); the two consecutive
+  successful runs cited for convergence follow it.
+- The immutable attestation (`attestation-<started>-<pid>.json`)
+  binds this receipt's file hash to the authoritative validator's
+  exit 0 — written only after that PASS. An unattested receipt is a
+  visible draft, never cited as a converged success.
 
 ## What R14 changed, per OD clause
 
@@ -690,7 +754,18 @@ RECORD_TEMPLATE = """\
    R13 6th/7th Owner-authorized one-time commits and corrects the
    PROGRAM_STATE "five commits" statement (R13 has SEVEN commits; its
    candidate is the tip 9161c5f).
-6. **NO product code changed** — all product guarantees of R0-R13
+6. **Receipt verification scoped to the current run (one-time
+   Owner-authorized 5th commit)** — the pre-repair second execution
+   honestly failed because full disk-hash verification applied to the
+   PRESERVED pre-repair receipt's stale artifact hashes; the fix:
+   candidate-scoped receipts, atomic CURRENT pointer, layered
+   validator, --authoritative-convergence with ≥2 distinct-PID/time
+   same-candidate receipts, and the two-phase attestation binding
+   receipt hash to final exit 0. Failure facts ratified in the
+   OD-P1-UX-01-R14 amendment (including the then-inconsistent
+   RUN_RECORD flagged/final PASS narrative of the interrupted
+   execution).
+7. **NO product code changed** — all product guarantees of R0-R13
    hold.
 
 ## The negative validator runs (OD-P1-UX-01-R14)

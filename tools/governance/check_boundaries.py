@@ -376,6 +376,15 @@ def main() -> int:
             "chore: mechanize LOCAL-P1-UX-PARITY-01-R14 evidence receipts",
             "docs: correct LOCAL-P1-UX-PARITY-01-R14 evidence claims",
             "chore: finalize LOCAL-P1-UX-PARITY-01-R14 evidence candidate",
+            # R14 ONE-TIME Owner-authorized 5th commit (2026-11-27,
+            # subject dictated VERBATIM by the Owner): governance tools,
+            # rule tests, and governance/evidence docs ONLY — no product
+            # code. NON-PRECEDENT; this entry lands IN the same commit
+            # (landing-time allowlisting, the disclosed pattern). It
+            # scopes receipt verification to the current run (the
+            # second R14 flow execution honestly failed on the
+            # preserved pre-repair receipt's stale artifact hashes).
+            "fix: scope LOCAL-P1-UX-PARITY-01-R14 receipt verification to current run",
         }
         for subject in history:
             if subject and subject not in allowed:

@@ -15,9 +15,16 @@ and the RUN_RECORD red/green tokens are cross-checked against them —
 a narrative-only red/green claim can never validate again. R14
 (OD-P1-UX-01-R14) extends the flagged mode: vitest counts are
 cross-checked from BOTH raw summary lines (`Test Files` / `Tests`)
-against the RUN_RECORD "N tests / M files" token, and the immutable
-per-run receipts/ directory is required with every receipt's
-candidate and artifact summary hashes verified against disk.
+against the RUN_RECORD "N tests / M files" token. Receipts are
+SCOPED BY CANDIDATE (amended by the one-time 5th R14 commit): every
+receipt is internal-integrity-checked (schema, candidate format,
+filename↔started/PID, time ordering, exit-code field, steps/
+validators, hash format); only the receipt named by the atomic
+`receipts/CURRENT` pointer is disk-hash verified, in the
+--authoritative-convergence mode, which also requires >=2
+successful current-candidate receipts with distinct server_pid and
+started_utc and verifies every attestation's receipt-hash binding.
+An empty receipts directory cannot pass authoritative mode.
 """
 from __future__ import annotations
 
@@ -92,7 +99,10 @@ def run_dir(tmp_path):
     (run / "logs" / "vitest.stdout").write_text(
         " Test Files  10 passed (10)\n"
         "      Tests  101 passed (101)\n")
-    # R14: receipts/ (immutable per-run receipts; empty is valid)
+    # R14: receipts/ with a preserved HISTORICAL (pre-repair,
+    # different-candidate) receipt is added at the END of the fixture
+    # (after RUN_RECORD.md/commands.txt exist) — internal-integrity
+    # valid, never disk-compared, never counted toward this candidate
     (run / "receipts").mkdir()
     (run / "screenshots" / "qa-home-1280.png").write_bytes(b"PNG")
     (run / "screenshots_inventory.txt").write_text("qa-home-1280.png\n")
@@ -122,6 +132,8 @@ def run_dir(tmp_path):
         "- vitest: 101 tests / 10 files\n"
         "| server lifecycle | — | PID 42424; health 200; kill 0; "
         "**wait 143** (real child wait, SIGTERM); pgrep 1 |\n")
+    _make_receipt(run, "run-20261126T000000Z-1111.json", "b" * 40,
+                  "20261126T000000Z", 1111, exit_key="total_exit_code")
     return run
 
 
@@ -432,59 +444,233 @@ def test_flagged_vitest_raw_tests_line_missing_fails(run_dir):
     assert any("'Tests  N passed (N)'" in f for f in fails)
 
 
-# ---- R14: immutable receipts (OD-P1-UX-01-R14 clause D) ----------------
+# ---- R14: immutable receipts, scoped by candidate (OD-P1-UX-01-R14
+# ---- clause D as amended by the one-time 5th commit) -------------------
 
-def _write_receipt(run_dir, candidate=None, hashes=None):
+def _make_receipt(run_dir, name, cand, started, pid,
+                  exit_key="exit_code_at_receipt_write", exit_value=0,
+                  hashes=None, ended=None):
     import hashlib as _h
-    record = (run_dir / "RUN_RECORD.md").read_bytes()
-    real = {name: _h.sha256((run_dir / name).read_bytes()).hexdigest()
-            for name in ("RUN_RECORD.md", "commands.txt")}
+    real = {n: _h.sha256((run_dir / n).read_bytes()).hexdigest()
+            for n in ("RUN_RECORD.md", "commands.txt")}
     receipt = {
-        "candidate": candidate or CAND,
-        "started_utc": "20261127T000000Z",
-        "ended_utc": "20261127T000500Z",
-        "server_pid": 4242,
-        "runner_pid": 4243,
-        "total_exit_code": 0,
-        "steps": {},
+        "candidate": cand,
+        "started_utc": started,
+        "ended_utc": ended or started,
+        "server_pid": pid,
+        "runner_pid": pid + 1,
+        exit_key: exit_value,
+        "steps": {"git_diff_check": 0},
         "validators": {"check_evidence": 0},
         "artifact_sha256": hashes if hashes is not None else real,
     }
-    (run_dir / "receipts" / "run-20261127T000000Z-4242.json").write_text(
+    (run_dir / "receipts" / name).write_text(
         __import__("json").dumps(receipt, indent=2) + "\n")
 
 
-def test_flagged_empty_receipts_dir_passes(run_dir):
+def _make_attestation(run_dir, receipt_name, final_exit=0,
+                      receipt_sha=None):
+    import hashlib as _h
+    rfile = run_dir / "receipts" / receipt_name
+    att = {
+        "receipt": receipt_name,
+        "receipt_sha256": receipt_sha or _h.sha256(
+            rfile.read_bytes()).hexdigest(),
+        "final_validator": "check_evidence_authoritative",
+        "final_exit_code": final_exit,
+        "written_utc": "20261127T010000Z",
+    }
+    (run_dir / "receipts" / "attestation-20261127T010000Z-9999.json") \
+        .write_text(__import__("json").dumps(att, indent=2) + "\n")
+
+
+def _set_current(run_dir, receipt_name):
+    (run_dir / "receipts" / "CURRENT").write_text(receipt_name + "\n")
+
+
+def test_battery_mode_empty_receipts_dir_passes(run_dir):
+    # rewritten (5th commit): the battery flagged mode only checks
+    # internal integrity of receipts PRESENT — an empty dir passes it
+    for stale in (run_dir / "receipts").glob("*"):
+        stale.unlink()
     assert check_evidence.check_run(run_dir, CAND,
                                     require_red_green=True) == []
 
 
+def test_authoritative_empty_receipts_dir_fails(run_dir):
+    # an empty receipts directory can NEVER pass authoritative mode
+    for stale in (run_dir / "receipts").glob("*"):
+        stale.unlink()
+    fails = check_evidence.check_run(run_dir, CAND, authoritative=True)
+    assert any("authoritative convergence needs >=2" in f for f in fails)
+
+
 def test_flagged_missing_receipts_dir_fails(run_dir):
-    (run_dir / "receipts").rmdir()
+    import shutil as _sh
+    _sh.rmtree(run_dir / "receipts")
     fails = check_evidence.check_run(run_dir, CAND, require_red_green=True)
     assert any("receipts/ directory missing" in f for f in fails)
 
 
-def test_flagged_receipt_candidate_mismatch_fails(run_dir):
-    _write_receipt(run_dir, candidate="c" * 40)
-    fails = check_evidence.check_run(run_dir, CAND, require_red_green=True)
-    assert any("candidate" in f and "'cccc" in f for f in fails)
+def test_battery_mode_historical_receipt_preserved(run_dir):
+    # the fixture's preserved pre-repair (different-candidate) receipt
+    # passes internal integrity in the battery mode; it is NEVER
+    # disk-compared and never counts toward this candidate
+    assert check_evidence.check_run(run_dir, CAND,
+                                    require_red_green=True) == []
 
 
-def test_flagged_receipt_hash_mismatch_fails(run_dir):
-    real = (run_dir / "RUN_RECORD.md").read_bytes()
-    _write_receipt(run_dir, hashes={
-        "RUN_RECORD.md": "d" * 64,
-        "commands.txt": __import__("hashlib").sha256(
-            (run_dir / "commands.txt").read_bytes()).hexdigest(),
-    })
-    assert (run_dir / "RUN_RECORD.md").read_bytes() == real
-    fails = check_evidence.check_run(run_dir, CAND, require_red_green=True)
-    assert any("digest mismatch for RUN_RECORD.md" in f for f in fails)
+def _two_valid_receipts(run_dir):
+    _make_receipt(run_dir, "run-20261127T010000Z-5001.json", CAND,
+                  "20261127T010000Z", 5001)
+    _make_receipt(run_dir, "run-20261127T020000Z-5002.json", CAND,
+                  "20261127T020000Z", 5002)
 
 
-def test_flagged_receipt_missing_artifact_fails(run_dir):
-    _write_receipt(run_dir, hashes={"logs/pytest.stdout": "e" * 64})
+def test_authoritative_two_valid_receipts_pass(run_dir):
+    # 2 same-candidate distinct-PID/time receipts + CURRENT → PASS,
+    # with the preserved historical (different-candidate) receipt
+    # neither disk-compared nor counted
+    _two_valid_receipts(run_dir)
+    _set_current(run_dir, "run-20261127T020000Z-5002.json")
+    assert check_evidence.check_run(run_dir, CAND, authoritative=True) == []
+
+
+def test_authoritative_requires_current_pointer(run_dir):
+    _two_valid_receipts(run_dir)
+    fails = check_evidence.check_run(run_dir, CAND, authoritative=True)
+    assert any("receipts/CURRENT pointer missing" in f for f in fails)
+
+
+def test_authoritative_current_receipt_candidate_mismatch_fails(run_dir):
+    _two_valid_receipts(run_dir)
+    _set_current(run_dir, "run-20261127T020000Z-5002.json")
+    (run_dir / "receipts" / "run-20261127T020000Z-5002.json").write_text(
+        __import__("json").dumps({
+            "candidate": "c" * 40,
+            "started_utc": "20261127T020000Z",
+            "ended_utc": "20261127T020000Z",
+            "server_pid": 5002,
+            "runner_pid": 5003,
+            "exit_code_at_receipt_write": 0,
+            "steps": {"s": 0},
+            "validators": {"v": 0},
+            "artifact_sha256": {"RUN_RECORD.md": "a" * 64},
+        }, indent=2) + "\n")
+    fails = check_evidence.check_run(run_dir, CAND, authoritative=True)
+    assert any("CURRENT receipt candidate" in f and "cccc" in f
+               for f in fails)
+
+
+def test_authoritative_current_receipt_disk_hash_mismatch_fails(run_dir):
+    _two_valid_receipts(run_dir)
+    _set_current(run_dir, "run-20261127T020000Z-5002.json")
+    (run_dir / "RUN_RECORD.md").write_text("# rewritten after the receipt\n")
+    fails = check_evidence.check_run(run_dir, CAND, authoritative=True)
+    assert any("CURRENT receipt digest mismatch for RUN_RECORD.md" in f
+               for f in fails)
+
+
+def test_authoritative_current_receipt_missing_artifact_fails(run_dir):
+    import hashlib as _h
+    _make_receipt(run_dir, "run-20261127T010000Z-5001.json", CAND,
+                  "20261127T010000Z", 5001)
+    _make_receipt(run_dir, "run-20261127T020000Z-5002.json", CAND,
+                  "20261127T020000Z", 5002,
+                  hashes={"logs/pytest.stdout": _h.sha256(
+                      (run_dir / "logs" / "pytest.stdout")
+                      .read_bytes()).hexdigest()})
+    _set_current(run_dir, "run-20261127T020000Z-5002.json")
     (run_dir / "logs" / "pytest.stdout").unlink()
+    fails = check_evidence.check_run(run_dir, CAND, authoritative=True)
+    assert any("CURRENT receipt names a missing artifact" in f
+               for f in fails)
+
+
+def test_authoritative_convergence_needs_two_receipts(run_dir):
+    _make_receipt(run_dir, "run-20261127T010000Z-5001.json", CAND,
+                  "20261127T010000Z", 5001)
+    _set_current(run_dir, "run-20261127T010000Z-5001.json")
+    fails = check_evidence.check_run(run_dir, CAND, authoritative=True)
+    assert any("needs >=2 successful receipts" in f and "found 1" in f
+               for f in fails)
+
+
+def test_authoritative_convergence_distinct_pid_required(run_dir):
+    _make_receipt(run_dir, "run-20261127T010000Z-5001.json", CAND,
+                  "20261127T010000Z", 5001)
+    _make_receipt(run_dir, "run-20261127T020000Z-5001.json", CAND,
+                  "20261127T020000Z", 5001)
+    _set_current(run_dir, "run-20261127T020000Z-5001.json")
+    fails = check_evidence.check_run(run_dir, CAND, authoritative=True)
+    assert any("share a server_pid" in f for f in fails)
+
+
+def test_authoritative_convergence_distinct_started_required(run_dir):
+    _make_receipt(run_dir, "run-20261127T010000Z-5001.json", CAND,
+                  "20261127T010000Z", 5001)
+    _make_receipt(run_dir, "run-20261127T010000Z-5002.json", CAND,
+                  "20261127T010000Z", 5002)
+    _set_current(run_dir, "run-20261127T010000Z-5002.json")
+    fails = check_evidence.check_run(run_dir, CAND, authoritative=True)
+    assert any("share a started_utc" in f for f in fails)
+
+
+def test_receipt_filename_pid_mismatch_fails(run_dir):
+    # filename says 1111, body says 2222 — internal integrity fails in
+    # the battery mode already
+    _make_receipt(run_dir, "run-20261127T030000Z-1111.json", CAND,
+                  "20261127T030000Z", 2222)
     fails = check_evidence.check_run(run_dir, CAND, require_red_green=True)
-    assert any("names a missing artifact" in f for f in fails)
+    assert any("filename pid != recorded server_pid" in f for f in fails)
+
+
+def test_receipt_time_order_fails(run_dir):
+    _make_receipt(run_dir, "run-20261127T040000Z-6001.json", CAND,
+                  "20261127T040000Z", 6001,
+                  ended="20261127T030000Z")
+    fails = check_evidence.check_run(run_dir, CAND, require_red_green=True)
+    assert any("time fields missing or not ordered" in f for f in fails)
+
+
+def test_receipt_sha256_format_fails(run_dir):
+    _make_receipt(run_dir, "run-20261127T050000Z-6002.json", CAND,
+                  "20261127T050000Z", 6002,
+                  hashes={"RUN_RECORD.md": "zz-not-hex"})
+    fails = check_evidence.check_run(run_dir, CAND, require_red_green=True)
+    assert any("artifact hash for RUN_RECORD.md is not 64-hex" in f
+               for f in fails)
+
+
+def test_old_receipt_exit_key_total_exit_code_accepted(run_dir):
+    # the preserved d098cc0-era receipt uses total_exit_code — the
+    # internal check accepts the legacy key
+    _make_receipt(run_dir, "run-20261127T060000Z-6003.json", CAND,
+                  "20261127T060000Z", 6003, exit_key="total_exit_code")
+    assert check_evidence.check_run(run_dir, CAND,
+                                    require_red_green=True) == []
+
+
+def test_attestation_binding_ok_and_verified(run_dir):
+    _two_valid_receipts(run_dir)
+    _set_current(run_dir, "run-20261127T020000Z-5002.json")
+    _make_attestation(run_dir, "run-20261127T010000Z-5001.json")
+    assert check_evidence.check_run(run_dir, CAND, authoritative=True) == []
+
+
+def test_attestation_receipt_hash_mismatch_fails(run_dir):
+    _two_valid_receipts(run_dir)
+    _set_current(run_dir, "run-20261127T020000Z-5002.json")
+    _make_attestation(run_dir, "run-20261127T010000Z-5001.json",
+                      receipt_sha="f" * 64)
+    fails = check_evidence.check_run(run_dir, CAND, authoritative=True)
+    assert any("receipt-hash binding mismatch" in f for f in fails)
+
+
+def test_attestation_final_exit_nonzero_fails(run_dir):
+    _two_valid_receipts(run_dir)
+    _set_current(run_dir, "run-20261127T020000Z-5002.json")
+    _make_attestation(run_dir, "run-20261127T010000Z-5001.json",
+                      final_exit=1)
+    fails = check_evidence.check_run(run_dir, CAND, authoritative=True)
+    assert any("final_exit_code != 0" in f for f in fails)

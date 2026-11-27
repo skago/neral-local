@@ -18,9 +18,14 @@ validating unchanged.
 
 R14 (OD-P1-UX-01-R14) extends the flagged mode: vitest counts are
 cross-checked from BOTH raw summary lines against the RUN_RECORD
-"N tests / M files" token, and the immutable per-run receipts/
-directory is required with every receipt's candidate and artifact
-summary hashes verified against disk.
+"N tests / M files" token, and receipts/ is required with LAYERED
+validation (amended by the one-time 5th R14 commit): every receipt
+is internal-integrity-checked; only the receipt named by the atomic
+`receipts/CURRENT` pointer gets disk-hash verification, and only in
+the --authoritative-convergence mode, which also requires >=2
+successful receipts for the current candidate (distinct server_pid
+and started_utc) and verifies every attestation's receipt-hash
+binding.
 
 Usage:
     python tools/governance/check_evidence.py RUN_DIR CANDIDATE_SHA \
@@ -109,11 +114,21 @@ VITEST_FILES_RE = re.compile(r"Test Files\s+(\d+) passed \((\d+)\)")
 VITEST_TESTS_RE = re.compile(r"Tests\s+(\d+) passed \((\d+)\)")
 VITEST_TOKEN_RE = re.compile(r"(\d+) tests / (\d+) files")
 
-# R14 (OD-P1-UX-01-R14 clause D): immutable per-run receipts. Flagged
-# mode requires the receipts/ directory and verifies the integrity of
-# EVERY receipt present (candidate agreement + artifact summary
-# hashes against disk). The runner never overwrites a receipt.
+# R14 (OD-P1-UX-01-R14 clause D, amended by the one-time 5th commit):
+# immutable per-run receipts, SCOPED BY CANDIDATE. Layered validation:
+# every receipt gets internal-integrity checks; ONLY the receipt
+# named by the ATOMIC `receipts/CURRENT` pointer gets item-by-item
+# disk-hash verification. --authoritative-convergence (implies
+# --require-red-green) additionally requires >=2 successful receipts
+# for the CURRENT candidate with distinct server_pid/started_utc and
+# verifies every attestation's receipt-hash binding. Receipts of
+# earlier candidates are superseded/pre-repair history and never
+# counted toward a newer candidate's convergence.
 RECEIPTS_DIR = "receipts"
+RECEIPT_NAME_RE = re.compile(r"^run-([0-9]{8}T[0-9]{6}Z)-(\d+)\.json$")
+SHA256_FORMAT_RE = re.compile(r"^[0-9a-f]{64}$")
+RECEIPT_EXIT_KEY_NEW = "exit_code_at_receipt_write"
+RECEIPT_EXIT_KEY_OLD = "total_exit_code"
 
 # mandatory exit files named explicitly by the Owner (R10 recorded
 # kill/wait/pgrep only as prose in commands.txt — no longer acceptable)
@@ -135,7 +150,8 @@ def _is_summary_line(line: str) -> bool:
 
 
 def check_run(run_dir: Path, candidate_sha: str,
-              require_red_green: bool = False) -> list[str]:
+              require_red_green: bool = False,
+              authoritative: bool = False) -> list[str]:
     fails: list[str] = []
 
     def need(cond: bool, msg: str) -> None:
@@ -146,6 +162,10 @@ def check_run(run_dir: Path, candidate_sha: str,
     need(run.is_dir(), f"run dir missing: {run}")
     if fails:
         return fails
+
+    # authoritative convergence mode implies the flagged requirements
+    if authoritative:
+        require_red_green = True
 
     required_commands = REQUIRED_COMMANDS \
         + (RED_GREEN_COMMANDS if require_red_green else ())
@@ -375,15 +395,21 @@ def check_run(run_dir: Path, candidate_sha: str,
                      f"{got[0]} tests / {got[1]} files, vitest.stdout "
                      f"records {tests_v} tests / {files_v} files")
 
-        # --- R14 --require-red-green: immutable per-run receipts ------
-        # --- (clause D): the receipts/ directory must exist and every
-        # --- receipt present must agree with the candidate and with
-        # --- the on-disk artifact summary hashes it names
+        # --- R14 receipts (amended by the one-time 5th commit): --------
+        # --- LAYERED. Internal integrity for EVERY receipt (schema,
+        # --- candidate FORMAT, filename↔started/PID, time ordering,
+        # --- exit-code field, steps/validators, hash FORMAT); disk-hash
+        # --- verification ONLY for the CURRENT-pointed receipt, and
+        # --- only in --authoritative-convergence mode (which also
+        # --- requires >=2 distinct-PID/time same-candidate receipts
+        # --- and verifies attestations). An empty receipts dir cannot
+        # --- pass authoritative mode.
         if require_red_green:
             receipts = run / RECEIPTS_DIR
             need(receipts.is_dir(), f"{RECEIPTS_DIR}/ directory missing")
+            entries: list[tuple[str, dict]] = []
             if receipts.is_dir():
-                for receipt_path in sorted(receipts.glob("*.json")):
+                for receipt_path in sorted(receipts.glob("run-*.json")):
                     try:
                         receipt = json.loads(
                             receipt_path.read_text(encoding="utf-8",
@@ -397,31 +423,169 @@ def check_run(run_dir: Path, candidate_sha: str,
                                      f"a JSON object")
                         continue
                     rc = receipt.get("candidate")
-                    need(rc == candidate_sha,
-                         f"receipt {receipt_path.name} candidate "
-                         f"{rc!r} != candidate {candidate_sha!r}")
-                    for key in ("started_utc", "ended_utc", "server_pid",
-                                "total_exit_code"):
-                        need(key in receipt,
-                             f"receipt {receipt_path.name} missing {key}")
+                    need(isinstance(rc, str)
+                         and bool(re.fullmatch(r"[0-9a-f]{40}", rc)),
+                         f"receipt {receipt_path.name} candidate field is "
+                         f"not a 40-hex commit id: {rc!r}")
+                    m = RECEIPT_NAME_RE.match(receipt_path.name)
+                    need(m is not None,
+                         f"receipt {receipt_path.name} filename is not "
+                         f"run-<UTC>-<pid>.json")
+                    if m is not None:
+                        need(m.group(1) == str(receipt.get("started_utc")),
+                             f"receipt {receipt_path.name} filename "
+                             f"started_utc != recorded started_utc")
+                        need(m.group(2) == str(receipt.get("server_pid")),
+                             f"receipt {receipt_path.name} filename pid "
+                             f"!= recorded server_pid")
+                    started = receipt.get("started_utc")
+                    ended = receipt.get("ended_utc")
+                    need(isinstance(started, str) and isinstance(ended, str)
+                         and bool(started) and ended >= started
+                         and len(started) == 16 and len(ended) == 16,
+                         f"receipt {receipt_path.name} time fields "
+                         f"missing or not ordered (ended >= started)")
+                    exit_key = (RECEIPT_EXIT_KEY_NEW
+                                if RECEIPT_EXIT_KEY_NEW in receipt
+                                else RECEIPT_EXIT_KEY_OLD)
+                    need(isinstance(receipt.get(exit_key), int),
+                         f"receipt {receipt_path.name} missing numeric "
+                         f"{exit_key}")
+                    steps = receipt.get("steps")
+                    need(isinstance(steps, dict) and len(steps) > 0,
+                         f"receipt {receipt_path.name} has no steps map")
+                    rvals = receipt.get("validators")
+                    need(isinstance(rvals, dict) and len(rvals) > 0,
+                         f"receipt {receipt_path.name} has no validators "
+                         f"map")
                     hashes = receipt.get("artifact_sha256")
                     if not isinstance(hashes, dict) or not hashes:
                         fails.append(f"receipt {receipt_path.name} has no "
                                      f"artifact_sha256 summary")
                         continue
                     for name, digest in hashes.items():
-                        target = run / name
-                        if not target.is_file():
-                            fails.append(f"receipt {receipt_path.name} "
-                                         f"names a missing artifact: "
-                                         f"{name}")
-                            continue
-                        actual = hashlib.sha256(
-                            target.read_bytes()).hexdigest()
-                        need(actual == digest,
-                             f"receipt {receipt_path.name} digest "
-                             f"mismatch for {name}: recorded {digest}, "
-                             f"actual {actual}")
+                        need(isinstance(digest, str)
+                             and bool(SHA256_FORMAT_RE.match(digest)),
+                             f"receipt {receipt_path.name} artifact hash "
+                             f"for {name} is not 64-hex")
+                    entries.append((receipt_path.name, receipt))
+                starts = [r.get("started_utc") for _, r in entries]
+                need(len(starts) == len(set(starts)),
+                     "receipts share a duplicate started_utc")
+                need(starts == sorted(starts),
+                     "receipts are not in started_utc order")
+
+            # --- attestations: verify EVERY binding, whenever present
+            if receipts.is_dir():
+                for att_path in sorted(receipts.glob("attestation-*.json")):
+                    try:
+                        att = json.loads(
+                            att_path.read_text(encoding="utf-8",
+                                               errors="replace"))
+                    except ValueError as exc:
+                        fails.append(f"attestation {att_path.name} is not "
+                                     f"valid JSON: {exc}")
+                        continue
+                    if not isinstance(att, dict):
+                        fails.append(f"attestation {att_path.name} is not "
+                                     f"a JSON object")
+                        continue
+                    for key in ("receipt", "receipt_sha256",
+                                "final_exit_code"):
+                        need(key in att,
+                             f"attestation {att_path.name} missing {key}")
+                    rname = att.get("receipt")
+                    rfile = receipts / str(rname) if rname else None
+                    if not rname or not isinstance(rfile, Path) \
+                            or not rfile.is_file():
+                        fails.append(f"attestation {att_path.name} names "
+                                     f"a missing receipt: {rname!r}")
+                        continue
+                    actual = hashlib.sha256(
+                        rfile.read_bytes()).hexdigest()
+                    need(actual == att.get("receipt_sha256"),
+                         f"attestation {att_path.name} receipt-hash "
+                         f"binding mismatch for {rname}: attested "
+                         f"{att.get('receipt_sha256')!r}, actual {actual}")
+                    need(att.get("final_exit_code") == 0,
+                         f"attestation {att_path.name} final_exit_code "
+                         f"!= 0")
+
+            # --- authoritative convergence mode ---------------------------
+            if authoritative:
+                same = [r for _, r in entries
+                        if r.get("candidate") == candidate_sha
+                        and r.get(RECEIPT_EXIT_KEY_NEW,
+                                  r.get(RECEIPT_EXIT_KEY_OLD)) == 0]
+                need(len(same) >= 2,
+                     f"authoritative convergence needs >=2 successful "
+                     f"receipts for candidate {candidate_sha[:7]}, found "
+                     f"{len(same)} (an empty or single-receipt directory "
+                     f"cannot pass authoritative mode)")
+                if len(same) >= 2:
+                    pids = {str(r.get("server_pid")) for r in same}
+                    suts = {r.get("started_utc") for r in same}
+                    need(len(pids) == len(same),
+                         "convergence receipts share a server_pid")
+                    need(len(suts) == len(same),
+                         "convergence receipts share a started_utc")
+                pointer = receipts / "CURRENT"
+                need(pointer.is_file() and not pointer.is_symlink(),
+                     "receipts/CURRENT pointer missing (must be a plain "
+                     "file, no .json extension)")
+                if pointer.is_file():
+                    cname = pointer.read_text(
+                        encoding="utf-8", errors="replace").strip()
+                    need(bool(cname) and cname.endswith(".json"),
+                         "CURRENT pointer does not name a receipt")
+                    cur = receipts / cname if cname else None
+                    need(cur is not None and cur.is_file(),
+                         f"CURRENT points to a missing receipt: {cname!r}")
+                    crec = None
+                    for pname, r in entries:
+                        if pname == cname:
+                            crec = r
+                            break
+                    if cur is not None and cur.is_file() and crec is None \
+                            and cname:
+                        try:
+                            crec = json.loads(cur.read_text(
+                                encoding="utf-8", errors="replace"))
+                        except ValueError:
+                            crec = None
+                    if cur is not None and cur.is_file():
+                        need(isinstance(crec, dict),
+                             f"CURRENT receipt {cname!r} is not a JSON "
+                             f"object")
+                        if isinstance(crec, dict):
+                            need(crec.get("candidate") == candidate_sha,
+                                 f"CURRENT receipt candidate "
+                                 f"{crec.get('candidate')!r} != current "
+                                 f"candidate {candidate_sha[:7]}")
+                            cexit = (crec.get(RECEIPT_EXIT_KEY_NEW)
+                                     if RECEIPT_EXIT_KEY_NEW in crec
+                                     else crec.get(RECEIPT_EXIT_KEY_OLD))
+                            need(cexit == 0,
+                                 f"CURRENT receipt exit code is "
+                                 f"{cexit!r}, must be 0")
+                            chashes = crec.get("artifact_sha256")
+                            if not isinstance(chashes, dict) or not chashes:
+                                fails.append("CURRENT receipt has no "
+                                             "artifact_sha256 summary")
+                            else:
+                                for name, digest in chashes.items():
+                                    target = run / name
+                                    if not target.is_file():
+                                        fails.append(f"CURRENT receipt "
+                                                     f"names a missing "
+                                                     f"artifact: {name}")
+                                        continue
+                                    actual = hashlib.sha256(
+                                        target.read_bytes()).hexdigest()
+                                    need(actual == digest,
+                                         f"CURRENT receipt digest mismatch "
+                                         f"for {name}: recorded {digest}, "
+                                         f"actual {actual}")
 
     # --- sha256.txt entries must match the files they name -------------
     sha_txt = run / "sha256.txt"
@@ -502,13 +666,18 @@ def check_run(run_dir: Path, candidate_sha: str,
 
 def main(argv: list[str]) -> int:
     require_red_green = "--require-red-green" in argv
-    args = [a for a in argv[1:] if a != "--require-red-green"]
+    authoritative = "--authoritative-convergence" in argv
+    args = [a for a in argv[1:]
+            if a not in ("--require-red-green",
+                         "--authoritative-convergence")]
     if len(args) != 2:
         print("usage: check_evidence.py RUN_DIR CANDIDATE_SHA "
-              "[--require-red-green]", file=sys.stderr)
+              "[--require-red-green] [--authoritative-convergence]",
+              file=sys.stderr)
         return 2
     fails = check_run(Path(args[0]), args[1].strip(),
-                      require_red_green=require_red_green)
+                      require_red_green=require_red_green,
+                      authoritative=authoritative)
     if fails:
         for f in fails:
             print(f"FAIL: {f}")
@@ -516,7 +685,10 @@ def main(argv: list[str]) -> int:
         return 1
     print("PASS: evidence structure, command truth, exits, "
           "SHAs, inventory, and QA result all agree"
-          + (" (red/green raw logs included)" if require_red_green else ""))
+          + (" (red/green raw logs included)" if require_red_green
+             and not authoritative else "")
+          + (" (authoritative convergence: receipts layered-verified)"
+             if authoritative else ""))
     return 0
 
 
