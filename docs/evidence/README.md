@@ -78,3 +78,32 @@ unchanged. The durable correction lives in OD-P1-UX-01-R11, the R11
 RUN_RECORD, and this file. Run
 `git log --format='%H %s' 9bd1e9715c1c11085ab2bff1c0040f4d33399023..75c8404217f3f62ee7af02dc8277cf71fc21554c`
 for the verbatim truth.
+
+## R12: the RUN_RECORD narrative is cross-checked (OD-P1-UX-01-R12)
+
+Since R12, `check_evidence.py` no longer validates only structure and
+raw artifacts: it parses the candidate SHA and the server-lifecycle
+values (PID, health, kill, wait, pgrep) OUT of `RUN_RECORD.md` and
+compares each against the corresponding raw file
+(`logs/qa_server.pid`, `logs/qa_server.health.code`, `logs/
+qa_server.kill.exit`, `logs/qa_server.wait.exit`,
+`logs/qa_server.pgrep.exit`). A missing token or ANY disagreement is a
+validator failure — because R11 shipped a RUN_RECORD whose narrative
+did not match its own recorded evidence.
+
+## ERRATUM (2026-11-27, recorded in R12): the R11 narrative
+
+Two corrections to the R11 evidence narrative, recorded here and in
+OD-P1-UX-01-R12:
+
+1. The R11 commit message and RUN_RECORD described the 7th subject as
+   "its own allowlist pre-add". That was inaccurate: the allowlist
+   entry for the 7th subject was added IN the same commit as the fix it
+   authorizes — a landing-time allowlisting, NOT a pre-registration.
+   The Owner accepted the 7th commit as a one-time, non-precedent
+   deviation and directed this correction.
+2. The R11 RUN_RECORD's verification table states server `PID 74189`;
+   the raw artifact `logs/qa_server.pid` in the same run directory
+   records `74167`. The narrative value was wrong. The extended
+   validator now fails the R11 evidence directory with exactly that
+   mismatch, and the R12 format cannot reproduce it.
