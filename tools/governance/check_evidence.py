@@ -16,6 +16,12 @@ candidate), and cross-checks the RUN_RECORD red/green tokens against
 those raw logs. Flag-gated: without it the R11/R12 directories keep
 validating unchanged.
 
+R14 (OD-P1-UX-01-R14) extends the flagged mode: vitest counts are
+cross-checked from BOTH raw summary lines against the RUN_RECORD
+"N tests / M files" token, and the immutable per-run receipts/
+directory is required with every receipt's candidate and artifact
+summary hashes verified against disk.
+
 Usage:
     python tools/governance/check_evidence.py RUN_DIR CANDIDATE_SHA \
         [--require-red-green]
@@ -94,6 +100,20 @@ RED_TOKEN_RE = re.compile(
     r"R11-red pytest:\s*(\d+) failed / (\d+) passed \(exit (\d+)\)")
 GREEN_TOKEN_RE = re.compile(
     r"candidate-green pytest:\s*(\d+)/(\d+) passed \(exit (\d+)\)")
+
+# R14 (OD-P1-UX-01-R14 clause B): vitest counts are AMBIGUOUS as prose —
+# the raw stdout carries TWO summary lines and the RUN_RECORD must
+# carry both values ("N tests / M files"); the validator parses both
+# from the raw vitest.stdout and cross-checks the token.
+VITEST_FILES_RE = re.compile(r"Test Files\s+(\d+) passed \((\d+)\)")
+VITEST_TESTS_RE = re.compile(r"Tests\s+(\d+) passed \((\d+)\)")
+VITEST_TOKEN_RE = re.compile(r"(\d+) tests / (\d+) files")
+
+# R14 (OD-P1-UX-01-R14 clause D): immutable per-run receipts. Flagged
+# mode requires the receipts/ directory and verifies the integrity of
+# EVERY receipt present (candidate agreement + artifact summary
+# hashes against disk). The runner never overwrites a receipt.
+RECEIPTS_DIR = "receipts"
 
 # mandatory exit files named explicitly by the Owner (R10 recorded
 # kill/wait/pgrep only as prose in commands.txt — no longer acceptable)
@@ -312,6 +332,96 @@ def check_run(run_dir: Path, candidate_sha: str,
                      f"record {green_count if green_count is not None else '?'} "
                      f"passed (exit "
                      f"{green_exit_v if green_exit_v is not None else '?'})")
+
+        # --- R14 --require-red-green: vitest counts are ambiguous as
+        # --- prose; BOTH raw lines are parsed and the RUN_RECORD
+        # --- "N tests / M files" token is cross-checked (clause B)
+        if require_red_green:
+            vout = logs / "vitest.stdout"
+            files_v = tests_v = None
+            if vout.is_file():
+                vtext = vout.read_text(encoding="utf-8", errors="replace")
+                m = VITEST_FILES_RE.search(vtext)
+                if m is not None:
+                    files_v = int(m.group(1))
+                    need(int(m.group(2)) == files_v,
+                         "vitest stdout 'Test Files' line is not of the "
+                         "form 'N passed (N)'")
+                m = VITEST_TESTS_RE.search(vtext)
+                if m is not None:
+                    tests_v = int(m.group(1))
+                    need(int(m.group(2)) == tests_v,
+                         "vitest stdout 'Tests' line is not of the form "
+                         "'N passed (N)'")
+            need(files_v is not None,
+                 "vitest.stdout missing a parseable 'Test Files  N "
+                 "passed (N)' line")
+            need(tests_v is not None,
+                 "vitest.stdout missing a parseable 'Tests  N passed "
+                 "(N)' line")
+            m = VITEST_TOKEN_RE.search(text)
+            if m is None:
+                fails.append(
+                    "RUN_RECORD.md missing vitest 'N tests / M files' "
+                    "token")
+            elif files_v is None or tests_v is None:
+                fails.append(
+                    "vitest token unverifiable: raw vitest summary "
+                    "lines unparsable")
+            else:
+                got = (int(m.group(1)), int(m.group(2)))
+                need(got == (tests_v, files_v),
+                     f"vitest token mismatch: RUN_RECORD says "
+                     f"{got[0]} tests / {got[1]} files, vitest.stdout "
+                     f"records {tests_v} tests / {files_v} files")
+
+        # --- R14 --require-red-green: immutable per-run receipts ------
+        # --- (clause D): the receipts/ directory must exist and every
+        # --- receipt present must agree with the candidate and with
+        # --- the on-disk artifact summary hashes it names
+        if require_red_green:
+            receipts = run / RECEIPTS_DIR
+            need(receipts.is_dir(), f"{RECEIPTS_DIR}/ directory missing")
+            if receipts.is_dir():
+                for receipt_path in sorted(receipts.glob("*.json")):
+                    try:
+                        receipt = json.loads(
+                            receipt_path.read_text(encoding="utf-8",
+                                                   errors="replace"))
+                    except ValueError as exc:
+                        fails.append(f"receipt {receipt_path.name} is not "
+                                     f"valid JSON: {exc}")
+                        continue
+                    if not isinstance(receipt, dict):
+                        fails.append(f"receipt {receipt_path.name} is not "
+                                     f"a JSON object")
+                        continue
+                    rc = receipt.get("candidate")
+                    need(rc == candidate_sha,
+                         f"receipt {receipt_path.name} candidate "
+                         f"{rc!r} != candidate {candidate_sha!r}")
+                    for key in ("started_utc", "ended_utc", "server_pid",
+                                "total_exit_code"):
+                        need(key in receipt,
+                             f"receipt {receipt_path.name} missing {key}")
+                    hashes = receipt.get("artifact_sha256")
+                    if not isinstance(hashes, dict) or not hashes:
+                        fails.append(f"receipt {receipt_path.name} has no "
+                                     f"artifact_sha256 summary")
+                        continue
+                    for name, digest in hashes.items():
+                        target = run / name
+                        if not target.is_file():
+                            fails.append(f"receipt {receipt_path.name} "
+                                         f"names a missing artifact: "
+                                         f"{name}")
+                            continue
+                        actual = hashlib.sha256(
+                            target.read_bytes()).hexdigest()
+                        need(actual == digest,
+                             f"receipt {receipt_path.name} digest "
+                             f"mismatch for {name}: recorded {digest}, "
+                             f"actual {actual}")
 
     # --- sha256.txt entries must match the files they name -------------
     sha_txt = run / "sha256.txt"

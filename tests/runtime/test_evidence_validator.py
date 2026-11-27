@@ -12,7 +12,12 @@ agreement. R13 (OD-P1-UX-01-R13 clause C) adds the
 logs are REQUIRED (flag-gated), their counts and exits are enforced
 from the RAW files (12 failed / 2 passed exit 1; 14 passed exit 0),
 and the RUN_RECORD red/green tokens are cross-checked against them —
-a narrative-only red/green claim can never validate again.
+a narrative-only red/green claim can never validate again. R14
+(OD-P1-UX-01-R14) extends the flagged mode: vitest counts are
+cross-checked from BOTH raw summary lines (`Test Files` / `Tests`)
+against the RUN_RECORD "N tests / M files" token, and the immutable
+per-run receipts/ directory is required with every receipt's
+candidate and artifact summary hashes verified against disk.
 """
 from __future__ import annotations
 
@@ -83,6 +88,12 @@ def run_dir(tmp_path):
         "14 passed, 1 warning in 0.32s\n")
     (run / "logs" / "pytest_green.stderr").write_text("")
     (run / "logs" / "pytest_green.exit").write_text("0\n")
+    # R14: the RAW vitest summary carries BOTH lines
+    (run / "logs" / "vitest.stdout").write_text(
+        " Test Files  10 passed (10)\n"
+        "      Tests  101 passed (101)\n")
+    # R14: receipts/ (immutable per-run receipts; empty is valid)
+    (run / "receipts").mkdir()
     (run / "screenshots" / "qa-home-1280.png").write_bytes(b"PNG")
     (run / "screenshots_inventory.txt").write_text("qa-home-1280.png\n")
     (run / "qa_result.json").write_text(json.dumps({
@@ -108,6 +119,7 @@ def run_dir(tmp_path):
         "- R11-red pytest: 12 failed / 2 passed (exit 1) — detached "
         "worktree of the R11 candidate\n"
         "- candidate-green pytest: 14/14 passed (exit 0)\n"
+        "- vitest: 101 tests / 10 files\n"
         "| server lifecycle | — | PID 42424; health 200; kill 0; "
         "**wait 143** (real child wait, SIGTERM); pgrep 1 |\n")
     return run
@@ -278,6 +290,7 @@ RED_RECORD = ("# run record\n\n- candidate: `{cand}`\n"
               "- R11-red pytest: 12 failed / 2 passed (exit 1) — "
               "detached worktree of the R11 candidate\n"
               "- candidate-green pytest: 14/14 passed (exit 0)\n"
+              "- vitest: 101 tests / 10 files\n"
               "| server lifecycle | — | PID 42424; health 200; kill 0; "
               "**wait 143** (real child wait, SIGTERM); pgrep 1 |\n")
 
@@ -379,3 +392,99 @@ def test_flagged_requires_r11_sha_literal(run_dir):
                      "b" * 40))
     fails = check_evidence.check_run(run_dir, CAND, require_red_green=True)
     assert any(check_evidence.R11_CANDIDATE in f for f in fails)
+
+
+# ---- R14: vitest tests/files cross-check (OD-P1-UX-01-R14 clause B) ----
+
+def test_flagged_vitest_token_mismatch_fails(run_dir):
+    (run_dir / "RUN_RECORD.md").write_text(
+        RED_RECORD.replace("{cand}", CAND)
+        .replace("- vitest: 101 tests / 10 files",
+                 "- vitest: 100 tests / 10 files"))
+    fails = check_evidence.check_run(run_dir, CAND, require_red_green=True)
+    assert any("vitest token mismatch" in f and "100 tests" in f for f in fails)
+
+
+def test_flagged_vitest_token_missing_fails(run_dir):
+    text = RED_RECORD.replace("{cand}", CAND)
+    (run_dir / "RUN_RECORD.md").write_text(
+        text.replace("- vitest: 101 tests / 10 files\n", ""))
+    fails = check_evidence.check_run(run_dir, CAND, require_red_green=True)
+    assert any("missing vitest 'N tests / M files' token" in f
+               for f in fails)
+
+
+def test_flagged_vitest_raw_files_line_missing_fails(run_dir):
+    text = (run_dir / "logs" / "vitest.stdout").read_text()
+    (run_dir / "logs" / "vitest.stdout").write_text(
+        "\n".join(ln for ln in text.splitlines()
+                  if not ln.startswith(" Test Files")) + "\n")
+    fails = check_evidence.check_run(run_dir, CAND, require_red_green=True)
+    assert any("'Test Files  N passed (N)'" in f for f in fails)
+
+
+def test_flagged_vitest_raw_tests_line_missing_fails(run_dir):
+    text = (run_dir / "logs" / "vitest.stdout").read_text()
+    (run_dir / "logs" / "vitest.stdout").write_text(
+        "\n".join(ln for ln in text.splitlines()
+                  if "Tests" not in ln) + "\n")
+    fails = check_evidence.check_run(run_dir, CAND, require_red_green=True)
+    assert any("'Tests  N passed (N)'" in f for f in fails)
+
+
+# ---- R14: immutable receipts (OD-P1-UX-01-R14 clause D) ----------------
+
+def _write_receipt(run_dir, candidate=None, hashes=None):
+    import hashlib as _h
+    record = (run_dir / "RUN_RECORD.md").read_bytes()
+    real = {name: _h.sha256((run_dir / name).read_bytes()).hexdigest()
+            for name in ("RUN_RECORD.md", "commands.txt")}
+    receipt = {
+        "candidate": candidate or CAND,
+        "started_utc": "20261127T000000Z",
+        "ended_utc": "20261127T000500Z",
+        "server_pid": 4242,
+        "runner_pid": 4243,
+        "total_exit_code": 0,
+        "steps": {},
+        "validators": {"check_evidence": 0},
+        "artifact_sha256": hashes if hashes is not None else real,
+    }
+    (run_dir / "receipts" / "run-20261127T000000Z-4242.json").write_text(
+        __import__("json").dumps(receipt, indent=2) + "\n")
+
+
+def test_flagged_empty_receipts_dir_passes(run_dir):
+    assert check_evidence.check_run(run_dir, CAND,
+                                    require_red_green=True) == []
+
+
+def test_flagged_missing_receipts_dir_fails(run_dir):
+    (run_dir / "receipts").rmdir()
+    fails = check_evidence.check_run(run_dir, CAND, require_red_green=True)
+    assert any("receipts/ directory missing" in f for f in fails)
+
+
+def test_flagged_receipt_candidate_mismatch_fails(run_dir):
+    _write_receipt(run_dir, candidate="c" * 40)
+    fails = check_evidence.check_run(run_dir, CAND, require_red_green=True)
+    assert any("candidate" in f and "'cccc" in f for f in fails)
+
+
+def test_flagged_receipt_hash_mismatch_fails(run_dir):
+    real = (run_dir / "RUN_RECORD.md").read_bytes()
+    _write_receipt(run_dir, hashes={
+        "RUN_RECORD.md": "d" * 64,
+        "commands.txt": __import__("hashlib").sha256(
+            (run_dir / "commands.txt").read_bytes()).hexdigest(),
+    })
+    assert (run_dir / "RUN_RECORD.md").read_bytes() == real
+    fails = check_evidence.check_run(run_dir, CAND, require_red_green=True)
+    assert any("digest mismatch for RUN_RECORD.md" in f for f in fails)
+
+
+def test_flagged_receipt_missing_artifact_fails(run_dir):
+    _write_receipt(run_dir, hashes={"logs/pytest.stdout": "e" * 64})
+    (run_dir / "logs" / "pytest.stdout").unlink()
+    fails = check_evidence.check_run(run_dir, CAND, require_red_green=True)
+    assert any("names a missing artifact" in f for f in fails)
