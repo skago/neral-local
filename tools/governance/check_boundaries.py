@@ -341,6 +341,17 @@ def main() -> int:
             "test: prove LOCAL-P1-UX-PARITY-01-R12 production identity binding",
             "docs: correct LOCAL-P1-UX-PARITY-01-R12 evidence narrative",
             "chore: finalize LOCAL-P1-UX-PARITY-01-R12 evidence candidate",
+            # LOCAL-P1-UX-PARITY-01-R13 remediation subjects — TRUE
+            # pre-registration: these five entries land in the R13
+            # governance commit BEFORE any of the subjects is used
+            # (exact-string only, each used EXACTLY once, in this
+            # order — OD-P1-UX-01-R13; NO production code in any
+            # subject — evidence-auditability repair only)
+            "chore: authorize LOCAL-P1-UX-PARITY-01-R13 remediation",
+            "chore: mechanize LOCAL-P1-UX-PARITY-01-R13 evidence flow",
+            "test: prove LOCAL-P1-UX-PARITY-01-R13 receipt recovery identity",
+            "docs: index LOCAL-P1-UX-PARITY-01-R13 evidence format",
+            "chore: finalize LOCAL-P1-UX-PARITY-01-R13 evidence candidate",
         }
         for subject in history:
             if subject and subject not in allowed:

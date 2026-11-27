@@ -1001,3 +1001,119 @@ SaaS parity or Owner product acceptance.
    verification; NO commit after evidence; final worktree clean. The
    delivery report outputs `git log --format='%H %s' 35e257e..HEAD`
    verbatim.
+
+## OD-P1-UX-01-R13 — LOCAL-P1-UX-PARITY-01 R13 remediation contract (2026-11-27)
+
+Owner reviewed the R12 candidate
+`9e854248141012b93040495883c740b2dbf7ab1a` and ruled its EVIDENCE
+AUDITABILITY NEEDS_REPAIR. Three defects, none of them product
+behavior:
+
+1. NARRATIVE-ONLY RED/GREEN PROOF: the R12 RUN_RECORD's "Fail-on-R11
+   proof" section claims `tests/runtime/test_p1_ux_parity_r12.py`
+   fails on the R11 candidate `35e257e` with 12 failed / 2 passed, and
+   passes on R12 with 14/14 — but NO raw artifacts (command, stdout,
+   stderr, exit) of either run exist in the R12 evidence directory.
+   The claim is exactly the narrative-only evidence class the R12
+   validator was built to eliminate.
+2. NON-RE-RUNNABLE EVIDENCE FLOW: the R12 RUN_RECORD's mechanical
+   values (candidate SHA, PID, health, kill, wait, pgrep) were
+   hand-written prose that the validator could only check against raw
+   files AFTER the fact. The R12 DEPENDENCIES.md and diagnostics.txt
+   disclose the consequence: a fresh execution records a NEW server
+   PID while the frozen narrative keeps the OLD one, so the recorded
+   flow cannot be re-executed from zero to a validator PASS. The
+   R11 PID mismatch (74189 vs 74167) was born exactly this way.
+3. UNTESTED RECEIPT-RECOVERY IDENTITY: the §5.5 resume path commits
+   blob-reference events FROM THE RECEIPT (coordinator.resume,
+   `recovered_from_receipt: True`), but no test pins that the
+   recovered identity's provider_call_id equals the SAME event's
+   envelope key, nor that a wrong or null receipt provider_call_id
+   forms NO committed identity.
+
+Standing boundaries for R13: append-only; NO production code changes
+in any subject (this round repairs evidence auditability only); fake
+providers only; no real Provider/Ollama calls or cost; no external
+system tests; no packages/product-ui modification; no
+push/tag/release/deploy/remote; no Gate change; no claim of complete
+SaaS parity or Owner product acceptance.
+
+1. R13 is authorized with EXACTLY the following five subjects, each
+   used EXACTLY once, in this order (no combining, no reordering, no
+   duplicates, NO additional commit):
+   `chore: authorize LOCAL-P1-UX-PARITY-01-R13 remediation`;
+   `chore: mechanize LOCAL-P1-UX-PARITY-01-R13 evidence flow`;
+   `test: prove LOCAL-P1-UX-PARITY-01-R13 receipt recovery identity`;
+   `docs: index LOCAL-P1-UX-PARITY-01-R13 evidence format`;
+   `chore: finalize LOCAL-P1-UX-PARITY-01-R13 evidence candidate`.
+   TRUE pre-registration: these entries are allowlisted in THIS
+   governance commit (docs/governance/OWNER_DECISIONS.md and
+   tools/governance/check_boundaries.py) BEFORE any subject is used.
+   Allocation: subject 1 carries the OD record and the allowlist
+   pre-add only; subject 2 carries the governance tooling
+   (tools/governance/run_evidence_r13.py, the
+   tools/governance/check_evidence.py --require-red-green extension)
+   AND its rule tests ATOMICALLY — a deliberate difference from the
+   R12 allocation, whose tests-only-in-subject-3 rule forced the
+   disclosed RED intermediate commit b0b434c; this round EVERY commit
+   is green; subject 3 carries ONLY the receipt-recovery identity
+   regression tests; subjects 4/5 carry NO code. NO subject carries
+   production code.
+2. RED/GREEN RAW LOGS (clause A): the R13 evidence flow MUST execute
+   `tests/runtime/test_p1_ux_parity_r12.py` (the candidate's
+   committed copy, byte-unmodified) on a DETACHED WORKTREE of the R11
+   candidate `35e257eb1fe853326c117b8ff435fdf300059bf4`, recording the
+   actual command, stdout, stderr, and exit as raw artifacts
+   (pytest_r11_red.*). The flow MUST assert the result is EXACTLY
+   `12 failed, 2 passed` with exit 1 — any other result ABORTS the
+   evidence run. The same file on the R13 candidate is recorded as
+   pytest_green.* and MUST be EXACTLY `14 passed` with exit 0.
+3. FLOW REFACTOR (clause B): tools/governance/run_evidence_r13.py
+   executes the WHOLE evidence flow from zero in one continuous run:
+   refuses a dirty HEAD; captures per-command stdout/stderr/exit;
+   runs the server lifecycle in ONE shell with THIS run's PID written
+   to logs/qa_server.pid, and kill/wait/pgrep read THAT FILE (never a
+   stale or inherited PID); REGENERATES RUN_RECORD.md FROM the raw
+   files (candidate SHA from git rev-parse; lifecycle values from
+   logs/qa_server.*; red/green counts parsed from the raw pytest
+   logs; suite counts parsed from the raw logs) BEFORE validation;
+   ends with the evidence validator PASS. Re-running the flow from
+   zero MUST converge to PASS with the new run's own PID — the
+   R11/R12 hand-written-narrative dependency is abolished.
+4. VALIDATOR EXTENSION (clause C): check_evidence.py gains a
+   --require-red-green mode that REQUIRES the raw red/green artifacts
+   and command lines (the worktree add, the R11 candidate SHA literal,
+   the test file path), enforces the exact counts and exits from the
+   RAW logs (12 failed / 2 passed exit 1; 14 passed exit 0), and
+   cross-checks the RUN_RECORD red/green tokens against those raw
+   logs — narrative-only red/green claims can never validate again.
+   The mode is flag-gated: without it the R11 and R12 evidence
+   directories keep validating unchanged. Its rule tests land WITH
+   the extension in subject 2.
+5. RECEIPT-RECOVERY IDENTITY TESTS (clause D): a real crash-after-
+   receipt fixture (§5.5): the recovered blob-reference event's
+   committed identity MUST carry provider_call_id EXACTLY equal to
+   that same event's envelope key, with zero new provider calls; a
+   receipt tampered to a wrong provider_call_id and a receipt with a
+   null provider_call_id each commit their recovered event but form
+   NO committed identity; the follow-up plain analyze stays
+   typed-gated with zero provider calls.
+6. R13 evidence (clause E): everything in OD-P1-UX-01-R12 clause D
+   PLUS the red/green raw artifacts and the flow-of-clause-B
+   properties. Final execution order: git diff --check, make check,
+   full pytest, vitest, typecheck, npm ci, build, the red/green
+   pytest runs, fake-provider browser QA (server start/health/driver/
+   kill/wait/pgrep in ONE shell, PID from this run), RUN_RECORD
+   regenerated from raw files, evidence validator PASS (flagged),
+   flagged validator NEGATIVE on the R12 directory (must fail —
+   missing red/green artifacts), unflagged validator NEGATIVE on the
+   R11 directory (must fail — the PID mismatch), final git status
+   clean. Candidate committed BEFORE verification; NO commit after
+   evidence; final worktree clean. The delivery report outputs
+   `git log --format='%H %s' 9e854248141012b93040495883c740b2dbf7ab1a..HEAD`
+   verbatim.
+7. DISCLOSURE: a passing engineering test run is NOT product
+   acceptance. The Owner-pending items from R12 carry forward
+   unchanged: Real-Provider acceptance (fake only, zero real calls,
+   zero cost) and product-experience acceptance of the recovery
+   surfaces.
