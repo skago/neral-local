@@ -144,3 +144,46 @@ close both holes:
 An engineering pass of this battery is NOT product acceptance; the
 Owner-pending items (Real-Provider acceptance, product-experience
 acceptance) carry forward unchanged.
+
+## R14: audit-trail honesty, PID-bound lifecycle, receipts (OD-P1-UX-01-R14)
+
+The Owner's independent re-review of R13 found four evidence-truth
+defects; R14 repairs them (no product code):
+
+1. COMMANDS.TXT IS AN AUDIT TRAIL, NOT A RUNBOOK. R13 claimed
+   commands.txt was "executable as ONE continuous script" — it is
+   not, and never was: it cannot regenerate RUN_RECORD.md,
+   DEPENDENCIES.md, diagnostics.txt, or receipts/, nor run the
+   validator battery. From R14 on, commands.txt is documented as the
+   AUDIT TRAIL of the commands the canonical runner executed, in
+   order. The CANONICAL from-zero reproduction entry point is
+   `tools/governance/run_evidence_r14.py` (one continuous pass;
+   re-running it from zero is the only supported reproduction path).
+
+2. PID-BOUND SERVER LIFECYCLE. The R13 lifecycle killed a bash
+   SUBSHELL while the real server (`uv run` + python) survived as an
+   orphan — and its residue proof used a GLOBAL
+   `pkill -f qa_server.py`, a pattern that could kill other tasks'
+   servers. From R14 on, the lifecycle subshell `exec`s the venv
+   python, so `logs/qa_server.pid` IS the actual managed server
+   process; kill and wait target THAT process; there is NO pkill
+   anywhere; the no-residue pgrep is scoped to THIS run's unique
+   identity (the run directory path in the server's own argv).
+   SIGTERM to the exec'd real server empirically yields wait 143
+   with the process reaped and no orphan, so the `wait.exit == 143`
+   rule stands and its meaning is now literal.
+
+3. VITEST COUNTS ARE TWO NUMBERS. The RUN_RECORD states
+   "N tests / M files" (e.g. "101 tests / 10 files"). The flagged
+   validator parses BOTH raw summary lines —
+   `Test Files  N passed (M)` and `Tests  X passed (Y)` — from
+   vitest.stdout and cross-checks the token against both.
+
+4. IMMUTABLE PER-RUN RECEIPTS. Every successful from-zero run writes
+   `receipts/run-<started>-<serverpid>.json` — candidate, server
+   PID, start/end UTC, exit code at write, per-step exits, validator
+   results, and artifact summary SHA-256. Receipts are NEVER
+   overwritten by a later run; the flagged validator requires
+   receipts/ and verifies every receipt's candidate and artifact
+   hashes against disk. Any from-zero convergence claim must cite
+   receipts, not chat output.
