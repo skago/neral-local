@@ -898,3 +898,106 @@ SaaS parity or Owner product acceptance.
    candidate is committed BEFORE verification; NO commit after
    evidence; the final worktree is clean. The delivery report lists
    `git log --format='%H %s' 75c8404..HEAD` verbatim.
+
+## OD-P1-UX-01-R12 — LOCAL-P1-UX-PARITY-01 R12 remediation contract (2026-11-27)
+
+Owner reviewed R11 candidate
+`35e257eb1fe853326c117b8ff435fdf300059bf4` and ruled NEEDS_REPAIR.
+
+GOVERNANCE TRUTH about R11's 7th commit, recorded durably here as the
+Owner directs:
+
+1. The Owner ACCEPTS the R11 7th commit `fix: correct
+   LOCAL-P1-UX-PARITY-01-R11 reachability test typing` ONLY as a
+   one-time, non-precedent historical process deviation. History is
+   preserved, not rewritten.
+2. CORRECTION OF THE R11 NARRATIVE: the R11 commit message and RUN_RECORD
+   described the allowlist entry as a "pre-add". It was NOT: the
+   allowlist entry for the 7th subject was added IN the same commit as
+   the fix it authorizes, i.e. the subject was allowlisted at its own
+   landing time, NOT before use. That is not a pre-registration and must
+   not be described as one. R12 restores true pre-registration: every
+   R12 subject below is allowlisted in this governance commit BEFORE any
+   of them is used.
+3. EVIDENCE-NARRATIVE DEFECT: the R11 RUN_RECORD states server
+   `PID 74189` while the raw recorded artifact `logs/qa_server.pid`
+   contains `74167` — the narrative did not match the recorded evidence.
+   The R11 evidence validator did NOT detect this, because it validated
+   structure and raw files but never cross-checked the narrative.
+   R12 extends the validator to read the candidate SHA, PID, health,
+   kill, wait, and pgrep OUT of RUN_RECORD.md and compare them
+   item-by-item against the raw files; any mismatch is a failure. The
+   extended validator must FAIL on the R11 evidence directory (reason
+   includes the PID mismatch) and PASS on the R12 evidence directory.
+
+Standing boundaries: append-only; fake providers only; no real
+Provider/Ollama calls or cost; no packages/product-ui modification; no
+push/tag/release/deploy/remote; no Gate change; no claim of complete
+SaaS parity or Owner product acceptance.
+
+1. R12 is authorized with EXACTLY the following five subjects, each used
+   EXACTLY once, in this order (no combining, no reordering, no
+   duplicates, NO additional commit):
+   `chore: authorize LOCAL-P1-UX-PARITY-01-R12 remediation`;
+   `fix: preserve LOCAL-P1-UX-PARITY-01-R12 blob provider identity`;
+   `test: prove LOCAL-P1-UX-PARITY-01-R12 production identity binding`;
+   `docs: correct LOCAL-P1-UX-PARITY-01-R12 evidence narrative`;
+   `chore: finalize LOCAL-P1-UX-PARITY-01-R12 evidence candidate`.
+   Production code may land ONLY in subject 2; subject 3 carries ONLY
+   tests and evidence-validator rule tests; subjects 4/5 carry NO
+   production code and NO tests. Subject allocation note (R11
+   precedent): subject 1 carries the OD record, the pre-registered
+   allowlist entries, AND the extension of the governance evidence
+   validator `tools/governance/check_evidence.py` (governance tooling,
+   not product behavior); subject 3 carries ALL new tests, including
+   the extended validator's rule tests.
+2. Real blob-reference identity (clause A): `_committed_identities()`
+   must read, from the SAME analysis.structured event, the event
+   envelope idempotency_key, the RAW event reference payload's
+   provider_call_id, the resolved blob result revision, and
+   decision_id. provider_call_id must NOT be read from
+   `_resolve_analysis_payload()`'s return value, because the real
+   provider_call_id lives on the OUTER reference payload. For
+   `event.payload.kind == "analysis_result"`: provider_call_id must
+   exist and be a non-empty string; must EXACTLY equal the envelope
+   key; the envelope key must EXACTLY equal
+   `<decision_id>-analysis-structured-<resolved revision>`; the
+   resolved revision must be a strictly positive int (bool/float/
+   string rejected); the blob must pass the existing hash/integrity
+   checks; ANY failure means NO committed identity. Legacy inline
+   events keep an explicit compatibility branch: a present
+   provider_call_id must equal the envelope key; absence is the
+   documented legacy inline contract (R0-era inline events carry
+   none) and is pinned by tests; the lenient blob-reference rule is
+   never applied to production events.
+3. Twelve regression tests (clause B) that fail on the R11 candidate
+   and pass on R12: a real coordinator/provider-flow blob-reference
+   fixture (not synthetic-only); the formed identity's
+   provider_call_id equals the outer event key, not None; hash-valid
+   blob + correct revision/key with a wrong outer provider_call_id
+   forms NO identity; its charged marker stays active;
+   thread_state() neither deletes nor hides it; a plain analyze is
+   409-gated with zero new fake-provider calls; confirm with the
+   correct marker follows the original contract (typed refusal with
+   zero calls in the corrupted-history scenario; exactly-one-call
+   success in the honest lifecycle); blob-reference events missing
+   provider_call_id or carrying null/array/number/empty-string form
+   NO identity; the legacy inline with/without matrix; blob digest
+   mismatch keeps returning the existing integrity typed error.
+4. R12 evidence (clause D): a brand-new evidence directory whose
+   commands.txt is executable as one continuous script; web commands
+   run in SUBSHELLS (`(cd apps/web && npm test) >...`) — never a bare
+   `cd apps/web ...; cd ..` that strands the main shell on failure;
+   actual commands with redirects/exit capture; per-command
+   stdout/stderr/exit; driver.exit; numeric kill/wait/pgrep files; a
+   same-shell real wait (143 on SIGTERM); RUN_RECORD narrative values
+   (candidate SHA, PID, health, kill, wait, pgrep) EXACTLY equal to
+   the raw files; candidate SHA, SHA-256, QA result, and screenshot
+   inventory agreeing; diagnostics separate. Final execution: the
+   R11-evidence NEGATIVE validator run (must fail, reason containing
+   the PID mismatch), the R12 validator (must pass), git diff
+   --check, make check, full pytest, vitest, typecheck, npm ci,
+   build, fake-provider browser QA. Candidate committed BEFORE
+   verification; NO commit after evidence; final worktree clean. The
+   delivery report outputs `git log --format='%H %s' 35e257e..HEAD`
+   verbatim.

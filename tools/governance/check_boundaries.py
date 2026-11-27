@@ -327,7 +327,20 @@ def main() -> int:
             # R11 ONE-TIME Owner-authorized 7th commit (2026-11-26, asked
             # and answered live): test-only typing fix — the six budget
             # subjects were exhausted and finalize may not carry tests.
+            # OD-P1-UX-01-R12 correction: this entry was added IN the
+            # same commit as the fix it authorizes — a landing-time
+            # allowlisting, NOT a true pre-registration.
             "fix: correct LOCAL-P1-UX-PARITY-01-R11 reachability test typing",
+            # LOCAL-P1-UX-PARITY-01-R12 remediation subjects — TRUE
+            # pre-registration: these five entries land in the R12
+            # governance commit BEFORE any of the subjects is used
+            # (exact-string only, each used EXACTLY once, in this
+            # order — OD-P1-UX-01-R12)
+            "chore: authorize LOCAL-P1-UX-PARITY-01-R12 remediation",
+            "fix: preserve LOCAL-P1-UX-PARITY-01-R12 blob provider identity",
+            "test: prove LOCAL-P1-UX-PARITY-01-R12 production identity binding",
+            "docs: correct LOCAL-P1-UX-PARITY-01-R12 evidence narrative",
+            "chore: finalize LOCAL-P1-UX-PARITY-01-R12 evidence candidate",
         }
         for subject in history:
             if subject and subject not in allowed:

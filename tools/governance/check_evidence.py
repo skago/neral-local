@@ -146,6 +146,44 @@ def check_run(run_dir: Path, candidate_sha: str) -> list[str]:
         need(bool(re.fullmatch(r"[0-9a-f]{40}", candidate_sha)),
              "candidate SHA is not a 40-hex commit id")
 
+    # --- RUN_RECORD narrative must agree with the raw artifacts --------
+    # (R12, OD-P1-UX-01-R12 clause C: the R11 RUN_RECORD claimed PID
+    # 74189 while logs/qa_server.pid recorded 74167 — the narrative was
+    # never cross-checked. Now it is, item by item.)
+    record = run / "RUN_RECORD.md"
+    need(record.is_file(), "RUN_RECORD.md missing")
+    if record.is_file():
+        text = record.read_text(encoding="utf-8", errors="replace")
+        if not re.search(rf"(?<![0-9a-f]){re.escape(candidate_sha)}(?![0-9a-f])",
+                         text):
+            fails.append(
+                "candidate mismatch: RUN_RECORD.md does not contain the "
+                "candidate SHA")
+        narrative_pairs = (
+            ("PID", r"PID\s+(\d+)", run / "logs" / "qa_server.pid"),
+            ("health", r"health\s+(\d+)",
+             run / "logs" / "qa_server.health.code"),
+            ("kill", r"kill\s+(\d+)", run / "logs" / "qa_server.kill.exit"),
+            ("wait", r"wait\s+(\d+)", run / "logs" / "qa_server.wait.exit"),
+            ("pgrep", r"pgrep\s+(\d+)",
+             run / "logs" / "qa_server.pgrep.exit"),
+        )
+        for label, pattern, raw_path in narrative_pairs:
+            m = re.search(pattern, text)
+            if m is None:
+                fails.append(f"RUN_RECORD.md missing {label} value")
+                continue
+            if not raw_path.is_file():
+                fails.append(f"narrative {label}: raw file "
+                             f"{raw_path.name} missing")
+                continue
+            actual = raw_path.read_text(encoding="utf-8",
+                                        errors="replace").strip()
+            if m.group(1) != actual:
+                fails.append(f"{label} mismatch: RUN_RECORD says "
+                             f"{m.group(1)}, {raw_path.name} records "
+                             f"{actual}")
+
     # --- sha256.txt entries must match the files they name -------------
     sha_txt = run / "sha256.txt"
     need(sha_txt.is_file(), "sha256.txt missing")
