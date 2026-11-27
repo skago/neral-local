@@ -16,6 +16,7 @@ from packages.contracts import runtime_contracts as rc
 
 from apps.cli.neral_cli.control_client import ControlError, handshake, request
 from apps.core.neral_core import runtime_identity as rid
+from apps.core.neral_core.app_version import app_version
 
 DEFAULT_RUNTIME_ROOT = Path.home() / "Library/Application Support/Neral Local/runtime"
 
@@ -57,7 +58,11 @@ def dispatch(command: str, args) -> int:
             print(json.dumps({"ok": False, "error": "runtime.not_running"}))
             return 0  # observability commands report idle, not failure
         data = request(sock, command)
-        print(json.dumps({"ok": True, "command": command, "data": data},
+        # LOCAL-P1-PACKAGING-01 subject 2: additive release-identification
+        # key — frozen builds report their packaged version, source runs
+        # the contracts constant. Existing keys are untouched.
+        print(json.dumps({"ok": True, "command": command, "data": data,
+                          "app_version": app_version()},
                          ensure_ascii=False))
         return rc.EXIT_OK
     if command == "backup":
