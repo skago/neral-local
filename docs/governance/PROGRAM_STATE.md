@@ -1211,3 +1211,38 @@ read-only structure validator searches for these legacy substrings on
   execution honestly failed on the preserved pre-repair receipt's
   stale artifact hashes — full failure facts ratified in
   OD-P1-UX-01-R14 amendment. History preserved; nothing rewritten.
+- LOCAL-P1-PACKAGING-01 (OD-P1-PACKAGING-01, 2026-11-27): Owner
+  directed a SECOND installation form — a dependency-free standalone
+  macOS app for non-technical users, while developers keep
+  clone-and-run. Six exact subjects, each exactly once, pre-registered
+  in the governance commit BEFORE any use: the OD record fixes the
+  release boundary (LOCAL artifacts ONLY — the upload-ready kit is
+  produced, but remote/push/tag/GitHub Release remain unauthorized
+  and need a separate Owner decision plus a validator change; the
+  empty-remote rule stays) and mandates zero provider calls;
+  subject 2 (the ONLY production-code subject) adds an additive
+  app_version resolver + app_version key in the CLI status envelope
+  (frozen builds self-identify their release; source runs the
+  contracts constant); subject 3 lands build.command (repo root,
+  Finder-double-clickable) orchestrating the P0-B PyInstaller
+  pipeline into NeralLocal.app — the FINAL layout came from SEVEN
+  real executions: codesign --deep rejected on _internal/*.dist-info
+  dirs; Contents/MacOS subcomponents are signature-sealed (data
+  files/dirs rejected); a script executable intermittently stalls at
+  exec (AMFI check) while the real Mach-O never does; the bundle-mode
+  bootloader looks for libpython in Contents/Frameworks — final
+  arrangement: real Mach-O as CFBundleExecutable + _internal under
+  Contents/Resources + Frameworks symlink into it; verified end-to-end
+  (--version 0.2.0-p1 via the bundled marker; FULL frozen lifecycle:
+  init exit 0, Core up, healthz 200, status envelope app_version,
+  SIGTERM reaped, zero leftover processes) — first double-clicks of a
+  freshly signed bundle may take up to ~a minute while macOS verifies
+  it (disclosed in RELEASE_NOTES); subject 4 pins the contract with 10
+  tests (spec/datas consistency, plist, build.command parse + never
+  executing gh/push/remote, resolver, built-layout + kit checksums
+  skip-if-absent); subject 5 rewrites the stale README into the
+  two-form installation story with the release boundary. The
+  packaging evidence run at docs/evidence/runs/2026-11-27-packaging-01/
+  binds this candidate commit; this record does not self-reference
+  SHAs. An engineering pass is NOT product acceptance; GitHub Release
+  publishing remains a separate Owner decision.
