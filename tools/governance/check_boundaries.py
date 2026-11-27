@@ -385,6 +385,22 @@ def main() -> int:
             # second R14 flow execution honestly failed on the
             # preserved pre-repair receipt's stale artifact hashes).
             "fix: scope LOCAL-P1-UX-PARITY-01-R14 receipt verification to current run",
+            # LOCAL-P1-PACKAGING-01 packaging subjects — TRUE
+            # pre-registration: these six entries land in the round's
+            # governance commit BEFORE any subject is used (exact-
+            # string only, each used EXACTLY once, in this order —
+            # OD-P1-PACKAGING-01). Subject 2 is the ONLY production-
+            # code subject (additive app-version surfacing); the
+            # round produces LOCAL artifacts ONLY — remote/push/tag/
+            # GitHub Release remain unauthorized (empty-remote rule
+            # stays; release publishing needs a separate future
+            # decision + validator change).
+            "chore: authorize LOCAL-P1-PACKAGING-01 packaging scope",
+            "feat: bundle LOCAL-P1-PACKAGING-01 frozen resources",
+            "feat: add LOCAL-P1-PACKAGING-01 release build script",
+            "test: prove LOCAL-P1-PACKAGING-01 artifact integrity",
+            "docs: document LOCAL-P1-PACKAGING-01 two-form installation",
+            "chore: finalize LOCAL-P1-PACKAGING-01 packaging candidate",
         }
         for subject in history:
             if subject and subject not in allowed:

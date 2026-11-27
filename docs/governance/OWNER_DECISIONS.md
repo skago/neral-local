@@ -1291,3 +1291,72 @@ amended):
 - If this 5th commit's real execution exposes ANOTHER tool defect,
   ZCode must STOP and request fresh Owner authorization — no 6th
   commit.
+
+## OD-P1-PACKAGING-01 — release packaging round (2026-11-27)
+
+Owner directed a SECOND installation form for the product: a
+dependency-free standalone macOS app built by a packaging script
+(`build.command`), for non-technical users to download and
+double-click, while developers keep the clone-and-run form.
+
+BOUNDARY DECISIONS (Owner-selected via live options):
+
+1. GITHUB RELEASE SCOPE: this round produces LOCAL artifacts ONLY —
+   the .app bundle, DMG, SHA256SUMS, a RELEASE_NOTES draft, and an
+   upload-ready kit (exact `gh` commands written next to the
+   artifacts). Creating a git remote, pushing, tagging, or
+   publishing a GitHub Release is EXPLICITLY OUT OF SCOPE and
+   remains unauthorized — it requires a separate future decision
+   AND a governance validator change (the empty-remote rule).
+2. The packaging build performs ZERO provider calls (real or fake);
+   the launch smoke exercises lifecycle only (start → health →
+   SIGTERM, with careful live-process verification per the S7
+   lesson).
+
+TECHNICAL BASIS (existing assets, no new dependencies):
+
+- P0-B packaging legacy: packaging/build.py (arm64 fail-closed
+  PyInstaller onedir pipeline with SHA256SUMS + SBOM),
+  packaging/neral.spec (web dist as datas + version marker),
+  packaging/neral_entry.py, and the web_surface frozen branch
+  (sys.frozen → _MEIPASS/web) are all in place.
+- S6 onboarding: the bare `neral` entry auto-opens the loopback
+  setup page and hands off to the foreground Core — the .app's
+  double-click entry reuses it verbatim (the browser opening IS the
+  user feedback; no TTY input anywhere on this path).
+- The Owner-dictated script name `build.command` lands at the repo
+  ROOT (Finder-double-clickable; repo root derived from the script
+  location).
+
+SUBJECTS: this round is authorized with EXACTLY the following six
+subjects, each used EXACTLY once, in this order (TRUE
+pre-registration — allowlisted in THIS governance commit BEFORE any
+use; no combining, no reordering, no duplicates, NO additional
+commit; any real-execution tool defect returns to the Owner for
+fresh authorization):
+
+1. `chore: authorize LOCAL-P1-PACKAGING-01 packaging scope`
+   (this OD record + the allowlist pre-add; docs + governance only)
+2. `feat: bundle LOCAL-P1-PACKAGING-01 frozen resources`
+   (the ONLY production-code subject: additive app-version resolver
+   + `app_version` key in the status envelope — additive only,
+   source-run behavior otherwise unchanged; frozen branches for
+   web dist and --version already exist from P0-B)
+3. `feat: add LOCAL-P1-PACKAGING-01 release build script`
+   (root build.command + the .app assembly: Info.plist, launcher
+   shim, ad-hoc codesign, DMG, SHA256SUMS, RELEASE_NOTES draft,
+   upload-ready kit — packaging assets, not product code)
+4. `test: prove LOCAL-P1-PACKAGING-01 artifact integrity`
+   (tests only: spec/datas consistency, artifact layout when built
+   (skip-if-absent), version resolution unit tests)
+5. `docs: document LOCAL-P1-PACKAGING-01 two-form installation`
+   (docs only)
+6. `chore: finalize LOCAL-P1-PACKAGING-01 packaging candidate`
+   (PROGRAM_STATE record; the candidate — the artifact build
+   evidence is generated AFTER it, no commit after evidence)
+
+Standing boundaries: append-only; fake providers only in any test;
+no real Provider/Ollama calls or cost; no external system tests; no
+packages/product-ui modification; no push/tag/release/deploy/remote
+(release publishing is out of scope per decision 1); no Gate change;
+an engineering pass is NOT Owner product acceptance.
