@@ -60,6 +60,7 @@ def run_dir(tmp_path):
         (run / "logs" / f"{name}.exit").write_text("0\n")
     (run / "logs" / "qa_server.pid").write_text("42424\n")
     (run / "logs" / "qa_server.health").write_text("200\n")
+    (run / "logs" / "qa_server.health.code").write_text("200\n")
     (run / "logs" / "qa_server.kill.exit").write_text("0\n")
     # real child-process wait of a SIGTERMed server: 143
     (run / "logs" / "qa_server.wait.exit").write_text("143\n")
@@ -82,11 +83,62 @@ def run_dir(tmp_path):
         lines.append(f"{digest}  {f}")
     (run / "sha256.txt").write_text("\n".join(lines) + "\n")
     (run / "final_candidate_sha.txt").write_text(CAND + "\n")
+    # R12: the RUN_RECORD narrative must carry the exact values the raw
+    # files record — candidate SHA, PID, health, kill, wait, pgrep
+    (run / "RUN_RECORD.md").write_text(
+        f"# run record\n\n- candidate: `{CAND}`\n"
+        "| server lifecycle | — | PID 42424; health 200; kill 0; "
+        "**wait 143** (real child wait, SIGTERM); pgrep 1 |\n")
     return run
 
 
 def test_valid_run_passes(run_dir):
     assert check_evidence.check_run(run_dir, CAND) == []
+
+
+def test_pid_narrative_mismatch_fails(run_dir):
+    # OD-P1-UX-01-R12 clause C: the R11 RUN_RECORD said PID 74189 while
+    # the raw pid file recorded 74167 — the validator must fail on it
+    (run_dir / "RUN_RECORD.md").write_text(
+        f"# run record\n\n- candidate: `{CAND}`\n"
+        "| server lifecycle | — | PID 99999; health 200; kill 0; "
+        "**wait 143** (real child wait, SIGTERM); pgrep 1 |\n")
+    fails = check_evidence.check_run(run_dir, CAND)
+    assert any("PID mismatch" in f and "99999" in f and "42424" in f
+               for f in fails)
+
+
+def test_wait_narrative_mismatch_fails(run_dir):
+    (run_dir / "RUN_RECORD.md").write_text(
+        f"# run record\n\n- candidate: `{CAND}`\n"
+        "| server lifecycle | — | PID 42424; health 200; kill 0; "
+        "**wait 0** (real child wait, SIGTERM); pgrep 1 |\n")
+    fails = check_evidence.check_run(run_dir, CAND)
+    assert any("wait mismatch" in f for f in fails)
+
+
+def test_candidate_narrative_mismatch_fails(run_dir):
+    (run_dir / "RUN_RECORD.md").write_text(
+        "# run record\n\n- candidate: `" + "b" * 40 + "`\n"
+        "| server lifecycle | — | PID 42424; health 200; kill 0; "
+        "**wait 143** (real child wait, SIGTERM); pgrep 1 |\n")
+    fails = check_evidence.check_run(run_dir, CAND)
+    assert any("candidate mismatch" in f for f in fails)
+
+
+def test_missing_narrative_token_fails(run_dir):
+    (run_dir / "RUN_RECORD.md").write_text(
+        f"# run record\n\n- candidate: `{CAND}`\n"
+        "| server lifecycle | — | PID 42424; health 200; kill 0; "
+        "**wait 143** |\n")  # no pgrep value
+    fails = check_evidence.check_run(run_dir, CAND)
+    assert any("missing pgrep value" in f for f in fails)
+
+
+def test_missing_run_record_fails(run_dir):
+    (run_dir / "RUN_RECORD.md").unlink()
+    fails = check_evidence.check_run(run_dir, CAND)
+    assert any("RUN_RECORD.md missing" in f for f in fails)
 
 
 def test_summary_only_commands_txt_fails(run_dir):
