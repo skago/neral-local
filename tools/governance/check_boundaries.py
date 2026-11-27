@@ -352,6 +352,13 @@ def main() -> int:
             "test: prove LOCAL-P1-UX-PARITY-01-R13 receipt recovery identity",
             "docs: index LOCAL-P1-UX-PARITY-01-R13 evidence format",
             "chore: finalize LOCAL-P1-UX-PARITY-01-R13 evidence candidate",
+            # R13 ONE-TIME Owner-authorized 6th commit (2026-11-27,
+            # asked live and answered): governance-tooling-only repair
+            # of the subject-2 runner's lifecycle block. NON-PRECEDENT;
+            # this entry lands IN the same commit as the fix it
+            # authorizes — a landing-time allowlisting, NOT a
+            # pre-registration (the R11 7th-commit pattern).
+            "fix: correct LOCAL-P1-UX-PARITY-01-R13 evidence flow lifecycle",
         }
         for subject in history:
             if subject and subject not in allowed:

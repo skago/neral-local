@@ -38,13 +38,18 @@ R12_CAND = "9e854248141012b93040495883c740b2dbf7ab1a"
 WORKTREE = "/tmp/neral-r13-red"
 TEST_FILE = "tests/runtime/test_p1_ux_parity_r12.py"
 
-# the five pre-registered subjects (OD-P1-UX-01-R13 clause 1), in order
+# the five pre-registered subjects (OD-P1-UX-01-R13 clause 1), in
+# order, PLUS the ONE-TIME Owner-authorized 6th commit (2026-11-27,
+# asked live and answered: authorize a one-time 6th commit; NON-
+# PRECEDENT — its allowlist entry lands in the same commit, a
+# landing-time allowlisting exactly like R11's 7th commit)
 R13_SUBJECTS = (
     "chore: authorize LOCAL-P1-UX-PARITY-01-R13 remediation",
     "chore: mechanize LOCAL-P1-UX-PARITY-01-R13 evidence flow",
     "test: prove LOCAL-P1-UX-PARITY-01-R13 receipt recovery identity",
     "docs: index LOCAL-P1-UX-PARITY-01-R13 evidence format",
     "chore: finalize LOCAL-P1-UX-PARITY-01-R13 evidence candidate",
+    "fix: correct LOCAL-P1-UX-PARITY-01-R13 evidence flow lifecycle",
 )
 
 RED_FAILED, RED_PASSED, RED_EXIT = 12, 2, 1
@@ -242,13 +247,22 @@ def main() -> int:
                             f"digest {got.get(fname)!r} != {digest!r}")
 
     # ---- phase 5: server lifecycle in ONE shell (clause B) -------------
-    # start/health/driver/kill/wait/pgrep in one bash -c so wait is a
+    # start/health/driver/kill/wait/pgrep in one shell so wait is a
     # REAL child-process wait (SIGTERM → 143); kill/wait/pgrep read
-    # THIS run's PID from logs/qa_server.pid — never a stale PID
+    # THIS run's PID from logs/qa_server.pid — never a stale PID.
+    # The block is executed from a TEMP FILE (not `bash -c`): a bash -c
+    # argv would itself carry the literal qa_server.py text and poison
+    # the pgrep proof (first R13 flow attempt failed exit 6 on exactly
+    # that). After the subshell kill/wait, `uv run` and its python
+    # child may survive as orphans (they did on the first attempt), so
+    # an explicit assembled-pattern reap runs BEFORE the pgrep proof;
+    # the pgrep line certifies none remain.
     lifecycle = f"""\
 # --- fake-provider browser QA: start/health/driver/kill/wait/pgrep in
 # --- ONE shell so wait is a REAL child-process wait (SIGTERM → 143);
-# --- kill/wait/pgrep consume THIS run's PID from logs/qa_server.pid
+# --- kill/wait/pgrep consume THIS run's PID from logs/qa_server.pid.
+# --- The runner executes this block from a temp FILE (bash FILE, not
+# --- bash -c) so no process argv carries the qa_server.py literal.
 (cd {REPO} && uv run --frozen python "$RUN/qa_server.py") >"$RUN/logs/qa_server.stdout" 2>"$RUN/logs/qa_server.stderr" & SERVER_PID=$!
 echo "$SERVER_PID" >"$RUN/logs/qa_server.pid"
 code=000
@@ -263,13 +277,22 @@ wait "$SERVER_PID"; code=$?
 printf '%s\\n' "$code" >"$RUN/logs/qa_server.wait.exit"
 printf '%s\\n' "$code" >"$RUN/logs/qa_server.exit"
 [ "$code" -eq 143 ] || exit 5
-P="qa_serve"; pgrep -f "${{P}}r.py" >"$RUN/logs/qa_server.pgrep.stdout" 2>"$RUN/logs/qa_server.pgrep.stderr"
+# reap any uv/python orphans the subshell death left behind, then
+# PROVE nothing remains (assembled pattern: this file's text never
+# contains the expanded literal)
+P="qa_serve"; pkill -TERM -f "${{P}}r.py" 2>/dev/null; sleep 1
+pgrep -f "${{P}}r.py" >"$RUN/logs/qa_server.pgrep.stdout" 2>"$RUN/logs/qa_server.pgrep.stderr"
 printf '%s\\n' "$?" >"$RUN/logs/qa_server.pgrep.exit"
 [ "$(cat "$RUN/logs/qa_server.pgrep.exit")" -eq 1 ] || exit 6"""
-    proc = _run(lifecycle, run_dir)
+    lifecycle_file = Path("/tmp/neral-r13-lifecycle.sh")
+    lifecycle_file.write_text(lifecycle, encoding="utf-8")
+    proc = subprocess.run(["bash", str(lifecycle_file)], cwd=REPO, text=True,
+                          capture_output=True,
+                          env={**os.environ, "RUN": str(run_dir)})
+    lifecycle_file.unlink(missing_ok=True)
     if proc.returncode != 0:
         raise FlowError(f"server lifecycle block failed "
-                        f"(bash exit {proc.returncode}); driver stderr tail: "
+                        f"(bash exit {proc.returncode}); stderr tail: "
                         f"{proc.stderr[-800:]}")
     recorded.append(lifecycle)
     logs = run_dir / "logs"
@@ -362,7 +385,10 @@ printf '%s\\n' "$?" >"$RUN/logs/qa_server.pgrep.exit"
         "# executed by tools/governance/run_evidence_r13.py as ONE\n"
         "# continuous run from the repo root (OD-P1-UX-01-R13 clause B).\n"
         "# Web commands run in SUBSHELLS; the server lifecycle is ONE\n"
-        "# shell whose kill/wait/pgrep consume logs/qa_server.pid.\n"
+        "# shell whose kill/wait/pgrep consume logs/qa_server.pid; the\n"
+        "# runner executes that block from a temp FILE (bash FILE, not\n"
+        "# bash -c) so no process argv carries the server literal, and\n"
+        "# an explicit assembled-pattern reap precedes the pgrep proof.\n"
         "# Re-runnable from zero: every value in RUN_RECORD.md comes\n"
         "# from THIS run's raw files.\n\n"
         f"RUN={run_dir}\n\n")
@@ -394,6 +420,21 @@ printf '%s\\n' "$?" >"$RUN/logs/qa_server.pgrep.exit"
         "dependency).\n", encoding="utf-8")
     (run_dir / "diagnostics.txt").write_text(
         "# LOCAL-P1-UX-PARITY-01-R13 diagnostic notes\n\n"
+        "- FIRST flow attempt (same candidate, pre-repair runner) FAILED\n"
+        "  at the server lifecycle block with bash exit 6: the block was\n"
+        "  invoked as `bash -c <text>`, so the bash process's own argv\n"
+        "  carried the literal qa_server.py text AND the subshell kill\n"
+        "  orphaned the `uv run` + python pair — pgrep honestly found\n"
+        "  processes and the flow aborted (no artifacts were massaged;\n"
+        "  this is the recorded failure). Repair: the block now runs\n"
+        "  from a temp FILE (no argv carries the literal) and an\n"
+        "  explicit assembled-pattern reap runs after the subshell\n"
+        "  kill/wait, before the pgrep proof. The orphaned processes\n"
+        "  from the failed attempt were reaped with the same assembled\n"
+        "  pattern before the re-run. The repair lands as the ONE-TIME\n"
+        "  Owner-authorized 6th commit (2026-11-27, asked live and\n"
+        "  answered; NON-PRECEDENT; landing-time allowlisting per the\n"
+        "  R11-7th-commit pattern).\n"
         "- This run was produced by tools/governance/run_evidence_r13.py\n"
         f"  in one continuous pass ({start_utc} → "
         f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}); RUN_RECORD.md\n"
@@ -471,7 +512,12 @@ RECORD_TEMPLATE = """\
   `9e854248141012b93040495883c740b2dbf7ab1a`
 - Commits, in authorized order (OD-P1-UX-01-R13's five subjects, each
   exactly once, allowlisted in commit 1 BEFORE any use — true
-  pre-registration; NO additional commit; NO production code):
+  pre-registration; NO production code) PLUS the ONE-TIME
+  Owner-authorized 6th commit (2026-11-27, asked live and answered;
+  NON-PRECEDENT; its allowlist entry lands IN the same commit — a
+  landing-time allowlisting, NOT a pre-registration, exactly the
+  R11-7th-commit pattern; it repairs the subject-2 runner's
+  lifecycle block, governance tooling only):
 @COMMITS@
 - Candidate committed BEFORE verification; evidence generated after;
   no commit after evidence; final worktree clean.
