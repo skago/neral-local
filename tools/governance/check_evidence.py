@@ -7,8 +7,18 @@ mechanically enforces the evidence format instead of trusting manual
 claims. OD-P1-UX-01-R11 clause 6; tests fixing these rules live in
 tests/runtime/test_evidence_validator.py.
 
+R13 (OD-P1-UX-01-R13 clause C) adds --require-red-green: the mode that
+REQUIRES the raw R11-red / candidate-green pytest logs (the R12
+RUN_RECORD's fail-on-R11 proof was narrative-only — no raw artifacts
+existed), enforces their exact counts and exits from the RAW files
+(12 failed / 2 passed exit 1 on 35e257e; 14 passed exit 0 on the
+candidate), and cross-checks the RUN_RECORD red/green tokens against
+those raw logs. Flag-gated: without it the R11/R12 directories keep
+validating unchanged.
+
 Usage:
-    python tools/governance/check_evidence.py RUN_DIR CANDIDATE_SHA
+    python tools/governance/check_evidence.py RUN_DIR CANDIDATE_SHA \
+        [--require-red-green]
 
 Exits 0 with PASS lines, or 1 with FAIL lines. Stdlib only.
 """
@@ -54,6 +64,37 @@ REQUIRED_ARTIFACTS = (
     "git_status_final",
 )
 
+# --- R13 --require-red-green mode (OD-P1-UX-01-R13 clauses A/C) -------
+
+# the R11 candidate the red run must be bound to
+R11_CANDIDATE = "35e257eb1fe853326c117b8ff435fdf300059bf4"
+
+# the red run MUST be traceable: a detached worktree OF the R11
+# candidate running the candidate's committed copy of the R12 test file
+RED_GREEN_COMMANDS = (
+    "git worktree add",
+    R11_CANDIDATE,
+    "tests/runtime/test_p1_ux_parity_r12.py",
+)
+
+# raw red/green artifacts (stdout/stderr/exit each)
+RED_GREEN_ARTIFACTS = (
+    "pytest_r11_red",
+    "pytest_green",
+)
+
+# exact results the raw logs must carry (Owner-fixed: any other result
+# is not the R11 defect being repaired and must abort the flow)
+RED_FAILED, RED_PASSED, RED_EXIT = 12, 2, 1
+GREEN_PASSED, GREEN_EXIT = 14, 0
+
+RED_SUMMARY_RE = re.compile(r"(\d+) failed, (\d+) passed")
+GREEN_SUMMARY_RE = re.compile(r"(\d+) passed")
+RED_TOKEN_RE = re.compile(
+    r"R11-red pytest:\s*(\d+) failed / (\d+) passed \(exit (\d+)\)")
+GREEN_TOKEN_RE = re.compile(
+    r"candidate-green pytest:\s*(\d+)/(\d+) passed \(exit (\d+)\)")
+
 # mandatory exit files named explicitly by the Owner (R10 recorded
 # kill/wait/pgrep only as prose in commands.txt — no longer acceptable)
 REQUIRED_EXIT_FILES = (
@@ -73,7 +114,8 @@ def _is_summary_line(line: str) -> bool:
     return bool(SUMMARY_LINE_RE.match(line))
 
 
-def check_run(run_dir: Path, candidate_sha: str) -> list[str]:
+def check_run(run_dir: Path, candidate_sha: str,
+              require_red_green: bool = False) -> list[str]:
     fails: list[str] = []
 
     def need(cond: bool, msg: str) -> None:
@@ -85,6 +127,11 @@ def check_run(run_dir: Path, candidate_sha: str) -> list[str]:
     if fails:
         return fails
 
+    required_commands = REQUIRED_COMMANDS \
+        + (RED_GREEN_COMMANDS if require_red_green else ())
+    required_artifacts = REQUIRED_ARTIFACTS \
+        + (RED_GREEN_ARTIFACTS if require_red_green else ())
+
     # --- commands.txt: real command strings, never summaries ----------
     commands = run / "commands.txt"
     need(commands.is_file(), "commands.txt missing")
@@ -92,7 +139,7 @@ def check_run(run_dir: Path, candidate_sha: str) -> list[str]:
         lines = commands.read_text(encoding="utf-8", errors="replace").splitlines()
         summary_only = [ln for ln in lines if _is_summary_line(ln)]
         real = [ln for ln in lines if not _is_summary_line(ln)]
-        for req in REQUIRED_COMMANDS:
+        for req in required_commands:
             # the literal must appear on a REAL command line; summary
             # lines never count — summary-only files FAIL here
             if not any(req in ln for ln in real):
@@ -107,7 +154,7 @@ def check_run(run_dir: Path, candidate_sha: str) -> list[str]:
     logs = run / "logs"
     need(logs.is_dir(), "logs/ missing")
     if logs.is_dir():
-        for name in REQUIRED_ARTIFACTS:
+        for name in required_artifacts:
             for ext in ("stdout", "stderr", "exit"):
                 p = logs / f"{name}.{ext}"
                 need(p.is_file(), f"logs/{name}.{ext} missing")
@@ -135,6 +182,52 @@ def check_run(run_dir: Path, candidate_sha: str) -> list[str]:
                 p = logs / f"git_status_final.{ext}"
                 if p.is_file() and p.read_text().strip():
                     fails.append(f"logs/git_status_final.{ext} must be empty")
+
+        # --- R13 --require-red-green: the RAW red/green logs must carry
+        # --- the exact Owner-fixed counts and exits (clause A/C); the
+        # --- parsed values feed the RUN_RECORD token cross-check below
+        red_counts = green_count = None
+        red_exit_v = green_exit_v = None
+        if require_red_green:
+            red_exit_p = logs / "pytest_r11_red.exit"
+            if red_exit_p.is_file():
+                red_exit_v = red_exit_p.read_text(
+                    encoding="utf-8", errors="replace").strip()
+                need(red_exit_v == str(RED_EXIT),
+                     f"pytest_r11_red.exit must be {RED_EXIT} (red on the "
+                     f"R11 candidate), got {red_exit_v!r}")
+            red_out_p = logs / "pytest_r11_red.stdout"
+            if red_out_p.is_file():
+                text = red_out_p.read_text(
+                    encoding="utf-8", errors="replace")
+                matches = RED_SUMMARY_RE.findall(text)
+                if matches:
+                    red_counts = tuple(int(v) for v in matches[-1])
+                need(red_counts == (RED_FAILED, RED_PASSED),
+                     f"pytest_r11_red.stdout must end with the EXACT "
+                     f"summary '{RED_FAILED} failed, {RED_PASSED} passed', "
+                     f"got {matches[-1] if matches else 'no summary'!r}")
+            green_exit_p = logs / "pytest_green.exit"
+            if green_exit_p.is_file():
+                green_exit_v = green_exit_p.read_text(
+                    encoding="utf-8", errors="replace").strip()
+                need(green_exit_v == str(GREEN_EXIT),
+                     f"pytest_green.exit must be {GREEN_EXIT} (green on "
+                     f"the candidate), got {green_exit_v!r}")
+            green_out_p = logs / "pytest_green.stdout"
+            if green_out_p.is_file():
+                text = green_out_p.read_text(
+                    encoding="utf-8", errors="replace")
+                matches = GREEN_SUMMARY_RE.findall(text)
+                if matches:
+                    green_count = int(matches[-1])
+                lines = [ln for ln in text.splitlines() if ln.strip()]
+                last_line = lines[-1] if lines else ""
+                need(green_count == GREEN_PASSED
+                     and "failed" not in last_line
+                     and "error" not in last_line,
+                     f"pytest_green.stdout must end with a clean "
+                     f"'{GREEN_PASSED} passed' summary, got {last_line!r}")
 
     # --- final candidate SHA agreement ---------------------------------
     sha_file = run / "final_candidate_sha.txt"
@@ -183,6 +276,42 @@ def check_run(run_dir: Path, candidate_sha: str) -> list[str]:
                 fails.append(f"{label} mismatch: RUN_RECORD says "
                              f"{m.group(1)}, {raw_path.name} records "
                              f"{actual}")
+
+        # --- R13 --require-red-green: the RUN_RECORD red/green tokens
+        # --- must agree with the RAW logs (a narrative-only red/green
+        # --- claim can never validate again — OD-P1-UX-01-R13 clause C)
+        if require_red_green:
+            m = RED_TOKEN_RE.search(text)
+            if m is None:
+                fails.append("RUN_RECORD.md missing R11-red pytest token")
+            else:
+                got = tuple(int(v) for v in m.groups())
+                raw = (red_counts or (RED_FAILED, RED_PASSED)) \
+                    + (int(red_exit_v) if red_exit_v else RED_EXIT,)
+                need(got == (RED_FAILED, RED_PASSED, RED_EXIT)
+                     and got[2] == (int(red_exit_v) if red_exit_v
+                                    else RED_EXIT),
+                     f"R11-red narrative mismatch: RUN_RECORD says "
+                     f"{got[0]} failed / {got[1]} passed (exit {got[2]}), "
+                     f"raw logs record "
+                     f"{(red_counts or ('?', '?'))[0]} failed / "
+                     f"{(red_counts or ('?', '?'))[1]} passed "
+                     f"(exit {red_exit_v if red_exit_v is not None else '?'})")
+            m = GREEN_TOKEN_RE.search(text)
+            if m is None:
+                fails.append(
+                    "RUN_RECORD.md missing candidate-green pytest token")
+            else:
+                got = tuple(int(v) for v in m.groups())
+                need(got[0] == GREEN_PASSED and got[1] == GREEN_PASSED
+                     and got[2] == (int(green_exit_v) if green_exit_v
+                                    else GREEN_EXIT)
+                     and green_count == GREEN_PASSED,
+                     f"candidate-green narrative mismatch: RUN_RECORD says "
+                     f"{got[0]}/{got[1]} passed (exit {got[2]}), raw logs "
+                     f"record {green_count if green_count is not None else '?'} "
+                     f"passed (exit "
+                     f"{green_exit_v if green_exit_v is not None else '?'})")
 
     # --- sha256.txt entries must match the files they name -------------
     sha_txt = run / "sha256.txt"
@@ -262,17 +391,22 @@ def check_run(run_dir: Path, candidate_sha: str) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 3:
-        print("usage: check_evidence.py RUN_DIR CANDIDATE_SHA", file=sys.stderr)
+    require_red_green = "--require-red-green" in argv
+    args = [a for a in argv[1:] if a != "--require-red-green"]
+    if len(args) != 2:
+        print("usage: check_evidence.py RUN_DIR CANDIDATE_SHA "
+              "[--require-red-green]", file=sys.stderr)
         return 2
-    fails = check_run(Path(argv[1]), argv[2].strip())
+    fails = check_run(Path(args[0]), args[1].strip(),
+                      require_red_green=require_red_green)
     if fails:
         for f in fails:
             print(f"FAIL: {f}")
         print(f"evidence validation: {len(fails)} problem(s)")
         return 1
     print("PASS: evidence structure, command truth, exits, "
-          "SHAs, inventory, and QA result all agree")
+          "SHAs, inventory, and QA result all agree"
+          + (" (red/green raw logs included)" if require_red_green else ""))
     return 0
 
 
