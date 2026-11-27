@@ -359,6 +359,13 @@ def main() -> int:
             # authorizes — a landing-time allowlisting, NOT a
             # pre-registration (the R11 7th-commit pattern).
             "fix: correct LOCAL-P1-UX-PARITY-01-R13 evidence flow lifecycle",
+            # R13 ONE-TIME Owner-authorized 7th commit (2026-11-27,
+            # asked live and answered): same non-precedent pattern —
+            # governance-tooling-only repair of the runner's
+            # commands.txt ordering (it froze before the
+            # git_status_final and validator lines existed); its
+            # allowlist entry lands IN the same commit.
+            "fix: correct LOCAL-P1-UX-PARITY-01-R13 evidence flow execution record",
         }
         for subject in history:
             if subject and subject not in allowed:

@@ -50,6 +50,11 @@ R13_SUBJECTS = (
     "docs: index LOCAL-P1-UX-PARITY-01-R13 evidence format",
     "chore: finalize LOCAL-P1-UX-PARITY-01-R13 evidence candidate",
     "fix: correct LOCAL-P1-UX-PARITY-01-R13 evidence flow lifecycle",
+    # second ONE-TIME Owner-authorized commit (2026-11-27, asked live
+    # and answered; NON-PRECEDENT; same landing-time pattern): repairs
+    # the runner's commands.txt ordering (it froze before the
+    # git_status_final and validator lines existed)
+    "fix: correct LOCAL-P1-UX-PARITY-01-R13 evidence flow execution record",
 )
 
 RED_FAILED, RED_PASSED, RED_EXIT = 12, 2, 1
@@ -78,10 +83,10 @@ def _run(script: str, run_dir: Path) -> subprocess.CompletedProcess:
                           env={**os.environ, "RUN": str(run_dir)})
 
 
-def step(name: str, expected_exit: int, script: str, run_dir: Path,
-         recorded: list[str]) -> str:
-    """Run ONE recorded command line; the .exit file must equal the
-    expectation or the flow ABORTS. The line is recorded verbatim."""
+def run_step(name: str, expected_exit: int, script: str,
+             run_dir: Path) -> str:
+    """Execute ONE command line; the .exit file must equal the
+    expectation or the flow ABORTS."""
     proc = _run(script, run_dir)
     if proc.returncode != 0:
         raise FlowError(
@@ -91,8 +96,14 @@ def step(name: str, expected_exit: int, script: str, run_dir: Path,
     if exit_val != str(expected_exit):
         raise FlowError(f"step {name}: exit file records {exit_val!r}, "
                         f"expected {expected_exit}")
-    recorded.append(script)
     return exit_val
+
+
+def step(name: str, expected_exit: int, script: str, run_dir: Path,
+         recorded: list[str]) -> str:
+    """Record the line verbatim, then execute it."""
+    recorded.append(script)
+    return run_step(name, expected_exit, script, run_dir)
 
 
 def last_passed(text: str) -> int:
@@ -379,23 +390,7 @@ printf '%s\\n' "$?" >"$RUN/logs/qa_server.pgrep.exit"
         record = record.replace(token, value)
     (run_dir / "RUN_RECORD.md").write_text(record, encoding="utf-8")
 
-    # ---- phase 7b: the flow's own recorded commands ---------------------
-    header = (
-        "# LOCAL-P1-UX-PARITY-01-R13 — actual commands, generated and\n"
-        "# executed by tools/governance/run_evidence_r13.py as ONE\n"
-        "# continuous run from the repo root (OD-P1-UX-01-R13 clause B).\n"
-        "# Web commands run in SUBSHELLS; the server lifecycle is ONE\n"
-        "# shell whose kill/wait/pgrep consume logs/qa_server.pid; the\n"
-        "# runner executes that block from a temp FILE (bash FILE, not\n"
-        "# bash -c) so no process argv carries the server literal, and\n"
-        "# an explicit assembled-pattern reap precedes the pgrep proof.\n"
-        "# Re-runnable from zero: every value in RUN_RECORD.md comes\n"
-        "# from THIS run's raw files.\n\n"
-        f"RUN={run_dir}\n\n")
-    (run_dir / "commands.txt").write_text(
-        header + "\n\n".join(recorded) + "\n", encoding="utf-8")
-
-    # ---- phase 7c: DEPENDENCIES.md + diagnostics.txt --------------------
+    # ---- phase 7b: DEPENDENCIES.md + diagnostics.txt --------------------
     node_v = subprocess.run(["node", "-v"], text=True,
                             capture_output=True).stdout.strip()
     npm_v = subprocess.run(["npm", "-v"], text=True,
@@ -435,6 +430,17 @@ printf '%s\\n' "$?" >"$RUN/logs/qa_server.pgrep.exit"
         "  Owner-authorized 6th commit (2026-11-27, asked live and\n"
         "  answered; NON-PRECEDENT; landing-time allowlisting per the\n"
         "  R11-7th-commit pattern).\n"
+        "- SECOND real-flow attempt (candidate 1dc3329, post-repair\n"
+        "  lifecycle) got PAST the lifecycle block but FAILED at the\n"
+        "  first validator step with exactly one reason: commands.txt\n"
+        "  missing the actual command 'git status' — the committed\n"
+        "  runner wrote commands.txt BEFORE the git_status_final and\n"
+        "  validator battery lines existed (an ordering defect; nothing\n"
+        "  was massaged). Repair: the battery lines are appended and\n"
+        "  commands.txt is written COMPLETE before any validator\n"
+        "  executes. That repair lands as the ONE-TIME Owner-authorized\n"
+        "  7th commit (2026-11-27, asked live and answered;\n"
+        "  NON-PRECEDENT; the same landing-time pattern).\n"
         "- This run was produced by tools/governance/run_evidence_r13.py\n"
         f"  in one continuous pass ({start_utc} → "
         f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}); RUN_RECORD.md\n"
@@ -459,36 +465,64 @@ printf '%s\\n' "$?" >"$RUN/logs/qa_server.pgrep.exit"
             raise FlowError(f"final git status {ext} is not empty")
 
     # ---- phase 9: validator battery (clauses C/E) -----------------------
-    step("check_evidence", 0,
+    # The battery lines are APPENDED first and commands.txt is written
+    # COMPLETE (every executed or about-to-be-executed line, verbatim)
+    # BEFORE any validator runs. The second real run exposed the
+    # committed runner's ordering defect — commands.txt froze before
+    # the git_status_final and validator lines existed, and the
+    # unflagged validator rejected it with exactly one reason
+    # (missing 'git status'); repaired by the ONE-TIME Owner-
+    # authorized 7th commit (2026-11-27; landing-time allowlisting,
+    # the same non-precedent pattern as the 6th).
+    header = (
+        "# LOCAL-P1-UX-PARITY-01-R13 — actual commands, generated and\n"
+        "# executed by tools/governance/run_evidence_r13.py as ONE\n"
+        "# continuous run from the repo root (OD-P1-UX-01-R13 clause B).\n"
+        "# Web commands run in SUBSHELLS; the server lifecycle is ONE\n"
+        "# shell whose kill/wait/pgrep consume logs/qa_server.pid; the\n"
+        "# runner executes that block from a temp FILE (bash FILE, not\n"
+        "# bash -c) so no process argv carries the server literal, and\n"
+        "# an explicit assembled-pattern reap precedes the pgrep proof.\n"
+        "# The validator battery lines below are written BEFORE the\n"
+        "# validators execute, so the file is complete and copy-\n"
+        "# executable as one continuous script. Re-runnable from zero:\n"
+        "# every value in RUN_RECORD.md comes from THIS run's raw\n"
+        "# files.\n\n"
+        f"RUN={run_dir}\n\n")
+    validator_steps = (
+        ("check_evidence", 0,
          capline("check_evidence", 0,
                  'PYTHONPATH=. uv run --frozen python '
                  'tools/governance/check_evidence.py "$RUN" '
-                 '"$(git rev-parse HEAD)"'),
-         run_dir, recorded)
-    step("check_evidence_flagged", 0,
+                 '"$(git rev-parse HEAD)"')),
+        ("check_evidence_flagged", 0,
          capline("check_evidence_flagged", 0,
                  'PYTHONPATH=. uv run --frozen python '
                  'tools/governance/check_evidence.py "$RUN" '
-                 '"$(git rev-parse HEAD)" --require-red-green'),
-         run_dir, recorded)
-    step("check_evidence_r12_flagged_negative", 1,
+                 '"$(git rev-parse HEAD)" --require-red-green')),
+        ("check_evidence_r12_flagged_negative", 1,
          capline("check_evidence_r12_flagged_negative", 1,
                  f"PYTHONPATH=. uv run --frozen python "
                  f"tools/governance/check_evidence.py "
                  f"{RUN12.relative_to(REPO)} {R12_CAND} "
-                 f"--require-red-green"),
-         run_dir, recorded)
+                 f"--require-red-green")),
+        ("check_evidence_r11_negative", 1,
+         capline("check_evidence_r11_negative", 1,
+                 f"PYTHONPATH=. uv run --frozen python "
+                 f"tools/governance/check_evidence.py "
+                 f"{RUN11.relative_to(REPO)} {R11_CAND}")),
+    )
+    for _name, _expected, script in validator_steps:
+        recorded.append(script)
+    (run_dir / "commands.txt").write_text(
+        header + "\n\n".join(recorded) + "\n", encoding="utf-8")
+    for name, expected, script in validator_steps:
+        run_step(name, expected, script, run_dir)
     neg12 = (logs / "check_evidence_r12_flagged_negative.stdout").read_text(
         encoding="utf-8", errors="replace")
     if "pytest_r11_red" not in neg12:
         raise FlowError("the R12 flagged-negative run did not fail on the "
                         "missing red artifacts: " + neg12[:400])
-    step("check_evidence_r11_negative", 1,
-         capline("check_evidence_r11_negative", 1,
-                 f"PYTHONPATH=. uv run --frozen python "
-                 f"tools/governance/check_evidence.py "
-                 f"{RUN11.relative_to(REPO)} {R11_CAND}"),
-         run_dir, recorded)
     neg11 = (logs / "check_evidence_r11_negative.stdout").read_text(
         encoding="utf-8", errors="replace")
     if "PID mismatch" not in neg11:
@@ -513,11 +547,14 @@ RECORD_TEMPLATE = """\
 - Commits, in authorized order (OD-P1-UX-01-R13's five subjects, each
   exactly once, allowlisted in commit 1 BEFORE any use — true
   pre-registration; NO production code) PLUS the ONE-TIME
-  Owner-authorized 6th commit (2026-11-27, asked live and answered;
-  NON-PRECEDENT; its allowlist entry lands IN the same commit — a
-  landing-time allowlisting, NOT a pre-registration, exactly the
-  R11-7th-commit pattern; it repairs the subject-2 runner's
-  lifecycle block, governance tooling only):
+  Owner-authorized 6th and 7th commits (2026-11-27, each asked live
+  and answered; NON-PRECEDENT; each allowlist entry lands IN its own
+  commit — landing-time allowlisting, NOT pre-registration, the
+  R11-7th-commit pattern; they repair governance tooling defects of
+  the subject-2 runner found on its first real executions — the
+  lifecycle pgrep/orphan defect and the commands.txt ordering
+  defect; every real failure was honest and is disclosed in
+  diagnostics.txt):
 @COMMITS@
 - Candidate committed BEFORE verification; evidence generated after;
   no commit after evidence; final worktree clean.
