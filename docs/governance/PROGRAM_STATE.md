@@ -1126,3 +1126,30 @@ read-only structure validator searches for these legacy substrings on
   The R12 evidence run at docs/evidence/runs/2026-11-27-ui-parity-01-R12/
   binds the R12 candidate commit; this record does not self-reference
   SHAs.
+- R13 (OD-P1-UX-01-R13, 2026-11-27): Owner ruled the R12 candidate's
+  EVIDENCE AUDITABILITY NEEDS_REPAIR — the red/green proof was
+  narrative-only (no raw artifacts of the R12 test file's run on the
+  R11 candidate 35e257e or on the candidate), the recorded flow could
+  not re-run from zero (hand-written RUN_RECORD values froze an old
+  PID against a fresh run's new one), and the §5.5 receipt-recovery
+  identity was untested. R13, append-only with five exact subjects,
+  each exactly once, pre-registered in the governance commit BEFORE
+  any use, carries NO production code: the R13 evidence format
+  records the raw red/green logs (exactly 12 failed / 2 passed
+  exit 1 on the R11 candidate; exactly 14 passed exit 0 on the
+  candidate), enforced by the flag-gated check_evidence.py
+  --require-red-green mode (unflagged, the R11/R12 directories keep
+  validating unchanged — verified on both); NEW
+  tools/governance/run_evidence_r13.py executes the whole battery
+  from zero in one continuous pass and REGENERATES RUN_RECORD.md
+  from the raw files BEFORE validation, with kill/wait/pgrep
+  consuming THIS run's logs/qa_server.pid, so re-runs converge to
+  PASS with the new run's own PID (the R11 PID mismatch class is
+  abolished by construction); four receipt-recovery identity
+  regressions pin the recovered blob-reference identity to the SAME
+  event's envelope key and cover wrong/null receipt ids forming NO
+  committed identity with the typed zero-call gate held. The R13
+  evidence run at docs/evidence/runs/2026-11-27-ui-parity-01-R13/
+  binds the R13 candidate commit; this record does not
+  self-reference SHAs. An engineering pass is not product
+  acceptance; the Owner-pending items carry forward unchanged.
