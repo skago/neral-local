@@ -1166,3 +1166,33 @@ read-only structure validator searches for these legacy substrings on
   (9161c5f), not the finalize commit; the R13 evidence run was
   executed by the R13 runner and re-reviewed by the Owner as
   NEEDS_REPAIR (OD-P1-UX-01-R14 lists the defects).
+- R14 (OD-P1-UX-01-R14, 2026-11-27): Owner independently re-reviewed
+  the R13 candidate (tip 9161c5f) as evidence-and-governance-truth
+  NEEDS_REPAIR. R14 repairs evidence and governance truth ONLY — NO
+  product code in any subject; four exact subjects, each exactly
+  once, pre-registered in the R14 governance commit BEFORE any use:
+  the OD record RATIFIES the R13 6th/7th Owner-authorized one-time
+  commits (landing-time allowlisting, NON-PRECEDENT) and the
+  PROGRAM_STATE "five commits" statement is corrected (R13 has
+  SEVEN commits; its candidate is the tip); the NEW canonical
+  runner tools/governance/run_evidence_r14.py is the from-zero
+  reproduction entry point (commands.txt is reclassified as the
+  AUDIT TRAIL of actually-executed commands); the server lifecycle
+  is PID-BOUND — the subshell execs the venv python so
+  logs/qa_server.pid IS the managed process, kill/wait target it,
+  NO pkill exists, and the no-residue pgrep is scoped to this
+  run's unique identity (SIGTERM to the exec'd real server
+  empirically yields wait 143 with no orphan, re-proven before
+  authorization); vitest counts are stated as "N tests / M files"
+  with flagged-validator cross-checks of BOTH raw summary lines;
+  every successful run persists an immutable receipt
+  (receipts/run-<started>-<serverpid>.json: candidate, server PID,
+  start/end UTC, exit code at write, per-step exits, validator
+  results, artifact summary SHA-256) that the flagged validator
+  verifies against disk — any from-zero convergence claim cites
+  receipts, not chat output. The R14 evidence run at
+  docs/evidence/runs/2026-11-27-ui-parity-01-R14/ binds the R14
+  candidate commit; this record does not self-reference SHAs. An
+  engineering pass is not product acceptance; the Owner-pending
+  items carry forward unchanged, plus THIS R14 evidence run's
+  Owner review.
