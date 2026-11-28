@@ -153,9 +153,9 @@ export const en = {
     providerOk: "Ready",
     providerBad: "Not ready",
     providerNotConfigured:
-      "No provider connected yet. Run `neral config` to store your own API key in the macOS Keychain.",
+      "No provider connected yet. Save your own API key in the form above — it is stored only in the macOS Keychain.",
     providerKeyMissing:
-      "The provider key is missing from the Keychain. Run `neral config` again to re-store it.",
+      "The provider key is not accessible to this build. Re-save it in the form above.",
     advancedSummary: "Advanced details",
     advancedNote:
       "Implementation details — paths and file permissions. Safe to ignore in daily use.",
@@ -168,6 +168,21 @@ export const en = {
     advancedEndpoint: "Endpoint",
     advancedKeyType: "Key storage",
     advancedKeyValue: "macOS Keychain (key never leaves this Mac)",
+    providerFormHeading: "Provider connection",
+    providerFormNote:
+      "Paste your own API key. It goes straight into the macOS Keychain, never leaves this Mac, and is never shown again. No password dialogs — if macOS ever asks, saving the key again here fixes it.",
+    providerFormEmpty: "No provider connected yet — fill in the endpoint, the model, and your API key below.",
+    keyStatusPresent: "API key stored",
+    keyStatusMissing: "API key missing",
+    keyStatusError: "Keychain problem",
+    providerUrlLabel: "Endpoint URL",
+    providerModelLabel: "Model",
+    providerKeyLabel: "API key",
+    keyPlaceholderKeep: "Leave empty to keep the stored key",
+    keyPlaceholderNew: "Paste your API key",
+    saveProviderCta: "Save to Keychain",
+    savingProvider: "Saving…",
+    providerSaved: "Saved. The key is stored in the macOS Keychain.",
     languageHeading: "Language",
     languageNote: "Interface language. Analysis results follow the language you write in.",
   },

@@ -570,9 +570,21 @@ export const localApi = {
       doctor?: {
         healthy: boolean;
         vault: { ok: boolean; root: string; detail: string };
-        provider: { configured: boolean; provider_type?: string; base_url?: string; model?: string; key_present: boolean; ready: boolean };
+        provider: { configured: boolean; provider_type?: string; base_url?: string; model?: string; key_present: boolean; key_error?: string | null; ready: boolean };
         permissions: { vault_root: string; vault_json: string; ok: boolean; baseline: Record<string, string> };
         hint?: string;
       };
     }>("/api/local/settings"),
+  // LOCAL-P1-KEYSET-01: in-product provider configuration. The key is
+  // sent ONCE and stored straight into the macOS Keychain server-side;
+  // an omitted key keeps the stored one (endpoint/model-only update).
+  // The response carries presence metadata only — never the key.
+  saveProvider: async (input: { base_url: string; model: string; key?: string }) => {
+    const data = await mutate("/api/local/provider", {
+      base_url: input.base_url,
+      model: input.model,
+      ...(input.key ? { key: input.key } : {}),
+    });
+    return data as unknown as { ok: boolean; provider: { provider_type: string; base_url: string; model: string; key_present: boolean; ready: boolean } };
+  },
 };

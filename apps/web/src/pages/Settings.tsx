@@ -37,6 +37,108 @@ function LanguagePicker() {
   );
 }
 
+// LOCAL-P1-KEYSET-01: the provider API key is configured HERE, in the
+// product — no terminal, no Keychain Access app, no password dialogs on
+// reload. Saving re-stores the key under the current binary's Keychain
+// identity, which is what stops the recurring macOS authorization
+// prompt after a rebuild. The key never comes back from the server.
+function ProviderForm({ doctor, onSaved }: { doctor: NonNullable<SettingsData["doctor"]> | null; onSaved: () => void }) {
+  const t = useTranslations();
+  const [baseUrl, setBaseUrl] = useState("");
+  const [model, setModel] = useState("");
+  const [key, setKey] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    // prefill from the stored entry once; typed user edits are kept
+    if (!doctor?.provider || baseUrl || model) return;
+    setBaseUrl(doctor.provider.base_url ?? "");
+    setModel(doctor.provider.model ?? "");
+  }, [doctor, baseUrl, model]);
+
+  const provider = doctor?.provider ?? null;
+  const configured = provider?.configured ?? false;
+
+  const save = async () => {
+    setError("");
+    setSaved(false);
+    setSaving(true);
+    try {
+      await localApi.saveProvider({
+        base_url: baseUrl.trim(),
+        model: model.trim(),
+        ...(key ? { key } : {}),
+      });
+      setSaved(true);
+      setKey("");
+      onSaved();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to save the provider");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="settings-block" aria-labelledby="provider-form-heading">
+      <h2 id="provider-form-heading">{t("settings.providerFormHeading")}</h2>
+      <p className="muted">{t("settings.providerFormNote")}</p>
+      {configured ? (
+        <p className="muted">
+          {provider?.model ?? "—"} · <code>{provider?.base_url ?? "—"}</code>
+          {" — "}
+          {provider?.key_present
+            ? t("settings.keyStatusPresent")
+            : provider?.key_error
+              ? `${t("settings.keyStatusError")} (${provider.key_error})`
+              : t("settings.keyStatusMissing")}
+        </p>
+      ) : (
+        <p className="muted">{t("settings.providerFormEmpty")}</p>
+      )}
+      <form
+        className="create-form"
+        onSubmit={(e) => { e.preventDefault(); void save(); }}
+      >
+        <label htmlFor="provider-base-url">{t("settings.providerUrlLabel")}</label>
+        <input
+          id="provider-base-url"
+          value={baseUrl}
+          onChange={(e) => setBaseUrl(e.target.value)}
+          autoComplete="off"
+          spellCheck={false}
+        />
+        <label htmlFor="provider-model">{t("settings.providerModelLabel")}</label>
+        <input
+          id="provider-model"
+          value={model}
+          onChange={(e) => setModel(e.target.value)}
+          autoComplete="off"
+          spellCheck={false}
+        />
+        <label htmlFor="provider-key">{t("settings.providerKeyLabel")}</label>
+        <input
+          id="provider-key"
+          type="password"
+          value={key}
+          onChange={(e) => setKey(e.target.value)}
+          placeholder={configured && provider?.key_present
+            ? t("settings.keyPlaceholderKeep")
+            : t("settings.keyPlaceholderNew")}
+          autoComplete="off"
+        />
+        <button type="submit" disabled={saving || !baseUrl.trim() || !model.trim()}>
+          {saving ? t("settings.savingProvider") : t("settings.saveProviderCta")}
+        </button>
+        {saved ? <p className="done" role="status">{t("settings.providerSaved")}</p> : null}
+        {error ? <ErrorNote message={error} /> : null}
+      </form>
+    </section>
+  );
+}
+
 export function Settings() {
   const t = useTranslations();
   const [data, setData] = useState<SettingsData | null>(null);
@@ -85,6 +187,8 @@ export function Settings() {
 
         {doctor?.hint ? <p className="hint" role="note">{doctor.hint}</p> : null}
         {!doctor && !error ? <WorkingLine label={t("common.loading")} /> : null}
+
+        <ProviderForm doctor={doctor ?? null} onSaved={load} />
 
         <LanguagePicker />
 

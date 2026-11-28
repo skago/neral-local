@@ -60,6 +60,11 @@ h2, h3, h4, h5 { color: var(--accent); margin: 0 0 10px; overflow-wrap: anywhere
 .section-title { margin-top: 28px; }
 .muted { color: var(--ink-soft); }
 
+/* Settings blocks (language picker, in-product provider key form) */
+.settings-block { margin-top: 24px; }
+.settings-block h2 { font-size: 17px; margin: 0 0 6px; }
+.done { color: var(--accent); font-weight: 700; }
+
 /* Forms: always-visible labels (UI-PARITY-009) */
 .create-form, .action-form { display: grid; gap: 12px; max-width: 640px; }
 label { display: block; font-weight: 600; margin-top: 6px; }
