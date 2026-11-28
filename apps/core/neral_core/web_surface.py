@@ -16,6 +16,9 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from apps.core.neral_core.decision_pipeline import DecisionPipeline, PipelineError
+from apps.core.neral_core.keychain import KeychainError
+from providers.config import configure_provider, read_provider
+from providers.openai_compat import PROVIDER_TYPES
 
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -104,6 +107,68 @@ async def settings(request: Request) -> JSONResponse:
         "doctor": doctor,
         "hint": doctor["hint"],
     })
+
+
+async def provider_config(request: Request) -> JSONResponse:
+    """In-product provider (BYOK) configuration — LOCAL-P1-KEYSET-01.
+
+    The API key crosses this boundary ONCE and is stored straight to
+    the macOS Keychain via configure_provider (service com.neral.local,
+    account provider-<vault_id>): never written to files, never logged,
+    never echoed back, never returned in any response. Saving the key
+    again from the product re-creates the item under the current
+    binary's access identity (set_key recovery), which is what stops
+    the recurring macOS authorization prompt after rebuilds.
+    """
+    pipeline = getattr(request.app.state, "pipeline", None)
+    if pipeline is None:
+        # POC/fixture path: never touches the real Keychain
+        return _error("provider.surface_unavailable",
+                      "provider configuration requires the production "
+                      "Core", 503)
+    try:
+        body = await request.json()
+    except ValueError:
+        return _error("request.invalid_json",
+                      "Request body must be JSON", 400)
+    provider_type = str(body.get("provider_type") or "openai-compat")
+    if provider_type not in PROVIDER_TYPES:
+        return _error("config.provider_type_unsupported",
+                      f"unsupported provider type: {provider_type}", 422)
+    base_url = str(body.get("base_url") or "").strip()
+    model = str(body.get("model") or "").strip()
+    key = str(body.get("key") or "")
+    if not base_url or not model:
+        return _error("config.fields_required",
+                      "base_url and model are required", 422)
+    api_key: bytes | None = key.encode() if key else None
+    key = ""  # drop the only text copy; bytes go to the Keychain
+    stored = await asyncio.to_thread(
+        read_provider, pipeline.runtime_root, pipeline.vault_id)
+    if api_key is None and not (stored and stored.get("key_present")):
+        return _error("config.key_required",
+                      "an API key is required until one is stored", 422)
+    try:
+        await asyncio.to_thread(
+            configure_provider, pipeline.runtime_root, pipeline.vault_id,
+            provider_type=provider_type, base_url=base_url, model=model,
+            api_key=api_key)
+    except KeychainError as exc:
+        return _error(exc.code, str(exc), 503)
+    except OSError as exc:
+        return _error("config.store_failed", str(exc), 500)
+    finally:
+        api_key = None
+    # response carries ONLY presence metadata: never the key, no echo
+    stored = await asyncio.to_thread(
+        read_provider, pipeline.runtime_root, pipeline.vault_id)
+    return _json({"ok": True, "provider": {
+        "provider_type": (stored or {}).get("provider_type"),
+        "base_url": (stored or {}).get("base_url"),
+        "model": (stored or {}).get("model"),
+        "key_present": bool((stored or {}).get("key_present")),
+        "ready": bool((stored or {}).get("ready")),
+    }})
 
 
 async def session(request: Request) -> JSONResponse:
@@ -439,6 +504,7 @@ def create_app(core=None) -> Starlette:
         Route("/api/local/health", health),
         Route("/api/local/stream", stream),
         Route("/api/local/settings", settings),
+        Route("/api/local/provider", provider_config, methods=["POST"]),
         Route("/api/local/session", session),
         Route("/api/local/bootstrap", bootstrap_exchange, methods=["POST"]),
         Route("/api/v1/threads", list_threads, methods=["GET"]),
