@@ -16,7 +16,6 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from apps.core.neral_core.decision_pipeline import DecisionPipeline, PipelineError
-from apps.core.neral_core.keychain import KeychainError
 from providers.config import configure_provider, read_provider
 from providers.openai_compat import PROVIDER_TYPES
 
@@ -88,8 +87,8 @@ async def settings(request: Request) -> JSONResponse:
             "status": "local-synthetic",
         })
     # S4 production path: real doctor health. Zero-leak: the provider key
-    # never leaves the Keychain (only key_present crosses), and no prompt
-    # or nonce appears in the payload.
+    # never leaves this Mac (only key_present crosses), and no prompt or
+    # nonce appears in the payload.
     doctor = await asyncio.to_thread(pipeline.doctor)
     provider = doctor["provider"]
     provider_label = "not configured"
@@ -113,12 +112,10 @@ async def provider_config(request: Request) -> JSONResponse:
     """In-product provider (BYOK) configuration — LOCAL-P1-KEYSET-01.
 
     The API key crosses this boundary ONCE and is stored straight to
-    the macOS Keychain via configure_provider (service com.neral.local,
-    account provider-<vault_id>): never written to files, never logged,
-    never echoed back, never returned in any response. Saving the key
-    again from the product re-creates the item under the current
-    binary's access identity (set_key recovery), which is what stops
-    the recurring macOS authorization prompt after rebuilds.
+    the protected local key file via configure_provider (provider.key,
+    0600, OD-P1-KEYSTORE-01): never logged, never echoed back, never
+    returned in any response. The response carries presence metadata
+    only; an omitted key keeps the stored one (endpoint/model update).
     """
     pipeline = getattr(request.app.state, "pipeline", None)
     if pipeline is None:
@@ -153,8 +150,6 @@ async def provider_config(request: Request) -> JSONResponse:
             configure_provider, pipeline.runtime_root, pipeline.vault_id,
             provider_type=provider_type, base_url=base_url, model=model,
             api_key=api_key)
-    except KeychainError as exc:
-        return _error(exc.code, str(exc), 503)
     except OSError as exc:
         return _error("config.store_failed", str(exc), 500)
     finally:

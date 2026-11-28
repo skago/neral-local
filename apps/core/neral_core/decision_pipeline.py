@@ -3,9 +3,10 @@
 Replaces the scripted/demo analysis in the Decision workflow. The
 `analyze` (and provider-backed `review`) step calls
 providers.openai_compat.chat_completion through
-providers.config.build_config — the key is read from the macOS Keychain
-(com.neral.local, account provider-<vault_id>) at call time and exists
-only in request memory: never argv/env/files/logs. Prompt text is built
+providers.config.build_config — the key is read from the protected
+local key file (provider.key, 0600, OD-P1-KEYSTORE-01) at call time
+and exists only in request memory: never argv/env/logs. Prompt text
+is built
 in memory and persisted only as prompt_sha256 (B-27/B-33 zero-leak:
 key, nonce, and prompt never appear in logs/vault/export/backup).
 
@@ -44,8 +45,7 @@ from typing import Callable, Any, NamedTuple
 from packages.contracts.local_read import (
     READ_SCHEMA_VERSION, assemble_stored_read, parse_and_validate,
 )
-from providers.config import build_config, read_provider
-from apps.core.neral_core.keychain import KeychainError
+from providers.config import KeyMissingError, build_config, read_provider
 from providers.openai_compat import ProviderConfig, ProviderError, chat_completion
 from storage.filesystem.neral_vault import projections
 from storage.filesystem.neral_vault.coordinator import (
@@ -236,7 +236,7 @@ class BudgetLedger:
 
 
 def _real_provider_call(runtime_root: Path, vault_id: str, model_box: dict):
-    """Production boundary: config + key from the Keychain at call time."""
+    """Production boundary: config + key from the local store at call time."""
 
     def call(prompt: str, cancel_check: CANCEL_CHECK | None = None) -> dict:
         stored = read_provider(runtime_root, vault_id)
@@ -258,15 +258,13 @@ def _real_provider_call(runtime_root: Path, vault_id: str, model_box: dict):
                 exc.detail or exc.code,
                 status=STATUS_BY_CODE.get(exc.code, 502),
                 retryable=exc.retryable) from exc
-        except KeychainError as exc:
-            # The stored key cannot be decrypted by this binary (e.g. the
-            # item's access trust belongs to an earlier build). Fail-closed
-            # and actionable: re-saving the key in the app Settings re-
-            # creates the item under the current binary's identity.
+        except (KeyMissingError, OSError) as exc:
+            # The key file vanished or became unreadable between the
+            # readiness check and the call. Fail-closed and actionable.
             raise PipelineError(
-                "provider.key_unreadable",
-                "the provider key could not be read from the macOS "
-                "Keychain; re-save your API key in the app Settings",
+                "provider.key_missing",
+                "the provider key file could not be read; re-save your "
+                "API key in the app Settings",
                 status=503, retryable=False) from exc
         return {"content": result["content"],
                 "usage": result.get("usage") or {}}
@@ -1743,8 +1741,8 @@ class DecisionPipeline:
         """Real `neral doctor` health for Settings (S4).
 
         Vault integrity (identity readable, schema 1, log sample healthy),
-        provider config + key_present (the key itself NEVER leaves the
-        Keychain — only the boolean crosses this boundary), and observed
+        provider config + key_present (the key itself NEVER leaves this
+        Mac — only the boolean crosses this boundary), and observed
         permissions vs the B-14 baseline (0700 vault / 0600 vault.json).
         Zero-leak: no key material, no prompt, no nonce in the payload.
         """
@@ -1782,20 +1780,16 @@ class DecisionPipeline:
             "base_url": (stored or {}).get("base_url"),
             "model": (stored or {}).get("model"),
             "key_present": bool((stored or {}).get("key_present")),
-            "key_error": (stored or {}).get("key_error"),
             "ready": bool((stored or {}).get("ready")),
         }
         hint = None
         if not provider["configured"]:
             hint = ("No provider configured. Save your API key in the "
                     "app Settings (or run `neral config`) — it is stored "
-                    "only in the macOS Keychain.")
+                    "locally on this Mac.")
         elif not provider["ready"]:
             hint = ("Provider key missing. Re-save your API key in the "
                     "app Settings (or run `neral config`).")
-        if provider.get("key_error"):
-            hint = (f"{hint or 'Provider key check failed.'} "
-                    f"Keychain status: {provider['key_error']}.")
 
         def mode_of(path: Path) -> str:
             return oct(stat.S_IMODE(path.stat().st_mode)) if path.exists() else "missing"
