@@ -1267,3 +1267,19 @@ read-only structure validator searches for these legacy substrings on
   zero provider calls; no Gate/release/status change; the evidence
   run under docs/evidence/runs/ binds this candidate; this record
   does not self-reference SHAs.
+- LOCAL-P1-KEYSTORE-01 (OD-P1-KEYSTORE-01, 2026-11-28): Owner directed
+  that the provider API key be stored locally like any other local
+  CLI tool ("api key 存在 setting 里即可，不需要单独放到钥匙串") and
+  noted a preference for stable packaging signing. The round moves
+  key storage from the macOS Keychain (LOCAL-P0-B §5.4) to a 0600
+  `provider.key` file under the runtime root (supersedes §5.4 for the
+  storage layer; tradeoff disclosed and accepted). The Keychain seam
+  remains for the init availability probe and best-effort legacy-item
+  cleanup on save; KEYSET-01's Settings form, guarded endpoint, and
+  no-prompt presence logic are retained on top of the new store.
+  Stable signing NOT implemented: with the key out of the Keychain,
+  rebuilds no longer affect the key at all (premise dissolved; a
+  future packaging round may add an Owner-created self-signed
+  certificate). Six exact subjects, each exactly once, pre-registered
+  in the governance commit BEFORE any use; this record does not
+  self-reference SHAs.

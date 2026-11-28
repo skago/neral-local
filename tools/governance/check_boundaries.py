@@ -421,6 +421,17 @@ def main() -> int:
             "feat: add LOCAL-P1-KEYSET-01 settings provider UI",
             "test: prove LOCAL-P1-KEYSET-01 key setup semantics",
             "chore: finalize LOCAL-P1-KEYSET-01 key setup status",
+            # LOCAL-P1-KEYSTORE-01 config-file key storage subjects — TRUE
+            # pre-registration: these six entries land in the round's
+            # governance commit BEFORE any subject is used (exact-
+            # string only, each used EXACTLY once, in this order —
+            # OD-P1-KEYSTORE-01; Owner live-chat directives 2026-11-28)
+            "chore: authorize LOCAL-P1-KEYSTORE-01 config-file key storage",
+            "feat: add LOCAL-P1-KEYSTORE-01 config-file provider key storage",
+            "feat: add LOCAL-P1-KEYSTORE-01 key storage UI and CLI copy",
+            "docs: update LOCAL-P1-KEYSTORE-01 storage documentation",
+            "test: prove LOCAL-P1-KEYSTORE-01 storage semantics",
+            "chore: finalize LOCAL-P1-KEYSTORE-01 key storage status",
         }
         for subject in history:
             if subject and subject not in allowed:

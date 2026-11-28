@@ -1478,3 +1478,54 @@ use):
 
 The evidence run under docs/evidence/runs/ binds the finalize commit
 (the candidate); this record does not self-reference SHAs.
+
+## OD-P1-KEYSTORE-01 — provider key moves from the Keychain to a local key file (2026-11-28)
+
+Owner directives (live chat, 2026-11-28, quoted): (1) "我们是 local
+应用，api key 存在 setting 里即可，不需要单独放到钥匙串，这样把事情
+搞复杂了"; (2) stable signing preferred because they rebuild often
+("我会经常打包的，这个我建议固定，而且我认为，大部分 app 应该也是固
+定的吧？"). ZCode confirmed (2)'s premise dissolves under (1): with the
+key out of the Keychain, rebuilds no longer interact with the key at
+all, so stable signing is NOT implemented this round — it stays an
+optional future packaging round (needs an Owner-created self-signed
+code-signing certificate; most apps are stably signed because they use
+a developer certificate). The Owner acknowledged the tradeoff
+disclosure below before this round landed.
+
+DECISION: the provider API key is stored in a dedicated LOCAL KEY FILE
+`provider.key` (mode 0600) under the runtime root, next to
+provider.json. This SUPERSEDES the LOCAL-P0-B §5.4 storage design
+("key lives ONLY in the macOS Keychain") for the storage layer. The
+macOS Keychain SEAM (apps/core/neral_core/keychain.py) remains for:
+the init-time availability probe (unchanged behavior) and a best-effort
+cleanup of the legacy `provider-<vault_id>` item whenever a key is
+saved. LOCAL-P1-KEYSET-01's in-product Settings form, guarded
+POST /api/local/provider endpoint, has_key no-prompt presence probe,
+and set_key recovery are RETAINED (the form now backs onto the key
+file; the Keychain-specific recovery is dormant module capability
+exercised by module tests and the probe).
+
+DISCLOSED TRADEOFF (accepted by the Owner): a 0600 file is readable by
+other software running as the SAME macOS user without a system
+authorization prompt — weaker isolation than the Keychain against
+same-user malware, and the standard pattern for local developer tools
+(gh, aws, and similar CLIs store tokens in protected files). The
+product guarantees are unchanged elsewhere: the key never enters argv,
+env, logs, the Vault, backups, exports, or any API response; presence
+metadata only crosses the API boundary.
+
+SUBJECTS: this round is authorized with EXACTLY the following six
+subjects, each used EXACTLY once, in this order (TRUE
+pre-registration — allowlisted in THIS governance commit BEFORE any
+use):
+
+1. `chore: authorize LOCAL-P1-KEYSTORE-01 config-file key storage`
+2. `feat: add LOCAL-P1-KEYSTORE-01 config-file provider key storage`
+3. `feat: add LOCAL-P1-KEYSTORE-01 key storage UI and CLI copy`
+4. `docs: update LOCAL-P1-KEYSTORE-01 storage documentation`
+5. `test: prove LOCAL-P1-KEYSTORE-01 storage semantics`
+6. `chore: finalize LOCAL-P1-KEYSTORE-01 key storage status`
+
+The evidence run under docs/evidence/runs/ binds the finalize commit
+(the candidate); this record does not self-reference SHAs.
