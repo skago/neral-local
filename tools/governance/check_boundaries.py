@@ -432,6 +432,16 @@ def main() -> int:
             "docs: update LOCAL-P1-KEYSTORE-01 storage documentation",
             "test: prove LOCAL-P1-KEYSTORE-01 storage semantics",
             "chore: finalize LOCAL-P1-KEYSTORE-01 key storage status",
+            # LOCAL-P1-REMOTE-01 amendment — ONE Owner-authorized CI
+            # origin-form fix commit (2026-11-28, asked live and
+            # answered): governance records + validate_structure.py
+            # ONLY — no product code. NON-PRECEDENT; this entry lands
+            # IN the same commit (landing-time allowlisting, the
+            # disclosed pattern). The CI defect (run 46124909651):
+            # actions/checkout@v4 sets origin to the HTTPS form of the
+            # same repository, which the SSH-literal allowlist
+            # rejected.
+            "fix: accept LOCAL-P1-REMOTE-01 checkout origin form",
         }
         for subject in history:
             if subject and subject not in allowed:

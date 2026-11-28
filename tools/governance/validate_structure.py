@@ -98,16 +98,23 @@ def main() -> int:
         errors.append("LICENSE is not Apache-2.0")
 
     try:
-        # OD-P1-REMOTE-01: the Owner-created origin is the ONLY allowed
-        # remote, by EXACT URL. Zero remotes remains valid (the pre-mount
-        # state keeps validating); any other remote name or URL fails.
-        ALLOWED_ORIGIN = "git@github.com:skago/neral-local.git"
+        # OD-P1-REMOTE-01 (+ its 2026-11-28 amendment): the Owner-created
+        # origin is the ONLY allowed remote, accepted in exactly TWO forms
+        # of the SAME repository identity — the SSH literal used for the
+        # local mount and the HTTPS form actions/checkout@v4 sets on the
+        # GitHub Actions runner (observed failing run 46124909651). Zero
+        # remotes remains valid (the pre-mount state keeps validating);
+        # any other remote name or URL fails.
+        ALLOWED_ORIGINS = (
+            "git@github.com:skago/neral-local.git",
+            "https://github.com/skago/neral-local",
+        )
         remote_lines = [ln for ln in git("remote", "-v").splitlines()
                         if ln.strip()]
         for line in remote_lines:
             parts = line.split()
             if len(parts) < 2 or parts[0] != "origin" \
-                    or parts[1] != ALLOWED_ORIGIN:
+                    or parts[1] not in ALLOWED_ORIGINS:
                 errors.append(
                     f"unexpected git remote: {' '.join(parts[:2])}")
         branch = git("branch", "--show-current")
@@ -185,7 +192,7 @@ def main() -> int:
         for error in errors:
             print(f"FAIL: {error}")
         return 1
-    ok("canonical structure, roadmap hashes, branch, no remote, evidence ignore")
+    ok("canonical structure, roadmap hashes, branch, origin allowlist, evidence ignore")
     return 0
 
 

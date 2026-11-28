@@ -1422,6 +1422,30 @@ branch setting, and the draft release. Standing boundaries: no
 force-push; no extra tags/releases; no CI-workflow edits; an
 engineering pass is NOT Owner product acceptance.
 
+OD-P1-REMOTE-01 AMENDMENT — push extension + CI origin-form fix
+(2026-11-28, live chat, Owner-authorized):
+
+1. PUSH EXTENSION: the Owner authorized pushing the TWELVE commits
+   that landed after this round's candidate (`bab9716`..`37207ea` —
+   the LOCAL-P1-KEYSET-01 and LOCAL-P1-KEYSTORE-01 rounds) as a
+   normal fast-forward on `poc/cap-capacity`; no force-push, no new
+   tags/releases, no remote changes. This extends push-scope item 1,
+   which originally ended at the LOCAL-P1-PACKAGING-01 candidate.
+2. CI ORIGIN-FORM FIX: the authorized push triggered the provisional
+   ci.yml; run 46124909651 FAILED in 20s — actions/checkout@v4 sets
+   origin to `https://github.com/skago/neral-local` (HTTPS, no .git
+   suffix), which the SSH-literal origin allowlist rejected. The
+   Owner authorized the ONE-commit fix proposed live:
+   validate_structure.py accepts EXACTLY TWO forms of the SAME
+   repository identity (the SSH literal + the checkout HTTPS form);
+   zero remotes stays valid; any other remote name or URL still
+   fails. The fix commit carries its own allowlist entry (landing-
+   time allowlisting — NON-PRECEDENT, the disclosed R14 5th-commit
+   pattern) and also corrects the stale "no remote" PASS wording in
+   the same validator seam (disclosed). CI results remain NOT part
+   of any round's evidence and do NOT change any Gate, status, or
+   acceptance.
+
 ## OD-P1-KEYSET-01 — in-app provider key setup (2026-11-28)
 
 Owner directive (live chat, 2026-11-28): API key configuration must be

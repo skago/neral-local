@@ -6,8 +6,8 @@
 | Current task | LOCAL-P0-B packaging PoC (branch `poc/b-packaging`) |
 | Cloud base | a710122a2ca8e75c4d1f22e8e9176b7f182785cd |
 | Public remote | CREATED — git@github.com:skago/neral-local.git (OD-P1-REMOTE-01) |
-| Public release | NOT_CREATED — draft v0.2.0-p1 authorized as a post-candidate action (OD-P1-REMOTE-01) |
-| GitHub CI | NOT_RUN — remote mounted (OD-P1-REMOTE-01); pushes will trigger the provisional ci.yml |
+| Public release | DRAFT_CREATED — v0.2.0-p1 draft bound to the LOCAL-P1-PACKAGING-01 candidate 1892257 (post-candidate action, 2026-11-28); publishing is the Owner's action (OD-P1-REMOTE-01) |
+| GitHub CI | PROVISIONAL — run 46124909651 FAILED on the checkout HTTPS origin form (disclosed); the Owner-authorized origin-form fix lands in the OD-P1-REMOTE-01 amendment round; results not gated, not evidence |
 
 ## Status
 
@@ -43,8 +43,8 @@ OD-P0-E-INIT-01: APPROVED — production init deferred to P0-B after P0-C
 OD-P0-E-REMEDIATION-02: APPROVED — bounded second E remediation
 PR-1..PR-5: NOT_PROVIDED / JUST_IN_TIME
 public_remote: CREATED — git@github.com:skago/neral-local.git (OD-P1-REMOTE-01)
-public_release: NOT_CREATED — draft v0.2.0-p1 authorized post-candidate (OD-P1-REMOTE-01)
-GitHub CI: NOT_RUN — remote mounted; pushes trigger the provisional ci.yml (results not gated here)
+public_release: DRAFT_CREATED — v0.2.0-p1 draft bound to 1892257 (post-candidate action, 2026-11-28); publishing is the Owner's action (OD-P1-REMOTE-01)
+GitHub CI: PROVISIONAL — run 46124909651 FAILED on the checkout HTTPS origin form (disclosed); origin-form fix authorized (OD-P1-REMOTE-01 amendment); results not gated here, not evidence
 ```
 
 Validator compatibility literal (not a current or historical program status):
@@ -1290,3 +1290,29 @@ read-only structure validator searches for these legacy substrings on
   that subject 5 then rewrote; green from subject 5 onward, zero
   product defects. The evidence run under docs/evidence/runs/ binds
   this candidate; this record does not self-reference SHAs.
+
+## LOCAL-P1-REMOTE-01 amendment — push extension + CI origin-form fix (2026-11-28)
+
+- Owner authorization (live chat): (1) push the TWELVE post-candidate
+  commits (`bab9716`..`37207ea` — the LOCAL-P1-KEYSET-01 and
+  LOCAL-P1-KEYSTORE-01 rounds) as a normal fast-forward on
+  `poc/cap-capacity`; no force-push, no new tags/releases, no remote
+  changes; (2) the ONE-commit CI origin-form fix proposed live.
+- CI defect (disclosed): run 46124909651 FAILED in 20s —
+  actions/checkout@v4 sets origin to `https://github.com/skago/
+  neral-local` (HTTPS, no .git suffix), which the SSH-literal origin
+  allowlist rejected.
+- The fix (ONE commit, governance records + validate_structure.py
+  ONLY — no product code): the validator accepts EXACTLY TWO forms
+  of the SAME repository identity (the SSH literal + the checkout
+  HTTPS form); zero remotes stays valid; any other remote name or
+  URL still fails; the stale "no remote" PASS wording is corrected
+  in the same seam (disclosed). The commit carries its own allowlist
+  entry (landing-time allowlisting — NON-PRECEDENT, the disclosed
+  R14 5th-commit pattern).
+- The release/CI truth lines above are synced to post-candidate
+  reality at this commit: the draft release EXISTS (created
+  2026-11-28) and CI HAS run and FAILED on the origin-form defect.
+  CI results remain NOT part of any round's evidence and change no
+  Gate/status/acceptance. Publishing the draft release is the
+  Owner's own action.
