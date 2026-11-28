@@ -1360,3 +1360,64 @@ no real Provider/Ollama calls or cost; no external system tests; no
 packages/product-ui modification; no push/tag/release/deploy/remote
 (release publishing is out of scope per decision 1); no Gate change;
 an engineering pass is NOT Owner product acceptance.
+
+## OD-P1-REMOTE-01 — remote mount and release authorization (2026-11-28)
+
+The Owner CREATED the GitHub repository themselves and authorized
+mounting it and publishing the packaged release:
+
+- Repository: `git@github.com:skago/neral-local.git`
+  (https://github.com/skago/neral-local), created by the Owner,
+  found PUBLIC and empty at authorization time (2026-11-28).
+
+OWNER DECISIONS recorded durably:
+
+1. PUSH SCOPE: exactly TWO branches — `poc/cap-capacity` (the full
+   246-commit working history ending at the LOCAL-P1-PACKAGING-01
+   candidate) and `main` (the repository's first commit, an ancestor
+   of the working branch, pushed as-is without fast-forwarding).
+   All other poc/* phase branches remain LOCAL and are not pushed.
+2. DEFAULT BRANCH: `poc/cap-capacity`.
+3. RELEASE: ONE draft release `v0.2.0-p1` bound to the
+   LOCAL-P1-PACKAGING-01 candidate `18922573a1c7ce16a836eb44420e42e777499b3c`
+   (the SHA the release artifacts were actually built at), with the
+   upload-ready kit assets: the .dmg, the .app.zip, and SHA256SUMS,
+   notes from RELEASE_NOTES.md. Draft — the Owner flips it to
+   published when they choose.
+4. NO force-push, NO tags other than the release's own `v0.2.0-p1`
+   tag, NO other releases, NO remote changes beyond `origin`.
+
+DISCLOSED CONSEQUENCES (accepted by these decisions):
+
+- PUBLIC visibility exposes the ENTIRE 246-commit history —
+  governance narratives, local absolute paths
+  (/Users/user/www.github.com/neral-local), and the commit author
+  email (king.skago@gmail.com). docs/evidence/, dist/, and build/
+  are gitignored and are NOT pushed.
+- Pushing triggers the committed .github/workflows/ci.yml
+  ("PROVISIONAL / NOT_RUN" skeleton, macos-15) on GitHub Actions for
+  both pushed branches. Any CI result is NOT part of this round's
+  evidence and does NOT change any Gate, status, or acceptance.
+- make check would FAIL on an unexpected remote under the old
+  empty-remote rule; subject 1 replaces it with an EXACT origin
+  allowlist (the Owner-created URL, verbatim, is the only permitted
+  remote; zero remotes stays valid so the pre-mount state keeps
+  validating).
+
+SUBJECTS: this round is authorized with EXACTLY the following two
+subjects, each used EXACTLY once, in this order (TRUE
+pre-registration — allowlisted in THIS governance commit BEFORE any
+use; NO additional commit):
+
+1. `chore: authorize LOCAL-P1-REMOTE-01 remote mount and release`
+   (this OD record + the allowlist pre-add + the
+   validate_structure.py origin-exact-allowlist change)
+2. `chore: mount LOCAL-P1-REMOTE-01 origin and record program state`
+   (git remote add origin FIRST — the state lines flip only when the
+   remote actually exists; PROGRAM_STATE table + status lines; the
+   candidate)
+
+Post-candidate actions carry NO commits: the pushes, the default
+branch setting, and the draft release. Standing boundaries: no
+force-push; no extra tags/releases; no CI-workflow edits; an
+engineering pass is NOT Owner product acceptance.

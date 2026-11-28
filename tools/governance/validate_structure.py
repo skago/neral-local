@@ -98,9 +98,18 @@ def main() -> int:
         errors.append("LICENSE is not Apache-2.0")
 
     try:
-        remote = git("remote", "-v")
-        if remote:
-            errors.append("git remote must be empty")
+        # OD-P1-REMOTE-01: the Owner-created origin is the ONLY allowed
+        # remote, by EXACT URL. Zero remotes remains valid (the pre-mount
+        # state keeps validating); any other remote name or URL fails.
+        ALLOWED_ORIGIN = "git@github.com:skago/neral-local.git"
+        remote_lines = [ln for ln in git("remote", "-v").splitlines()
+                        if ln.strip()]
+        for line in remote_lines:
+            parts = line.split()
+            if len(parts) < 2 or parts[0] != "origin" \
+                    or parts[1] != ALLOWED_ORIGIN:
+                errors.append(
+                    f"unexpected git remote: {' '.join(parts[:2])}")
         branch = git("branch", "--show-current")
         # Phase-aware state check (LOCAL-P0-D packet §9.1): the Bootstrap-only
         # PROGRAM_STATE substring is retained on poc/bootstrap; the D branch

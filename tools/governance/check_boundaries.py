@@ -401,6 +401,15 @@ def main() -> int:
             "test: prove LOCAL-P1-PACKAGING-01 artifact integrity",
             "docs: document LOCAL-P1-PACKAGING-01 two-form installation",
             "chore: finalize LOCAL-P1-PACKAGING-01 packaging candidate",
+            # LOCAL-P1-REMOTE-01 remote-mount subjects — TRUE
+            # pre-registration: these two entries land in the round's
+            # governance commit BEFORE any subject is used (exact-
+            # string only, each used EXACTLY once, in this order —
+            # OD-P1-REMOTE-01; Owner-created origin
+            # git@github.com:skago/neral-local.git; pushes + draft
+            # release are post-candidate actions with NO commits)
+            "chore: authorize LOCAL-P1-REMOTE-01 remote mount and release",
+            "chore: mount LOCAL-P1-REMOTE-01 origin and record program state",
         }
         for subject in history:
             if subject and subject not in allowed:
