@@ -7,10 +7,11 @@ import { LocalIntlProvider } from "../i18n";
 import { localApi } from "../local-api";
 
 // LOCAL-P1-KEYSET-01: the provider key form is the product surface for
-// BYOK setup — no terminal, no Keychain Access app. These tests prove:
-// the form is ALWAYS visible, the key is sent exactly once and never
-// re-displayed, an omitted key keeps the stored one, and keychain
-// problems surface as actionable status (never a crash).
+// BYOK setup — no terminal, no password dialogs, ever. These tests
+// prove: the form is ALWAYS visible, the key is sent exactly once and
+// never re-displayed, an omitted key keeps the stored one, and a
+// missing key surfaces as actionable status (never a crash).
+// LOCAL-P1-KEYSTORE-01: storage copy now describes the local key file.
 vi.mock("../local-api", () => ({
   localApi: {
     settings: vi.fn(),
@@ -72,6 +73,13 @@ function saveForm(): HTMLFormElement {
   const el = container!.querySelector("form");
   if (!(el instanceof HTMLFormElement)) throw new Error("form not found");
   return el;
+}
+
+function saveButton(): HTMLButtonElement {
+  const btn = [...container!.querySelectorAll("button")]
+    .find((b) => b.textContent === "Save key");
+  if (!btn) throw new Error("save button not found");
+  return btn as HTMLButtonElement;
 }
 
 beforeEach(() => {
@@ -138,8 +146,9 @@ describe("Settings provider key form", () => {
     // the key field is cleared and nothing echoes it back
     expect(input("provider-key").value).toBe("");
     expect(container!.textContent).not.toContain("sk-test-123");
+    expect(saveButton().textContent).toBe("Save key");
     expect(container!.textContent)
-      .toContain("Saved. The key is stored in the macOS Keychain.");
+      .toContain("Saved. The key is stored locally on this Mac.");
     // the doctor status was reloaded after the save
     expect(settingsMock).toHaveBeenCalledTimes(2);
   });
@@ -164,7 +173,7 @@ describe("Settings provider key form", () => {
     expect(body).not.toContain("key");
   });
 
-  it("surfaces a missing or unreadable key as actionable status", async () => {
+  it("surfaces a missing key as actionable status", async () => {
     settingsMock.mockResolvedValue({
       vault: "v",
       provider: "action needed",
@@ -174,7 +183,6 @@ describe("Settings provider key form", () => {
         provider: {
           ...DOCTOR_READY.provider,
           key_present: false,
-          key_error: "keychain.read_failed",
           ready: false,
         },
       },
@@ -182,30 +190,10 @@ describe("Settings provider key form", () => {
     mount();
     await flush();
     expect(input("provider-key").placeholder).toBe("Paste your API key");
-    expect(container!.textContent)
-      .toContain("Keychain problem (keychain.read_failed)");
-    act(() => {
-      root?.unmount();
-    });
-    container?.remove();
-    // no key_error: the plain "missing" state
-    settingsMock.mockResolvedValue({
-      vault: "v",
-      provider: "action needed",
-      status: "action needed",
-      doctor: {
-        ...DOCTOR_READY,
-        provider: {
-          ...DOCTOR_READY.provider,
-          key_present: false,
-          key_error: null,
-          ready: false,
-        },
-      },
-    });
-    mount();
-    await flush();
     expect(container!.textContent).toContain("API key missing");
+    // the note points at THIS form, not the terminal
+    expect(container!.textContent)
+      .toContain("stored in a protected local file");
   });
 
   it("keeps the typed key in the field and shows the error when the save fails", async () => {

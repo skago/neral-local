@@ -3,8 +3,9 @@
 The onboarding ASGI app is exercised via starlette TestClient bound to
 127.0.0.1 semantics (no server, no browser, no network). Zero-leak
 (B-27/B-33): the key sentinel must never appear in any response body,
-any runtime-tree byte, or this module's output; the Keychain round-trip
-is verified through get_key and then deleted.
+the Vault, provider.json, or this module's output; the key round-trip
+is verified through the local key file (provider.key, 0600,
+OD-P1-KEYSTORE-01).
 """
 from __future__ import annotations
 
@@ -21,8 +22,8 @@ from apps.cli.neral_cli import commands
 from apps.cli.neral_cli.onboarding import (
     OnboardingState, build_onboarding_app, run_onboarding,
 )
-from apps.core.neral_core.keychain import delete_key, get_key
-from providers.config import config_path, key_account
+from apps.core.neral_core.keychain import delete_key, has_key
+from providers.config import config_path, key_account, key_path
 
 FAKE_KEY = "neral-p1-onboard-key-sentinel-9c47de"
 ORIGIN = "http://127.0.0.1:51499"
@@ -99,7 +100,7 @@ def test_init_creates_vault_with_permissions(onboard):
     assert status["initialized"] is True and status["provider_ready"] is False
 
 
-def test_config_key_straight_to_keychain_never_echoed(onboard):
+def test_config_key_straight_to_local_keystore_never_echoed(onboard):
     state, client, headers = onboard
     client.post("/api/onboard/init", json={"dir": str(state.vault_root.parent)},
                 headers=headers)
@@ -111,14 +112,19 @@ def test_config_key_straight_to_keychain_never_echoed(onboard):
     assert body == {"ok": True, "key_present": True, "ready": True}
     # never echoed: the key appears nowhere in any response byte
     assert FAKE_KEY.encode() not in r.content
-    # straight to the Keychain: the Keychain item round-trips; provider.json
-    # and the whole runtime tree carry no key material
+    # straight to the local keystore: the 0600 key file round-trips;
+    # provider.json, the Vault, and every OTHER runtime-tree byte carry
+    # no key material
     vault_id = state.vault_id()
-    assert get_key(key_account(vault_id)) == FAKE_KEY.encode()
+    key_file = key_path(state.runtime_root)
+    assert key_file.is_file()
+    assert key_file.read_bytes() == FAKE_KEY.encode()
     assert FAKE_KEY.encode() not in config_path(state.runtime_root).read_bytes()
     for path in state.runtime_root.rglob("*"):
-        if path.is_file():
+        if path.is_file() and path != key_file:
             assert FAKE_KEY.encode() not in path.read_bytes(), path
+    # the legacy Keychain entry (pre-KEYSTORE builds) was cleaned up
+    assert has_key(key_account(vault_id)) is False
     # status is now fully ready
     status = client.get("/api/onboard/status").json()
     assert status == {"initialized": True, "provider_ready": True,
