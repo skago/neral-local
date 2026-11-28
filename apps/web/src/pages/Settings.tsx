@@ -38,10 +38,9 @@ function LanguagePicker() {
 }
 
 // LOCAL-P1-KEYSET-01: the provider API key is configured HERE, in the
-// product — no terminal, no Keychain Access app, no password dialogs on
-// reload. Saving re-stores the key under the current binary's Keychain
-// identity, which is what stops the recurring macOS authorization
-// prompt after a rebuild. The key never comes back from the server.
+// product — no terminal, no password dialogs, ever. The key is stored
+// server-side in a protected local file (0600, OD-P1-KEYSTORE-01) and
+// never comes back from the server.
 function ProviderForm({ doctor, onSaved }: { doctor: NonNullable<SettingsData["doctor"]> | null; onSaved: () => void }) {
   const t = useTranslations();
   const [baseUrl, setBaseUrl] = useState("");
@@ -91,9 +90,7 @@ function ProviderForm({ doctor, onSaved }: { doctor: NonNullable<SettingsData["d
           {" — "}
           {provider?.key_present
             ? t("settings.keyStatusPresent")
-            : provider?.key_error
-              ? `${t("settings.keyStatusError")} (${provider.key_error})`
-              : t("settings.keyStatusMissing")}
+            : t("settings.keyStatusMissing")}
         </p>
       ) : (
         <p className="muted">{t("settings.providerFormEmpty")}</p>

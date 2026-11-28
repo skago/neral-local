@@ -195,19 +195,20 @@ def _init(args, root: Path) -> int:
 
 
 def _config(args, root: Path) -> int:
-    """LOCAL-P0-B §B2/OD-P0-B-LOCAL-01: interactive BYOK provider entry.
+    """LOCAL-P0-B §B2 interactive BYOK provider entry; storage per
+    OD-P1-KEYSTORE-01.
 
     Prompts for provider type, base_url, and model; the API key is read
-    with a hidden prompt (getpass) and goes straight to the macOS
-    Keychain (service com.neral.local, account provider-<vault_id>) —
-    never argv, env, files, or logs. provider.json carries endpoint/
-    model/type only. Refuses non-interactive stdin (fail-closed: no key
+    with a hidden prompt (getpass) and goes straight to the protected
+    local key file (provider.key, 0600) under the runtime root — never
+    argv, env, or logs. provider.json carries endpoint/model/type only,
+    never the key. Refuses non-interactive stdin (fail-closed: no key
     can enter through pipes/CI) and an uninitialized Vault.
     """
     import getpass
 
     from providers.config import (
-        PROVIDER_TYPES, configure_provider, key_account, read_provider,
+        PROVIDER_TYPES, configure_provider, read_provider,
     )
 
     vault_arg = (getattr(args, "vault", None)
@@ -244,13 +245,13 @@ def _config(args, root: Path) -> int:
     api_key = None
     if provider_type == "openai-compat":
         key = getpass.getpass(
-            "API key (input hidden; stored only in the macOS Keychain): ")
+            "API key (input hidden; stored in a protected local file): ")
         if not key:
             receipt["error"] = "config.key_required"
             print(json.dumps(receipt))
             return rc.EXIT_RUNTIME_ERROR
         api_key = key.encode()
-        key = None  # drop the only text copy; bytes go to the Keychain
+        key = None  # drop the only text copy; bytes go to the key file
     try:
         configure_provider(root, vault_id, provider_type=provider_type,
                            base_url=base_url, model=model, api_key=api_key)
@@ -268,8 +269,8 @@ def _config(args, root: Path) -> int:
         "provider": {"provider_type": provider_type,
                      "base_url": base_url, "model": model},
         "key_present": view.get("key_present", False),
-        "key_storage": f"macOS Keychain com.neral.local "
-                       f"(account {key_account(vault_id)})",
+        "key_storage": "local key file provider.key (0600) under the "
+                       "runtime root",
         "key_in_provider_json": False,
     })
     print(json.dumps(receipt))

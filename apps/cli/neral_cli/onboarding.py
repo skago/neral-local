@@ -8,10 +8,10 @@ unconfigured. Three steps on one loopback page:
               reusing the production init logic (Keychain probe, Vault
               create, 0700/0600) via commands.init_vault_at;
   2. config — provider type / base_url / model / key. The key is POSTed
-              once and stored STRAIGHT to the macOS Keychain
-              (com.neral.local, account provider-<vault_id>) via
-              configure_provider: never written to files, never logged,
-              never echoed back, never returned in any response;
+              once and stored STRAIGHT to the protected local key file
+              (provider.key, 0600, OD-P1-KEYSTORE-01) via
+              configure_provider: never logged, never echoed back,
+              never returned in any response;
   3. start  — only when initialized + provider ready; the CLI then shuts
               this server down and execs the foreground Core (the main
               app: Home / Decision / Outcome / Settings).
@@ -22,7 +22,7 @@ and required on every POST; Origin must be exactly
 http://127.0.0.1:<port>; Sec-Fetch-Site same-origin; JSON content-type.
 No access logs (uvicorn access_log=False) and no logging anywhere in
 this module — the key exists only in the request body long enough to be
-handed to the Keychain.
+handed to the key file.
 """
 from __future__ import annotations
 
@@ -154,9 +154,9 @@ PAGE = """<!doctype html>
 </style></head>
 <body data-csrf="__CSRF__">
 <h1>Neral Local — Setup</h1>
-<p class="muted">Local-only page (127.0.0.1). Your provider key goes
-straight into the macOS Keychain and is never written to a file or
-displayed again.</p>
+<p class="muted">Local-only page (127.0.0.1). Your provider key is
+stored in a protected local file on this Mac and is never displayed
+again.</p>
 <p id="status" class="muted">Checking…</p>
 
 <fieldset id="step-init">
@@ -173,9 +173,9 @@ displayed again.</p>
  <input id="base-url" value="https://api.deepseek.com">
  <label for="model">Model</label>
  <input id="model" value="deepseek-chat">
- <label for="key">API key (hidden; stored only in the macOS Keychain)</label>
+ <label for="key">API key (hidden; stored in a protected local file)</label>
  <input id="key" type="password" autocomplete="off">
- <button id="config-btn">Save to Keychain</button>
+ <button id="config-btn">Save key</button>
  <p id="config-msg" class="muted"></p>
 </fieldset>
 
@@ -221,7 +221,7 @@ $("config-btn").addEventListener("click", async () => {
   try { await post("/api/onboard/config", {
       base_url: $("base-url").value.trim(), model: $("model").value.trim(),
       key: keyValue });
-    $("config-msg").textContent = "Key stored in the macOS Keychain.";
+    $("config-msg").textContent = "Key stored locally on this Mac.";
     await refresh();
   } catch (e) { showErr(e); }
   $("config-btn").disabled = false;
@@ -316,7 +316,7 @@ def build_onboarding_app(state: OnboardingState) -> Starlette:
         except OSError as exc:
             return _error("config.store_failed", str(exc), 500)
         finally:
-            key = ""  # drop the only text copy; bytes live in the Keychain
+            key = ""  # drop the only text copy; bytes live in the key file
         # response carries ONLY presence: never the key, never an echo
         stored = read_provider(state.runtime_root, vault_id)
         return _json({"ok": True,
