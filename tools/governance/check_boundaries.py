@@ -442,6 +442,15 @@ def main() -> int:
             # same repository, which the SSH-literal allowlist
             # rejected.
             "fix: accept LOCAL-P1-REMOTE-01 checkout origin form",
+            # LOCAL-P1-REMOTE-01 amendment — ONE Owner-authorized release
+            # truth-sync commit (2026-11-28, asked live and answered):
+            # governance records ONLY — no product code, no validator
+            # change. NON-PRECEDENT; this entry lands IN the same commit
+            # (landing-time allowlisting, the disclosed pattern). It
+            # syncs the PROGRAM_STATE release line to the published
+            # reality (v0.2.0-p1 published at Owner direction, tag
+            # verified at 1892257).
+            "chore: record LOCAL-P1-REMOTE-01 release published",
         }
         for subject in history:
             if subject and subject not in allowed:

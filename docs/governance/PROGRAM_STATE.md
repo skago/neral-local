@@ -6,7 +6,7 @@
 | Current task | LOCAL-P0-B packaging PoC (branch `poc/b-packaging`) |
 | Cloud base | a710122a2ca8e75c4d1f22e8e9176b7f182785cd |
 | Public remote | CREATED — git@github.com:skago/neral-local.git (OD-P1-REMOTE-01) |
-| Public release | DRAFT_CREATED — v0.2.0-p1 draft bound to the LOCAL-P1-PACKAGING-01 candidate 1892257 (post-candidate action, 2026-11-28); publishing is the Owner's action (OD-P1-REMOTE-01) |
+| Public release | PUBLISHED — v0.2.0-p1 published 2026-11-28T14:29:35Z at Owner direction, tag v0.2.0-p1 verified at the LOCAL-P1-PACKAGING-01 candidate 1892257, kit assets intact (OD-P1-REMOTE-01 + amendment) |
 | GitHub CI | PROVISIONAL — run 46124909651 FAILED on the checkout HTTPS origin form (disclosed); the Owner-authorized origin-form fix lands in the OD-P1-REMOTE-01 amendment round; results not gated, not evidence |
 
 ## Status
@@ -43,7 +43,7 @@ OD-P0-E-INIT-01: APPROVED — production init deferred to P0-B after P0-C
 OD-P0-E-REMEDIATION-02: APPROVED — bounded second E remediation
 PR-1..PR-5: NOT_PROVIDED / JUST_IN_TIME
 public_remote: CREATED — git@github.com:skago/neral-local.git (OD-P1-REMOTE-01)
-public_release: DRAFT_CREATED — v0.2.0-p1 draft bound to 1892257 (post-candidate action, 2026-11-28); publishing is the Owner's action (OD-P1-REMOTE-01)
+public_release: PUBLISHED — v0.2.0-p1 published 2026-11-28T14:29:35Z at Owner direction; tag v0.2.0-p1 verified at 1892257 (OD-P1-REMOTE-01 + amendment)
 GitHub CI: PROVISIONAL — run 46124909651 FAILED on the checkout HTTPS origin form (disclosed); origin-form fix authorized (OD-P1-REMOTE-01 amendment); results not gated here, not evidence
 ```
 
@@ -1316,3 +1316,13 @@ read-only structure validator searches for these legacy substrings on
   CI results remain NOT part of any round's evidence and change no
   Gate/status/acceptance. Publishing the draft release is the
   Owner's own action.
+- RELEASE PUBLISHED (supersedes the sentence above): the Owner
+  authorized publishing live ("哪些你能操作，请直接操作"); ZCode
+  executed the draft flip at 2026-11-28T14:29:35Z — v0.2.0-p1 is
+  PUBLISHED, the tag v0.2.0-p1 was created at exactly 1892257
+  (verified via ls-remote), and the three kit assets are intact.
+  The release truth lines above are synced to this reality by this
+  commit. Disclosed: the shipped artifacts carry the KEYSET-era
+  Keychain storage (built at 1892257, before KEYSTORE-01) — the
+  release notes correctly describe the shipped build; the next
+  release will carry the file-store key.

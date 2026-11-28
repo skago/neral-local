@@ -1445,6 +1445,15 @@ OD-P1-REMOTE-01 AMENDMENT — push extension + CI origin-form fix
    the same validator seam (disclosed). CI results remain NOT part
    of any round's evidence and do NOT change any Gate, status, or
    acceptance.
+3. RELEASE PUBLISHED (post-candidate, commit-free): following the
+   Owner's live directive ("哪些你能操作，请直接操作"), ZCode
+   executed the draft flip at 2026-11-28T14:29:35Z — v0.2.0-p1 is
+   PUBLISHED, the tag v0.2.0-p1 was created at exactly the packaging
+   candidate 1892257 (verified via ls-remote), and the three kit
+   assets are intact. The Owner then authorized ONE governance
+   truth-sync commit (landing-time allowlist entry, NON-PRECEDENT)
+   to sync the PROGRAM_STATE release line; no other content is
+   authorized in that commit.
 
 ## OD-P1-KEYSET-01 — in-app provider key setup (2026-11-28)
 
