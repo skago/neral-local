@@ -45,6 +45,7 @@ from packages.contracts.local_read import (
     READ_SCHEMA_VERSION, assemble_stored_read, parse_and_validate,
 )
 from providers.config import build_config, read_provider
+from apps.core.neral_core.keychain import KeychainError
 from providers.openai_compat import ProviderConfig, ProviderError, chat_completion
 from storage.filesystem.neral_vault import projections
 from storage.filesystem.neral_vault.coordinator import (
@@ -242,7 +243,8 @@ def _real_provider_call(runtime_root: Path, vault_id: str, model_box: dict):
         if stored is None or not stored.get("ready"):
             raise PipelineError(
                 "provider.unconfigured",
-                "no provider is configured; run `neral config`",
+                "no provider is configured; save your API key in the "
+                "app Settings (or run `neral config`)",
                 status=503)
         config: ProviderConfig = build_config(runtime_root, vault_id,
                                               timeout_s=120.0)
@@ -256,6 +258,16 @@ def _real_provider_call(runtime_root: Path, vault_id: str, model_box: dict):
                 exc.detail or exc.code,
                 status=STATUS_BY_CODE.get(exc.code, 502),
                 retryable=exc.retryable) from exc
+        except KeychainError as exc:
+            # The stored key cannot be decrypted by this binary (e.g. the
+            # item's access trust belongs to an earlier build). Fail-closed
+            # and actionable: re-saving the key in the app Settings re-
+            # creates the item under the current binary's identity.
+            raise PipelineError(
+                "provider.key_unreadable",
+                "the provider key could not be read from the macOS "
+                "Keychain; re-save your API key in the app Settings",
+                status=503, retryable=False) from exc
         return {"content": result["content"],
                 "usage": result.get("usage") or {}}
 
@@ -1770,13 +1782,20 @@ class DecisionPipeline:
             "base_url": (stored or {}).get("base_url"),
             "model": (stored or {}).get("model"),
             "key_present": bool((stored or {}).get("key_present")),
+            "key_error": (stored or {}).get("key_error"),
             "ready": bool((stored or {}).get("ready")),
         }
         hint = None
         if not provider["configured"]:
-            hint = "No provider configured. Run `neral config` to store your BYOK key in the macOS Keychain."
+            hint = ("No provider configured. Save your API key in the "
+                    "app Settings (or run `neral config`) — it is stored "
+                    "only in the macOS Keychain.")
         elif not provider["ready"]:
-            hint = "Provider key missing. Run `neral config` again to re-store the key."
+            hint = ("Provider key missing. Re-save your API key in the "
+                    "app Settings (or run `neral config`).")
+        if provider.get("key_error"):
+            hint = (f"{hint or 'Provider key check failed.'} "
+                    f"Keychain status: {provider['key_error']}.")
 
         def mode_of(path: Path) -> str:
             return oct(stat.S_IMODE(path.stat().st_mode)) if path.exists() else "missing"

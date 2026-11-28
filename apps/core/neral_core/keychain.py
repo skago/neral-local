@@ -21,6 +21,7 @@ _ATTR_ACCOUNT = "acct"
 _ATTR_ACCESSIBLE = "acctc"
 _VALUE_DATA = "v_Data"
 _RETURN_DATA = "r_Data"
+_RETURN_ATTRIBUTES = "r_Attributes"
 _USE_DP_KEYCHAIN = "u_ProtectKeychain"
 _ACCESSIBLE_WHEN_UNLOCKED_THIS_DEVICE_ONLY = "akpu"
 
@@ -121,7 +122,14 @@ def _release(handle: ctypes.c_void_p) -> None:
 
 
 def set_key(account: str, value: bytes) -> None:
-    """Create or replace the keychain item; key material stays in memory."""
+    """Create or replace the keychain item; key material stays in memory.
+
+    When a duplicate item exists but cannot be updated (its access trust
+    belongs to an earlier binary — the recurring macOS authorization
+    prompt after ad-hoc-signed rebuilds), the stale item is deleted and
+    re-created under the CURRENT binary's access identity. Re-saving the
+    key from the product therefore always restores silent access.
+    """
     data = _CF.CFDataCreate(None, value, len(value))
     attributes = _dict([
         _pair(_CLASS, _GENERIC_PASSWORD),
@@ -141,10 +149,46 @@ def set_key(account: str, value: bytes) -> None:
             (_DP_TRUE, _KCF_BOOLEAN_TRUE),
         ])
         status = _SEC.SecItemUpdate(search, update)
+        _release(update)
+        _release(search)
+        if status != _ERR_SEC_SUCCESS:
+            try:
+                delete_key(account)
+            except KeychainError:
+                pass  # the stale item may be invisible to this binary
+            status = _SEC.SecItemAdd(attributes, None)
     _release(attributes)
     _release(data)
     if status != _ERR_SEC_SUCCESS:
         raise KeychainError("keychain.write_failed", status)
+
+
+def has_key(account: str) -> bool:
+    """True when an item exists for the account — WITHOUT decrypting it.
+
+    Attribute-only query (no r_Data): access control gates the secret
+    bytes, not the attributes, so this never triggers the macOS
+    authorization prompt. After a rebuild whose signature no longer
+    matches, the item is simply reported absent for this binary — the
+    honest state the product can act on ("re-save your key"), instead
+    of popping a password dialog on every Settings load.
+    """
+    query = _dict([
+        _pair(_CLASS, _GENERIC_PASSWORD),
+        _pair(_ATTR_SERVICE, SERVICE),
+        _pair(_ATTR_ACCOUNT, account),
+        (_cfstr(_RETURN_ATTRIBUTES), _KCF_BOOLEAN_TRUE),
+        (_DP_TRUE, _KCF_BOOLEAN_TRUE),
+    ])
+    result = ctypes.c_void_p()
+    status = _SEC.SecItemCopyMatching(query, ctypes.byref(result))
+    _release(query)
+    if status == _ERR_SEC_ITEM_NOT_FOUND:
+        return False
+    if status != _ERR_SEC_SUCCESS:
+        raise KeychainError("keychain.read_failed", status)
+    _release(result)
+    return True
 
 
 def get_key(account: str) -> bytes:
