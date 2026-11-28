@@ -1259,6 +1259,11 @@ read-only structure validator searches for these legacy substrings on
   endpoint (key crosses once, presence-only responses), the Settings
   provider form (en/zh-CN/zh-TW), and doctor/analyze messaging that
   points at the in-product form with fail-closed typed errors before
-  any billing. The key still lives ONLY in the macOS Keychain
-  (LOCAL-P0-B §5.4); zero provider calls; no Gate/release/status
-  change; this record does not self-reference SHAs.
+  any billing. All six subjects landed in pre-registered order; the
+  verification at the candidate: make check exit 0 (pytest 383,
+  including the 10 new LOCAL-P1-KEYSET-01 tests), vitest 106/106
+  (5 new Settings form tests), web typecheck clean, vite build OK.
+  The key still lives ONLY in the macOS Keychain (LOCAL-P0-B §5.4);
+  zero provider calls; no Gate/release/status change; the evidence
+  run under docs/evidence/runs/ binds this candidate; this record
+  does not self-reference SHAs.
