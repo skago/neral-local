@@ -1421,3 +1421,60 @@ Post-candidate actions carry NO commits: the pushes, the default
 branch setting, and the draft release. Standing boundaries: no
 force-push; no extra tags/releases; no CI-workflow edits; an
 engineering pass is NOT Owner product acceptance.
+
+## OD-P1-KEYSET-01 — in-app provider key setup (2026-11-28)
+
+Owner directive (live chat, 2026-11-28): API key configuration must be
+doable entirely inside the product; the current flow is too complex,
+and the recurring macOS Keychain authorization prompt (ad-hoc-signed
+rebuilds losing item access trust) must stop. ZCode diagnosis: the
+ONLY product surfaces that could store a key were the loopback
+onboarding page (first-run only) and the interactive `neral config`
+CLI; the main-app Settings page was read-only; and key PRESENCE was
+verified by DECRYPTING the Keychain item on every Settings/doctor
+load — which is what pops the authorization dialog — and doctor
+hard-failed (HTTP 500 on /api/local/settings) when the item became
+inaccessible after a rebuild.
+
+SCOPE (this round): (1) `keychain.has_key` — attribute-only presence
+query that never decrypts and therefore never prompts; (2) `set_key`
+recovery — when SecItemUpdate cannot touch a duplicate item, delete
+and re-create it under the current binary's access identity so an
+in-product re-save always restores silent access; (3) `read_provider`
+graceful degradation — keychain errors degrade to
+key_present=false with a stable `key_error` code; the read path never
+raises, so Settings/doctor/onboarding render an actionable state
+instead of a 500; (4) `POST /api/local/provider` — in-product
+configuration endpoint under the existing C mutation guard
+(session+CSRF+Origin+Sec-Fetch-Site+JSON); the key crosses ONCE and is
+stored straight to the Keychain (never echoed, logged, or persisted;
+omitted once a key is present, which updates endpoint/model only);
+(5) Settings provider form (endpoint/model/API key) with i18n
+en/zh-CN/zh-TW and an actionable missing-key state; (6) doctor and
+analyze messaging point at the in-product form; an unreadable key
+surfaces as typed `provider.key_unreadable` (fail-closed BEFORE
+billing).
+
+BOUNDARIES (unchanged): the key lives ONLY in the macOS Keychain
+(LOCAL-P0-B §5.4) — no files, env, argv, or logs; zero provider
+calls; no real-provider acceptance; no Gate/release/status change;
+`neral config` and the onboarding page stay for first-run and
+advanced/scripted use. An engineering pass is NOT product acceptance.
+Stable signing for the packaged app (which would eliminate per-
+rebuild key re-saves entirely) remains a PACKAGING polish item that
+needs a separate Owner decision.
+
+SUBJECTS: this round is authorized with EXACTLY the following six
+subjects, each used EXACTLY once, in this order (TRUE
+pre-registration — allowlisted in THIS governance commit BEFORE any
+use):
+
+1. `chore: authorize LOCAL-P1-KEYSET-01 in-app provider key setup`
+2. `feat: add LOCAL-P1-KEYSET-01 keychain presence and recovery`
+3. `feat: add LOCAL-P1-KEYSET-01 settings provider endpoint`
+4. `feat: add LOCAL-P1-KEYSET-01 settings provider UI`
+5. `test: prove LOCAL-P1-KEYSET-01 key setup semantics`
+6. `chore: finalize LOCAL-P1-KEYSET-01 key setup status`
+
+The evidence run under docs/evidence/runs/ binds the finalize commit
+(the candidate); this record does not self-reference SHAs.

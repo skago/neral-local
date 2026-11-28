@@ -410,6 +410,17 @@ def main() -> int:
             # release are post-candidate actions with NO commits)
             "chore: authorize LOCAL-P1-REMOTE-01 remote mount and release",
             "chore: mount LOCAL-P1-REMOTE-01 origin and record program state",
+            # LOCAL-P1-KEYSET-01 in-app provider key setup subjects — TRUE
+            # pre-registration: these six entries land in the round's
+            # governance commit BEFORE any subject is used (exact-
+            # string only, each used EXACTLY once, in this order —
+            # OD-P1-KEYSET-01; Owner live-chat directive 2026-11-28)
+            "chore: authorize LOCAL-P1-KEYSET-01 in-app provider key setup",
+            "feat: add LOCAL-P1-KEYSET-01 keychain presence and recovery",
+            "feat: add LOCAL-P1-KEYSET-01 settings provider endpoint",
+            "feat: add LOCAL-P1-KEYSET-01 settings provider UI",
+            "test: prove LOCAL-P1-KEYSET-01 key setup semantics",
+            "chore: finalize LOCAL-P1-KEYSET-01 key setup status",
         }
         for subject in history:
             if subject and subject not in allowed:

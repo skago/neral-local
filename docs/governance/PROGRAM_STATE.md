@@ -1246,3 +1246,19 @@ read-only structure validator searches for these legacy substrings on
   binds this candidate commit; this record does not self-reference
   SHAs. An engineering pass is NOT product acceptance; GitHub Release
   publishing remains a separate Owner decision.
+- LOCAL-P1-KEYSET-01 (OD-P1-KEYSET-01, 2026-11-28): Owner directed
+  that provider API key configuration happen entirely inside the
+  product and that the recurring macOS Keychain authorization prompt
+  after ad-hoc-signed rebuilds stop. Six exact subjects, each exactly
+  once, pre-registered in the governance commit BEFORE any use. The
+  round adds: attribute-only keychain presence (has_key — never
+  decrypts, never prompts), set_key delete+recreate recovery so an
+  in-product re-save always restores silent access, graceful
+  read_provider degradation (key_error codes; the read path never
+  raises), the guarded POST /api/local/provider configuration
+  endpoint (key crosses once, presence-only responses), the Settings
+  provider form (en/zh-CN/zh-TW), and doctor/analyze messaging that
+  points at the in-product form with fail-closed typed errors before
+  any billing. The key still lives ONLY in the macOS Keychain
+  (LOCAL-P0-B §5.4); zero provider calls; no Gate/release/status
+  change; this record does not self-reference SHAs.
