@@ -1280,6 +1280,13 @@ read-only structure validator searches for these legacy substrings on
   Stable signing NOT implemented: with the key out of the Keychain,
   rebuilds no longer affect the key at all (premise dissolved; a
   future packaging round may add an Owner-created self-signed
-  certificate). Six exact subjects, each exactly once, pre-registered
-  in the governance commit BEFORE any use; this record does not
-  self-reference SHAs.
+  certificate). All six subjects landed in pre-registered order; the
+  verification at the candidate: make check exit 0 (pytest 386),
+  vitest 106/106, web typecheck clean, vite build OK. DISCLOSED red
+  intermediate (R12 precedent): subjects 2 and 3 carried behavior the
+  then-current test files still asserted the old Keychain semantics
+  for (6 pytest failures + 1 vitest failure + 2 test-file tsc errors
+  between subjects 2 and 5) — every failure was in the two test files
+  that subject 5 then rewrote; green from subject 5 onward, zero
+  product defects. The evidence run under docs/evidence/runs/ binds
+  this candidate; this record does not self-reference SHAs.
