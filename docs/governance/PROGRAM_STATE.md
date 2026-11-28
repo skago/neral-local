@@ -5,9 +5,9 @@
 | Program | Neral Local |
 | Current task | LOCAL-P0-B packaging PoC (branch `poc/b-packaging`) |
 | Cloud base | a710122a2ca8e75c4d1f22e8e9176b7f182785cd |
-| Public remote | NOT_CREATED |
-| Public release | NOT_CREATED |
-| GitHub CI | NOT_RUN — NO REMOTE |
+| Public remote | CREATED — git@github.com:skago/neral-local.git (OD-P1-REMOTE-01) |
+| Public release | NOT_CREATED — draft v0.2.0-p1 authorized as a post-candidate action (OD-P1-REMOTE-01) |
+| GitHub CI | NOT_RUN — remote mounted (OD-P1-REMOTE-01); pushes will trigger the provisional ci.yml |
 
 ## Status
 
@@ -42,9 +42,9 @@ OD-BOOT-GIT-03: APPROVED — governance seal contract
 OD-P0-E-INIT-01: APPROVED — production init deferred to P0-B after P0-C
 OD-P0-E-REMEDIATION-02: APPROVED — bounded second E remediation
 PR-1..PR-5: NOT_PROVIDED / JUST_IN_TIME
-public_remote: NOT_CREATED
-public_release: NOT_CREATED
-GitHub CI: NOT_RUN — NO REMOTE
+public_remote: CREATED — git@github.com:skago/neral-local.git (OD-P1-REMOTE-01)
+public_release: NOT_CREATED — draft v0.2.0-p1 authorized post-candidate (OD-P1-REMOTE-01)
+GitHub CI: NOT_RUN — remote mounted; pushes trigger the provisional ci.yml (results not gated here)
 ```
 
 Validator compatibility literal (not a current or historical program status):
