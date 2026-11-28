@@ -3,16 +3,16 @@
 Neral Local is the local-first macOS product line: a personal
 analysis workspace whose Core runs entirely on your machine, with a
 local web UI and a by-provider API key that never leaves your
-macOS Keychain.
+Mac (protected local file, OD-P1-KEYSTORE-01).
 
 ## Two installation forms
 
 1. **Non-technical users (zero setup):** build (or download, once a
    release is published) `NeralLocal.app` and double-click it. The
-   first launch opens a local setup page in your browser (provider
-   key goes straight into the macOS Keychain), then the app opens in
-   the browser. No Python, Node, or other runtime is required on this
-   form.
+   first launch opens a local setup page in your browser (your
+   provider key is saved to a protected local file), then the app
+   opens in the browser. No Python, Node, or other runtime is
+   required on this form.
 
    Build it yourself (arm64 macOS, one command from the repo root):
 
